@@ -5,6 +5,8 @@ version (DirectorPlan.project.channel_profile_id / _version, and its output meta
 every project made before profiles, keeps the general defaults it always had; an unknown id falls back to them with
 a warning, it never fails.
 """
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from .styles import CaptionStyle, available_fonts
@@ -45,21 +47,29 @@ class ChannelProfile(BaseModel):
     caption_font_preferences: list[str] = []  # first installed one wins; none = the language's caption font
     headline_font_preferences: list[str] = []
     emphasis_font_preferences: list[str] = []  # the keyword words in captions
+    look: str = ""  # the footage colour grade a project starts with (styles.LOOKS); "" = the general clean grade
+    # how the edit moves (VideoScript.motion): "" = punchy (hits, flashes, 3D camera moves); "measured" = every scene
+    # calm unless marked otherwise, slow 2D moves, longer dissolves, graphics that fade in
+    motion: Literal["", "measured"] = ""
 
 
 PROFILES: dict[str, ChannelProfile] = {p.id: p for p in (
     ChannelProfile(
-        id="wildlife_facts", display_name="Wildlife Facts", version=1,
+        id="wildlife_facts", display_name="Wildlife Facts", version=4,  # 2: look, themed cards; 3: house graphics; 4: clean captions
         description="Animal facts: the animal on screen, in motion, from the first frame.",
         visual_style="cinematic_wildlife",
         palette={"background": "#101722", "accent": "#FFC857", "text": "#F8FAFC", "keyword": "#42C7D9",
                  "secondary": "#246B78"},
-        caption_defaults={"preset": "bold", "size": "l", "color": "#F8FAFC", "highlight": "#FFC857",
-                          "keyword": "#42C7D9", "outline": "outline", "case": "as_is", "headline_color": "#F8FAFC",
-                          "headline_background": "#10202B", "hook_fill": "#FFC857"},
+        # clean captions (approved mockup B): the footage stays clear in the middle; small captions on a see-through
+        # box low in the frame, a left-aligned title on a dark fade at the top ("GLASS FROG | Its blood disappears")
+        caption_defaults={"preset": "bold", "size": "m", "y": 0.71, "headline_y": 0.085, "color": "#F8FAFC",
+                          "highlight": "#FFC857", "keyword": "#42C7D9", "outline": "soft_box", "case": "as_is",
+                          "headline_color": "#F8FAFC", "headline_background": "#10202B", "hook_fill": "#FFC857",
+                          "headline_style": "kicker"},
         caption_font_preferences=["Montserrat", "Inter"],
         headline_font_preferences=["Anton", "Bebas Neue", "Montserrat"],
         emphasis_font_preferences=["Bebas Neue", "Anton"],
+        look="natural",  # real animal colours, a little lift; never over-saturated
         sound_design_defaults=["crisp natural ambience", "subtle impacts on meaningful actions", "restrained whooshes"],
         voice_defaults="warm, curious, quick", voice="en-US-Puck-Gemini", voice_rate="+5%",
         music_mood="curious, light",
@@ -67,17 +77,23 @@ PROFILES: dict[str, ChannelProfile] = {p.id: p for p in (
         footage_priority=["user_media", "species_footage", "licensed_stock"],
     ),
     ChannelProfile(
-        id="hidden_history_files", display_name="Hidden History Files", version=1,
+        id="hidden_history_files", display_name="Hidden History Files", version=4,  # 2: look, themed cards; 3: measured motion, lower captions, house graphics; 4: clean captions
         description="Source-backed history mysteries: archive, artifacts and maps, cinematic documentary look.",
         format_defaults=Format(target_seconds=40), visual_style="cinematic_history",
         palette={"background": "#101419", "accent": "#B99A60", "text": "#D6C9AC", "keyword": "#76AFA7",
                  "headline": "#F0E8D8", "secondary": "#315C60", "danger": "#B45D52"},
-        caption_defaults={"preset": "minimal", "size": "m", "color": "#D6C9AC", "highlight": "#B99A60",
-                          "keyword": "#76AFA7", "outline": "shadow", "case": "as_is", "headline_color": "#F0E8D8",
-                          "headline_background": "#101419", "hook_fill": "#B99A60"},
+        # captions low like documentary subtitles, on a see-through box, still inside the 0.80 safe line; a centred
+        # title, a gold rule and a date/place stamp on a dark fade ("DECEMBER 1900 · FLANNAN ISLES | The lighthouse
+        # went dark"); a lighter gold for the spoken word so it reads on the box
+        caption_defaults={"preset": "minimal", "size": "m", "y": 0.71, "headline_y": 0.085, "color": "#EDE3CC",
+                          "highlight": "#D8B977", "keyword": "#9CCBC3", "outline": "soft_box", "case": "as_is",
+                          "headline_color": "#F0E8D8", "headline_background": "#101419", "hook_fill": "#B99A60",
+                          "headline_style": "rule"},
         caption_font_preferences=["Inter", "Montserrat"],
         headline_font_preferences=["Cinzel", "Cormorant Garamond", "Bebas Neue", "Montserrat"],
         emphasis_font_preferences=["Oswald", "Bebas Neue"],
+        look="film",  # warm, faint grain; light enough not to change what archive material shows
+        motion="measured",  # deliberate reveals; impacts only on beats the script marks
         font_preferences=["Cinzel", "Inter", "Oswald", "Cormorant Garamond", "Bebas Neue", "Montserrat"],
         voice_defaults="measured, curious, authoritative; not horror-trailer delivery",
         voice="en-US-Charon-Gemini", voice_rate="+0%",
@@ -115,6 +131,23 @@ def theme_captions(profile: ChannelProfile | None, lang: str) -> CaptionStyle:
     style.headline_font = next((f for f in profile.headline_font_preferences if f in fonts), "")
     style.emphasis_font = next((f for f in profile.emphasis_font_preferences if f in fonts), "")
     return style.clean(lang)
+
+
+def house_props(script) -> dict:
+    """Props a channel project's new timeline graphics start with: its accent colour (the captions' spoken-word
+    highlight) and, for measured motion, a fade in. {} for a General project: the templates' own defaults."""
+    if not getattr(script, "channel", ""):
+        return {}
+    return {"accent": script.captions.highlight, **({"enter": "fade"} if script.motion == "measured" else {})}
+
+
+def card_theme(profile: ChannelProfile | None) -> dict[str, str]:
+    """The colours of the cards the app draws for a project (longform/cards.draw theme); {} = the general cards."""
+    if profile is None:
+        return {}
+    p = profile.palette
+    return {k: v for k, v in {"background": p.get("background"), "accent": p.get("accent"),
+                              "ink": p.get("headline") or p.get("text")}.items() if v}
 
 
 def resolve(profile_id: str) -> tuple[ChannelProfile | None, str]:

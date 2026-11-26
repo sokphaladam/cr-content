@@ -2,9 +2,10 @@
 
 import { Copy, Play, Scissors, Square, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { API_BASE, api, type Clip, type GraphicStill, type Lang, type TemplateField, type TimelineCatalog } from "@/lib/api";
+import { API_BASE, api, type CaptionStyle, type Clip, type GraphicStill, type Lang, type TemplateField, type TimelineCatalog } from "@/lib/api";
 import { MIN_LEN } from "@/lib/clips";
 import { fieldError, templateDefaults, templateErrors } from "@/lib/templates";
+import { houseOf } from "./LivePreview";
 import { SecondsInput } from "./SceneCard";
 import { Button, Field } from "./ui";
 
@@ -283,23 +284,25 @@ export function ClipInspector({
   );
 }
 
-/** The graphics templates with a preview frame of each (their default look) and what they're for: pick one to add it
- *  at the playhead. */
-export function GraphicsBin({ lang, onAdd }: { lang: Lang; onAdd: (template: string) => void }) {
+/** The graphics templates with a preview frame of each (their default props, in the project's look: a channel's
+ *  fonts and clean style) and what they're for: pick one to add it at the playhead. */
+export function GraphicsBin({ lang, captions, onAdd }: { lang: Lang; captions: CaptionStyle; onAdd: (template: string) => void }) {
   const cat = useCatalog();
   const [thumbs, setThumbs] = useState<Record<string, GraphicStill>>({});
+  const house = JSON.stringify(houseOf(captions));
   useEffect(() => {
     if (!cat) return;
     let live = true;
     const names = Object.keys(cat.templates);
     api
-      .graphicStills(names.map((t) => ({ template: t, props: templateDefaults(cat.templates[t]), seconds: cat.templates[t].seconds, version: cat.templates[t].version })), lang)
+      .graphicStills(names.map((t) => ({ template: t, props: templateDefaults(cat.templates[t]), seconds: cat.templates[t].seconds, version: cat.templates[t].version })), lang,
+        JSON.parse(house))
       .then(({ items }) => live && setThumbs(Object.fromEntries(names.map((t, k) => [t, items[k]]))))
       .catch((e) => live && setThumbs(Object.fromEntries(names.map((t) => [t, { failed: (e as Error).message }]))));
     return () => {
       live = false;
     };
-  }, [cat, lang]);
+  }, [cat, lang, house]);
   if (!cat) return <p className="m-0 p-3 text-sm text-ink-soft">Loading the graphics…</p>;
   return (
     <ul aria-label="Graphics templates" className="m-0 grid list-none grid-cols-2 gap-2 p-2">

@@ -56,6 +56,7 @@ class Scene(BaseModel):
     # words of the narration that land with a hit (zoom punch, shake, flash, sound); pacing.py also finds punchy
     # words by itself
     impacts: list[str] = []
+    hit_style: str = ""  # how its hits look (pacing.HIT_STYLES); "" = punch
     cuts: list[tuple[float, float]] = []
     cuts_key: str = ""
     # Timeline edits: where the footage starts (seconds into the clip), how it fills the frame, the second clip of a
@@ -140,6 +141,9 @@ class VideoScript(BaseModel):
     key_visual: str = ""
     key_scene: int = 0
     captions: CaptionStyle = CaptionStyle()
+    channel: str = ""  # the channel profile whose style was applied (profiles.PROFILES key); "" = General
+    motion: Literal["", "measured"] = ""  # profiles.ChannelProfile.motion; "" = the punchy edit Shorts always had
+    look: str = ""  # the footage colour grade (styles.LOOKS), set by a channel profile; "" = the clean grade Shorts always had
     # from a content plan's Fact Check sheet: the notes, the works they cite (a "Sources:" line in the description)
     # and a comment to pin under the video
     facts: list[str] = []

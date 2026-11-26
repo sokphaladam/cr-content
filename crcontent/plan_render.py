@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 from .config import ROOT
+from . import profiles
 from .director_plan import DirectorPlan, Footage, Shot
 
 # camera moves a renderer can do to a still photo; moving-camera shots on a photo get a slow push in (shot_footage
@@ -22,6 +23,7 @@ SLOW = 0.5  # a slow_motion shot plays at half speed...
 SLOW_MIN_FPS = 48  # ...only from a clip filmed for it: slowed, a 25-30 fps clip stutters
 TAIL = 0.5  # the last cutaway runs past the scene's estimated end, so no gap opens if the voice runs long
 DISSOLVE = 0.4  # seconds a cutaway planned with a cross dissolve fades in over
+SLOW_DISSOLVE = 0.8  # the same for a channel with measured motion (profiles.ChannelProfile.motion)
 # a shot's sound notes -> the sound effects the app can make (sfx.SOUNDS); only clear matches, nothing invented
 SOUND_WORDS = {"impact": ("impact", "hit", "thud", "slam", "boom", "crash", "strike"),
                "thunder": ("thunder", "storm", "rumble"),
@@ -123,6 +125,8 @@ def short_scenes(plan: DirectorPlan, scenes: list[dict]) -> tuple[list[dict], li
     mine = _plan_files(plan)
     match = _match(plan, [s.get("narration", "") for s in scenes])
     out, notes, filled = [], [], 0
+    profile = profiles.resolve(plan.project.channel_profile_id)[0]
+    dissolve = SLOW_DISSOLVE if profile and profile.motion == "measured" else DISSOLVE
     for i, scene in enumerate(scenes):
         scene = dict(scene)
         out.append(scene)
@@ -140,7 +144,8 @@ def short_scenes(plan: DirectorPlan, scenes: list[dict]) -> tuple[list[dict], li
             notes.append(f"Scene {i + 1}: kept the footage you chose.")
             continue
         first, footage, _ = cut[0]
-        scene["media"], scene["media_start"], scene["layout"] = project_path(footage.file), 0, "fill"
+        # a clip starts where the check saw the action (or the subject) clearest, when it found one
+        scene["media"], scene["media_start"], scene["layout"] = project_path(footage.file), footage.action_start or 0, "fill"
         scene["motion"] = PHOTO_MOVES.get(first.camera.movement, "push_in") if footage.kind == "photo" else ""
         scene["broll"] = []
         scene["sound"] = _sound_into(plan.shots, first)
@@ -151,7 +156,7 @@ def short_scenes(plan: DirectorPlan, scenes: list[dict]) -> tuple[list[dict], li
             end = cut[k + 1][2] if k + 1 < len(cut) else at + shot.duration_seconds + TAIL
             before = planned[planned.index(shot) - 1]  # the shot just before it in the plan
             scene["broll"].append({"media": project_path(f.file), "at": round(at, 2), "duration": round(end - at, 2),
-                                   "fade": DISSOLVE if before.transition_out == "cross_dissolve" else 0,
+                                   "fade": dissolve if before.transition_out == "cross_dissolve" else 0,
                                    "sound": cut_sound(before, shot), "speed": speed(shot, f, notes),
                                    "basis": basis})
         filled += 1

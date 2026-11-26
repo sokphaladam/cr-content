@@ -92,7 +92,12 @@ def available_fonts(lang: str) -> list[str]:
 
 EFFECTS = ("karaoke", "fill", "pop", "fade", "glitch")  # word by word / smooth sweep / words appear / whole line fades /
 # breaks in like a bad signal
-OUTLINES = ("outline", "shadow", "box", "glow")
+OUTLINES = ("outline", "shadow", "box", "glow", "soft_box")  # soft_box: captions only (a see-through dark box per line)
+# scene headlines: "box" = on a solid box (every project before channel styles); the clean ones sit on a dark fade at
+# the top of the frame instead. "kicker": left-aligned, a small label above a big title (Wildlife Facts); "rule":
+# centred, a thin accent rule and a small stamp under the title (Hidden History Files). Write "label | title" in a
+# headline for the small part.
+HEADLINE_STYLES = ("box", "kicker", "rule")
 POSITIONS = ("low", "middle", "high")
 SIZES = ("s", "m", "l")
 CASES = ("as_is", "upper", "lower")
@@ -314,6 +319,7 @@ class CaptionStyle(BaseModel):
     headline_color: str = "#FFFFFF"
     headline_background: str = "#000000"  # drawn ~90% opaque behind regular scene headlines
     hook_fill: str = "#FFFFFF"  # the opening hook's card; its text is dark or light to contrast with it
+    headline_style: str = "box"  # HEADLINE_STYLES
 
     def clean(self, lang: str) -> "CaptionStyle":
         """Unknown values back to the defaults, positions inside the frame, a font installed for this language."""
@@ -323,6 +329,7 @@ class CaptionStyle(BaseModel):
         s.case = s.case if s.case in CASES else "as_is"
         s.y = min(max(float(s.y), 0.08), 0.92)
         s.headline_y = min(max(float(s.headline_y), 0.03), 0.85)
+        s.headline_style = s.headline_style if s.headline_style in HEADLINE_STYLES else "box"
         s.words = min(max(int(s.words), 0), 6)
         s.color, s.highlight = _hex(s.color, "#F8FAFC"), _hex(s.highlight, "#FACC15")
         s.keyword = _hex(s.keyword, "#38BDF8")

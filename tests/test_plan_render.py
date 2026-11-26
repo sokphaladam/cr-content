@@ -128,6 +128,9 @@ def test_cutaway_transitions_and_sounds(plan, monkeypatch, tmp_path):
     whip = plan.shots[0].model_copy(update={"transition_out": "whip"})
     assert plan_render.cut_sound(whip, plan.shots[3]) == "whoosh"
     assert plan_render.cut_sound(plan.shots[0], plan.shots[3]) == ""  # nothing asked: no sound invented
+    plan.project.channel_profile_id = "hidden_history_files"  # a measured channel dissolves slower
+    out, _ = plan_render.short_scenes(plan, [{"narration": n, "media": ""} for n in NARR])
+    assert out[0]["broll"][0]["fade"] == plan_render.SLOW_DISSOLVE
 
 
 def test_long_scene_transitions(plan):

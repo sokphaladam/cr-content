@@ -62,6 +62,17 @@ def test_graphics_only_where_they_clarify():
     assert all(a[1] <= b[0] for a, b in zip(starts, starts[1:]))  # never on top of each other
 
 
+def test_the_lower_third_names_the_subject_above_the_captions():
+    p = plan()
+    p.continuity.subjects = ["Pearlfish (Encheliophis or Carapus sp.), elongated translucent-brown body"]
+    s = script()
+    for cy in (0.62, 0.71):
+        s.captions.y = cy
+        g = {d["clip"]["template"]: d["clip"]["props"] for d in by(edit_director.propose(s, p, L), "graphic")}["LowerThird"]
+        assert (g["title"], g["subtitle"]) == ("Pearlfish", "Encheliophis or Carapus sp.")
+        assert g["at_y"] == round(cy - 0.1, 2)  # the pill just above the captions
+
+
 def test_a_creators_graphic_is_kept_and_not_doubled():
     mine = Clip(id="mine", track="graphics", start=4.0, duration=3, template="LowerThird", props={"title": "Crow"})
     old = Clip(id="old", track="graphics", start=8.0, duration=3, template="Fact", origin="director")
@@ -150,3 +161,85 @@ def test_a_sound_the_creator_already_placed_is_not_proposed_again(monkeypatch):
     mine = Clip(id="w", track="sfx", start=16, duration=3, sound="water")
     assert by(edit_director.propose(script(mine), plan(), L), "sound") == []
     assert len(by(edit_director.propose(script(), plan(), L), "sound")) == 1
+
+
+def test_a_channel_projects_graphics_take_its_accent_and_entrance():
+    """Visual intelligence Phase 1: a measured channel's suggested graphics fade in, in its accent; General's keep the
+    templates' own defaults."""
+    general = {d["clip"]["template"]: d["clip"]["props"] for d in by(edit_director.propose(script(), plan(), L), "graphic")}
+    assert general["LowerThird"]["accent"] == "#FACC15" and general["LowerThird"]["enter"] == "slide_left"
+    history = script().model_copy(update={"channel": "hidden_history_files", "motion": "measured"})
+    history.captions.highlight = "#B99A60"
+    g = {d["clip"]["template"]: d["clip"]["props"] for d in by(edit_director.propose(history, plan(), L), "graphic")}
+    assert g["LowerThird"]["accent"] == "#B99A60" and g["LowerThird"]["enter"] == "fade"
+    assert g["LowerThird"]["title"] == "New caledonian crow"  # the graphic's own props still win
+
+
+def test_history_scenes_say_what_their_picture_is():
+    """Visual intelligence Phase 5: a history scene's footage is labelled on screen (essential, outside the graphics
+    budget): real archive material is credited, a stand-in is ILLUSTRATIVE, modern context is CONTEXT; a
+    reconstruction (label burnt in) and your own files get none, nor does a wildlife project."""
+    p = plan(weak_action=False)
+    p.project.channel_profile_id = "hidden_history_files"
+    looks = [Footage(source="archive", kind="photo", asset_type="archival", depicts="actual", author="National Archives"),
+             Footage(source="pexels", kind="video", asset_type="stock", depicts="illustrative"),
+             Footage(source="pexels", kind="video", asset_type="stock", depicts="illustrative"),
+             Footage(source="reconstruction", kind="photo", asset_type="reconstruction"),
+             Footage(source="own", kind="video", asset_type="own")]
+    for shot, f in zip(p.shots, looks):
+        shot.footage = f
+    p.shots[1].visual_origin = "evidence"
+    p.shots[1].subject = "the 1918 order"
+    p.shots[2].visual_origin = "context"
+    labels = {d["scene"]: d for d in by(edit_director.propose(script(), p, L), "graphic") if d["clip"]["template"] == "SourceLabel"}
+    assert set(labels) == {0, 1, 2} and all(d["essential"] for d in labels.values())
+    assert labels[0]["clip"]["props"]["kind"] == "ARCHIVE" and labels[0]["clip"]["props"]["source"] == "National Archives"
+    assert labels[1]["clip"]["props"]["kind"] == "ILLUSTRATIVE" and "the 1918 order" in labels[1]["clip"]["props"]["source"]
+    assert labels[2]["clip"]["props"]["kind"] == "CONTEXT"
+    wildlife = plan(weak_action=False)
+    wildlife.shots[1].footage = looks[1]
+    assert not [d for d in by(edit_director.propose(script(), wildlife, L), "graphic") if d["clip"]["template"] == "SourceLabel"]
+    # a label the creator placed is kept, not doubled
+    mine = Clip(id="mine", track="graphics", start=0.5, duration=2, template="SourceLabel", props={"kind": "ARCHIVE"})
+    again = {d["scene"] for d in by(edit_director.propose(script(mine), p, L), "graphic") if d["clip"]["template"] == "SourceLabel"}
+    assert 0 not in again
+
+
+def test_routine_script_sounds_and_graphics_are_proposed_as_written():
+    from crcontent import director_plan, edit_director, importer, references
+
+    raw = """Title: Spider
+[0–3s]
+File: https://upload.wikimedia.org/a.jpg
+Visual: Bolas spider (Mastophora sp.) on a leaf, close-up
+On-screen Text: BOLAS SPIDER | No web at all
+Sound: whoosh
+Graphic: Label | Bolas spider (Mastophora sp.)
+Voiceover: This spider never builds a web, yet moths come to it.
+[3–8s]
+File: https://upload.wikimedia.org/b.jpg
+Visual: Silk line, close-up
+On-screen Text: THE TRAP | One sticky ball
+Sound: impact, riser
+Graphic: Fact | 5 cm
+Voiceover: It swings one sticky ball on a line up to 5 centimetres long.
+[8–12s]
+File: https://upload.wikimedia.org/c.jpg
+Visual: Moth caught
+On-screen Text: THE CATCH | Stuck for good
+Graphic: none
+Voiceover: The moth comes looking for a mate and finds a trap instead, with 3 seconds to live.
+"""
+    script = importer.parse_basic(references.strip(raw))
+    assert "whoosh" not in " ".join(s.narration for s in script.scenes)  # an edit note is never read aloud
+    plan = director_plan.from_scenes(script.title, "short", "en", "cinematic_wildlife", [s.model_dump() for s in script.scenes])
+    references.attach(plan, raw)
+    for s, n in zip(plan.scenes, importer.scene_notes(raw)):
+        s.visual_notes, s.sounds, s.graphic = n["visual"], n.get("sound", "").replace(",", " ").split(), n.get("graphic", "")
+    plan = director_plan.script_cuts(plan)
+    out = edit_director.propose(script, plan, [3.0, 5.0, 4.0])
+    got = [(d["scene"], d["clip"].get("template") or d["clip"].get("sound")) for d in out["decisions"] if d["kind"] != "calm"]
+    assert (0, "LowerThird") in got and (1, "Fact") in got and (0, "whoosh") in got
+    assert (1, "impact") in got and (1, "riser") in got
+    assert not any(s == 2 and k in ("Fact", "LowerThird", "Process") for s, k in got)  # "none": no graphic there
+    assert sum(k == "LowerThird" for _, k in got) == 1  # the script's label, not a second automatic one

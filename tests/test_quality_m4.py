@@ -87,10 +87,13 @@ def test_story_review_maps_ai_answer_to_advisory_checks(monkeypatch):
                         {"aspect": "ending", "ok": True, "title": "Loops back", "note": "Good.", "scene": 0},
                         {"aspect": "hook", "ok": True, "title": "dup", "note": "", "scene": 0}]}
     reply = SimpleNamespace(content=[SimpleNamespace(type="text", text=json.dumps(answer))])
-    client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=lambda **kw: reply)))
+    sent = {}
+    client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=lambda **kw: sent.update(kw) or reply)))
     monkeypatch.setattr("crcontent.script.make_client", lambda: client)
-    s = VideoScript(title="T", caption="c", hashtags=[], scenes=[Scene(narration="Hi", visual_query="q")])
+    s = VideoScript(title="T", caption="c", hashtags=[], scenes=[Scene(narration="Hi", visual_query="secret query")])
     rep = qp.story_review(qp.StoryRequest(script=s))
+    assert "secret query" not in sent["messages"][0]["content"]  # footage searches aren't reviewed
+    assert not any("footage" in c["id"] for c in rep["checks"])
     hook = by(rep, "ai.story.hook")
     assert len(hook) == 1 and hook[0]["status"] == "warning" and hook[0]["scene"] == 0
     assert by(rep, "ai.story.ending")[0]["status"] == "pass"

@@ -302,7 +302,10 @@ def art_status():
             # started here, or a download already running (a render job, another process) that is still growing
             item["downloading"] = art_downloads.get(key) == "downloading" or bool((item["progress"] or {}).get("active"))
             item["error"] = "" if item["downloading"] else art_downloads.get(key, "")
-    return {**status, "addon": addons.status(), "motions": fx.MOTIONS, "effects": fx.EFFECTS}
+    from .pacing import HIT_STYLES
+
+    return {**status, "addon": addons.status(), "motions": fx.MOTIONS, "effects": fx.EFFECTS,
+            "hit_styles": {k: v["label"] for k, v in HIT_STYLES.items()}}
 
 
 @app.get("/api/art/progress")
@@ -600,6 +603,33 @@ def timeline_catalog():
 class StillsRequest(BaseModel):
     lang: str = "en"
     items: list[dict] = Field(default_factory=list, max_length=20)  # {template, props, seconds, version}
+    captions: dict = Field(default_factory=dict)  # the project's CaptionStyle: its fonts and channel look (gt.house)
+
+
+def _graphics_house(captions: dict, lang: str) -> dict:
+    """What a project's graphics draw with besides their props (graphic_templates.house), from its caption style."""
+    from . import graphic_templates as gt
+    from .styles import CaptionStyle
+
+    try:
+        style = CaptionStyle(**{k: v for k, v in captions.items() if k in CaptionStyle.model_fields}).clean(lang)
+    except ValueError:  # a bad style never stops a preview: the general look
+        style = CaptionStyle()
+    return gt.house(style, lang, LANGS.get(lang, LANGS["en"]).font_file)
+
+
+@app.post("/api/graphics/live")
+def graphic_live(req: StillsRequest):
+    """What the preview needs to play graphics live (Remotion's player, the render's own templates): each item's
+    checked props as the render gets them ({props}, or {errors}), and the project's look (`house`: fonts as data:
+    URLs, a channel's clean look) once for all of them."""
+    from . import graphic_templates as gt
+
+    items = []
+    for it in req.items:
+        props, errors = gt.validate(str(it.get("template", "")), it.get("props") or {}, int(it.get("version") or 0))
+        items.append({"errors": errors} if errors else {"props": props})
+    return {"house": _graphics_house(req.captions, req.lang), "items": items}
 
 
 @app.post("/api/graphics/stills")
@@ -607,8 +637,6 @@ def graphic_stills(req: StillsRequest):
     """Preview frames of graphics (Remotion, transparent PNGs, cached by template, version, props and length). Each
     item answers {key, url} when made, or {errors} (invalid props) / {failed} (couldn't render), never silently."""
     from . import graphic_templates as gt
-    from .shorts import motion
-    from .styles import font_path
 
     out, jobs = [], []
     for it in req.items:
@@ -620,12 +648,12 @@ def graphic_stills(req: StillsRequest):
         job = {"template": it["template"], "props": props, "seconds": seconds}
         jobs.append(job)
         out.append(job)
-    profile = LANGS.get(req.lang, LANGS["en"])
-    made = gt.render_stills(jobs, motion.font_url(font_path(profile.font_file))) if jobs else {}
+    house = _graphics_house(req.captions, req.lang)
+    made = gt.render_stills(jobs, house) if jobs else {}
     for k, item in enumerate(out):
         if "errors" in item:
             continue
-        key = gt.still_key(item["template"], item["props"], item["seconds"])
+        key = gt.still_key(item["template"], item["props"], item["seconds"], house)
         out[k] = {"key": key, "url": f"/api/graphics/stills/{key}.png"} if not made.get(key) else {"failed": made[key]}
     return {"items": out}
 
@@ -832,8 +860,10 @@ class ImportRequest(BaseModel):
 @app.post("/api/import")
 def import_pasted(req: ImportRequest):
     """Pasted free-form script -> structured script (Gemini, or the basic parser as a fallback)."""
-    try:
-        script, lang, method = import_script(req.text, req.lang, use_claude=bool(os.getenv("GEMINI_API_KEY")))
+    from .history import pasted
+
+    try:  # a research section under the script is never read as scenes
+        script, lang, method = import_script(pasted.split(req.text)[0], req.lang, use_claude=bool(os.getenv("GEMINI_API_KEY")))
     except ValueError as e:
         raise HTTPException(422, str(e))
     return {"script": script.model_dump(), "lang": lang, "method": method}
@@ -979,7 +1009,13 @@ def _run_render(job_id: str, req: RenderRequest) -> None:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             meta["draft"] = req.draft_id
             try:
-                profiles.stamp(meta, drafts.load(req.draft_id).plan)
+                plan = drafts.load(req.draft_id).plan
+                profiles.stamp(meta, plan)
+                from .quality_preview import plan_footage_checks
+
+                found: list = []  # the plan's footage findings, kept with the video for the final inspector
+                plan_footage_checks(found, plan, req.script.scenes)
+                meta["footage_checks"] = found
             except KeyError:  # the draft was deleted while it rendered
                 pass
             if verdict is not None:
@@ -1496,9 +1532,19 @@ def script_video(req: ScriptVideoRequest):
         raise HTTPException(400, "A script written from research becomes a Short; long videos can't take it yet.")
 
     def tag(plan):  # the project remembers its channel profile (none: the general defaults, as before profiles)
-        from . import references
+        from . import importer, references, sfx
+        from .history import pasted
 
-        references.attach(plan, req.text)  # links and named sources in the script: tried as footage first
+        # links and named sources in the script: tried as footage first; a research section's sources are evidence, not footage
+        raw = pasted.split(req.text)[0]
+        references.attach(plan, raw)
+        notes = importer.scene_notes(raw)
+        if references.FILE.search(raw) and len(notes) == len(plan.scenes):
+            # the routine's full Visual line (its cuts and subject), and its Sound: / Graphic: edit notes
+            for s, n in zip(plan.scenes, notes):
+                s.visual_notes = n.get("visual", s.visual_notes)
+                s.sounds = [w for w in re.split(r"[\s,]+", n.get("sound", "").lower()) if w in sfx.SOUNDS]
+                s.graphic = n.get("graphic", "")
         if profile:
             plan.project.channel_profile_id, plan.project.channel_profile_version = profile.id, profile.version
         return plan
@@ -1519,11 +1565,17 @@ def script_video(req: ScriptVideoRequest):
                 {"narration": s.voiceover, "visual_query": s.visual, "on_screen_text": s.text} for s in table.scenes])
             plan.project.target_seconds = req.target_seconds
             return _start_long(req.text, tag(plan), _choice(req)) | {"profile_note": profile_note}
+    from .history import pasted
+
+    # a research section under the script (the daily scripts routine writes one for History): read into the
+    # project's brief below, never into its scenes
+    text, research_text = pasted.split(req.text)
     try:
         from . import references
 
-        script, lang, method = import_script(references.strip(req.text), req.lang,
-                                             use_claude=bool(os.getenv("GEMINI_API_KEY")))
+        # a routine script (File: lines) is already labelled line by line: the free parser reads it, no Gemini call
+        script, lang, method = import_script(references.strip(text), req.lang,
+                                             use_claude=bool(os.getenv("GEMINI_API_KEY")) and not references.FILE.search(text))
     except ValueError as e:
         raise HTTPException(422, str(e))
     plan = director_plan.from_scenes(script.title, req.format, lang, req.visual_style,
@@ -1532,6 +1584,7 @@ def script_video(req: ScriptVideoRequest):
     tag(plan)
     if profile:  # a new project starts in its channel's look; a general one keeps the general captions
         script.captions = profiles.theme_captions(profile, lang)
+        script.look, script.motion, script.channel = profile.look, profile.motion, profile.id
     if req.format == "long":  # the job directs it, so the plan shows up in its progress log
         return _start_long(director_plan.longform_markdown(plan), plan, _choice(req)) | {"method": method, "profile_note": profile_note}
     problems: list[str] = []
@@ -1545,7 +1598,9 @@ def script_video(req: ScriptVideoRequest):
     voice_note = f"{req.voice} doesn't speak this script's language, so the default voice is used." if req.voice and not voice else ""
     draft_id, _ = drafts.create(drafts.Draft(script=script, lang=lang, topic=script.title, plan=plan, voice=voice,
                                              rate=req.rate or drafts.Draft.model_fields["rate"].default, music=req.music))
-    if research is not None:  # the topic's approved research now belongs to this project
+    if research is None and research_text:  # the script's own research: the brief, ready to review and approve
+        research = pasted.parse(research_text, script.title)
+    if research is not None:  # the topic's approved research (or the script's own) now belongs to this project
         from .history import research as hr
 
         hr.write(_research_path("draft", draft_id), research.model_copy(update={
@@ -1560,6 +1615,10 @@ def _direct_or_keep(plan: "director_plan.DirectorPlan", log, research=None) -> "
     """The AI Director's plan when Gemini is set up and answers; otherwise the plan seeded from the script, said in `log`."""
     from . import ai_director
 
+    cut = director_plan.script_cuts(plan)
+    if cut:  # the daily scripts routine already planned every cut with its own file: no Gemini call needed
+        log(f"Director: your script planned the cuts ({len(cut.shots)} shots, one per File: link), AI Director skipped")
+        return cut
     if not os.getenv("GEMINI_API_KEY"):
         log("Director: Gemini isn't set up, so the plan is one shot per scene from your script. Add a key in Settings.")
         return plan
@@ -2127,7 +2186,13 @@ def _running_plan_job(key: str) -> str | None:
 def plan_read(kind: str, ref: str):
     with jobs_lock:
         job = _running_plan_job(f"{kind}/{ref}")
-    return _plan_get(kind, ref).model_dump() | {"footage_job": job, "media_folder": str(_plan_media(kind, ref))}
+    from . import shot_footage
+    from .longform import footage as lf, settings as lsettings
+
+    plan = _plan_get(kind, ref)
+    # which libraries a footage search would use, and which are skipped (no key, rate limited) — shown before searching
+    providers = lf.status(shot_footage.sources(plan, lsettings.load()))
+    return plan.model_dump() | {"footage_job": job, "media_folder": str(_plan_media(kind, ref)), "providers": providers}
 
 
 def _run_plan_footage(job_id: str, kind: str, ref: str, shot_ids: list[str]) -> None:
@@ -2146,12 +2211,13 @@ def _run_plan_footage(job_id: str, kind: str, ref: str, shot_ids: list[str]) -> 
             stored = _plan_get(kind, ref)
             for s in stored.shots:
                 if s.id == shot.id:
-                    s.footage, s.candidates, s.warnings = shot.footage, shot.candidates, shot.warnings
+                    s.footage, s.candidates, s.warnings, s.searches = shot.footage, shot.candidates, shot.warnings, shot.searches
             _plan_put(kind, ref, stored)
 
     try:
         log("[1/1] Finding footage for every shot")
         plan = shot_footage.find(_plan_get(kind, ref), _plan_media(kind, ref), lsettings.load(), shot_ids, log=log,
+                                 project=f"{kind}/{ref}",
                                  save=save, cancelled=lambda: job.get("cancel", False))
         with save_lock:
             stored = _plan_get(kind, ref)
@@ -2238,6 +2304,14 @@ class AssembleRequest(BaseModel):
     scenes: list[dict] = []  # a Short: the editor's scenes as they are now (unsaved edits included)
 
 
+def _library_record(plan, kind: str, ref: str) -> None:
+    """The footage going into the video is approved: kept in your footage library for later projects."""
+    from . import footage_library
+
+    for shot in plan.shots:
+        footage_library.record(shot.footage, shot, f"{kind}/{ref}")
+
+
 @app.post("/api/plans/{kind}/{ref}/assemble")
 def plan_assemble(kind: str, ref: str, req: AssembleRequest):
     """Put the plan's footage into the video: a Short gets its scenes back to load into the editor (where they can
@@ -2252,8 +2326,11 @@ def plan_assemble(kind: str, ref: str, req: AssembleRequest):
 
         if _longform_job(ref):  # takes jobs_lock itself
             raise HTTPException(409, "This video is rendering. Wait for it to finish.")
-        return {"notes": longform.apply_plan(_longform_dir(ref), plan)}
+        notes = longform.apply_plan(_longform_dir(ref), plan)
+        _library_record(plan, kind, ref)
+        return {"notes": notes}
     scenes, notes = plan_render.short_scenes(plan, req.scenes)
+    _library_record(plan, kind, ref)
     return {"scenes": scenes, "mood": plan.edit_plan.music_mood, "notes": notes}
 
 
@@ -2274,6 +2351,40 @@ def plan_pick(kind: str, ref: str, shot_id: str, req: PickRequest):
         raise HTTPException(400, "That alternative is gone. Reload the plan.")
     except (_requests.RequestException, OSError, RuntimeError) as e:
         raise HTTPException(502, f"Couldn't download that alternative: {e}")
+    from . import footage_library
+
+    shot = next(s for s in plan.shots if s.id == shot_id)
+    footage_library.record(shot.footage, shot, f"{kind}/{ref}")  # you chose it: reusable in later projects
+    if note := footage_library.reuse_note(shot.footage, f"{kind}/{ref}"):
+        shot.warnings.append(note)
+    _plan_put(kind, ref, plan)
+    return plan.model_dump()
+
+
+@app.post("/api/plans/{kind}/{ref}/shots/{shot_id}/own")
+def plan_own(kind: str, ref: str, shot_id: str, file: UploadFile = File(...)):
+    """Your own clip or photo for one shot: saved in the project's media folder as <shot id>.<ext> (where a footage
+    search looks first anyway), used now, and the shot locked."""
+    from . import shot_footage
+
+    if kind == "short":
+        raise HTTPException(400, "Swap a beat's clip on the Pre-flight page.")
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in IMAGE_EXTS | VIDEO_EXTS:
+        raise HTTPException(400, "Use a photo (jpg, png, webp) or a video (mp4, mov, webm).")
+    if not re.fullmatch(r"shot-\d+-\d+", shot_id):  # it names the file: nothing else gets through
+        raise HTTPException(400, "Unknown shot.")
+    plan = _plan_get(kind, ref)
+    if not any(s.id == shot_id for s in plan.shots):
+        raise HTTPException(404, "That shot isn't in the plan any more.")
+    media = _plan_media(kind, ref)
+    media.mkdir(parents=True, exist_ok=True)
+    for old in media.glob(f"{shot_id}.*"):  # one own file per shot: the newest
+        if old.suffix.lower() in IMAGE_EXTS | VIDEO_EXTS:
+            old.unlink()
+    dest = media / f"{shot_id}{ext}"
+    _save_upload(file, dest)
+    plan = shot_footage.use_own(plan, shot_id, dest)
     _plan_put(kind, ref, plan)
     return plan.model_dump()
 
@@ -2282,15 +2393,36 @@ def plan_pick(kind: str, ref: str, shot_id: str, req: PickRequest):
 def plan_update(kind: str, ref: str, plan: director_plan.DirectorPlan):
     """The user's edits (validated like any plan). Edited shots should come back with locked=true.
     Footage isn't edited here (a search may be saving some right now): it changes through /footage and /pick."""
-    stored = {s.id: s for s in _plan_get(kind, ref).shots}  # 404 for a project without one
+    old_plan = _plan_get(kind, ref)  # 404 for a project without one
+    stored = {s.id: s for s in old_plan.shots}
+    # the channel profile changes only through /channel (a deliberate click), never by a stale editor save
+    plan.project.channel_profile_id = old_plan.project.channel_profile_id
+    plan.project.channel_profile_version = old_plan.project.channel_profile_version
     for shot in plan.shots:
         if shot.id in stored:
             old = stored[shot.id]
-            shot.footage, shot.candidates, shot.warnings = old.footage, old.candidates, old.warnings
+            shot.footage, shot.candidates, shot.warnings, shot.searches = old.footage, old.candidates, old.warnings, old.searches
     from . import shot_footage
 
     plan.warnings = shot_footage.plan_warnings(plan)
     plan.story_warnings = director_plan.story_check(plan)
+    _plan_put(kind, ref, plan)
+    return plan.model_dump()
+
+
+class ChannelRequest(BaseModel):
+    profile_id: str  # profiles.PROFILES key
+
+
+@app.post("/api/plans/{kind}/{ref}/channel")
+def plan_channel(kind: str, ref: str, req: ChannelRequest):
+    """Apply a channel profile to an existing project (the editor's "Apply channel style"): the plan records its id
+    and version. The look itself (captions, colour grade) is the editor's to save with the draft."""
+    profile, note = profiles.resolve(req.profile_id)
+    if profile is None:
+        raise HTTPException(400, note or "Choose a channel profile.")
+    plan = _plan_get(kind, ref)
+    plan.project.channel_profile_id, plan.project.channel_profile_version = profile.id, profile.version
     _plan_put(kind, ref, plan)
     return plan.model_dump()
 
@@ -2957,6 +3089,78 @@ def preview_shot(req: ShotPreviewRequest):
             raise HTTPException(422, str(e))
         os.replace(tmp, out)
     imagegen.unload_later()
+    return _media_info(out)
+
+
+class PacingScene(BaseModel):
+    words: list[dict] = Field(default_factory=list, max_length=400)  # {text, start}: seconds into the scene's voice
+    impacts: list[str] = Field(default_factory=list, max_length=50)   # the words the script marks as hits
+    length: float = 0
+    calm: str = ""
+    still: bool = False   # its picture is a photo (re-framed more often than a moving clip)
+    broll: bool = False   # it has cutaways (no re-framing cuts)
+
+
+class PacingRequest(BaseModel):
+    scenes: list[PacingScene] = Field(default_factory=list, max_length=200)
+    motion: str = ""  # the project's motion style ("measured": every scene calm unless switched off)
+
+
+@app.post("/api/pacing")
+def scene_pacing(req: PacingRequest):
+    """Each scene's hits (zoom punch, shake, flash) and re-framing cuts, in seconds into the scene, as the render
+    works them out (pipeline.render_scenes: pacing.impacts and pacing.cuts), so the preview can show them."""
+    from types import SimpleNamespace
+
+    from . import pacing
+
+    out = []
+    for i, s in enumerate(req.scenes):
+        words = [SimpleNamespace(text=str(w.get("text", "")), start=float(w.get("start") or 0)) for w in s.words]
+        calm = s.calm in ("auto", "on") or (req.motion == "measured" and s.calm != "off")
+        impacts = pacing.impacts(words, s.impacts, s.length, hook=i == 0, auto=not calm)
+        cuts = [] if s.broll else pacing.cuts(s.length, impacts, (pacing.CUT_EVERY if s.still else 2.6) * (1.8 if calm else 1))
+        out.append({"impacts": impacts, "cuts": cuts})
+    return {"scenes": out}
+
+
+class ScenePreviewRequest(BaseModel):
+    media: str  # a scene's photo (library-relative, as the scene stores it)
+    motion: str = ""
+    effects: list[str] = []
+    look: str = ""
+    first: bool = False  # the opening scene: no vignette (it's the frame the feed shows), as the render does
+    hit_style: str = ""  # with one: a hit 1.2 s in, to see how it looks
+
+
+@app.post("/api/scene/preview-shot")
+def scene_preview_shot(req: ScenePreviewRequest):
+    """A few seconds of a scene's photo with its camera move and effects, made by the render's own fx.render_shot
+    (pipeline's base vignette included), so the effect picker shows the real thing (free, local, cached)."""
+    from . import fx
+
+    picture = (ROOT / req.media).resolve()
+    if ROOT.resolve() not in picture.parents or not picture.is_file() or picture.suffix.lower() not in IMAGE_EXTS:
+        raise HTTPException(400, "Only a scene's photo can be previewed with a camera move.")
+    if not fx.available():
+        raise HTTPException(400, "Camera moves and effects aren't available on this computer.")
+    motion = req.motion if req.motion in fx.MOTIONS else "push_in"
+    effects = [*([] if req.first else ["vignette"]), *(e for e in req.effects if e in fx.EFFECTS and e != "vignette")]
+    from .pacing import HIT_STYLES
+
+    style = req.hit_style if req.hit_style in HIT_STYLES else ""
+    key = hashlib.sha1(json.dumps([str(picture), picture.stat().st_mtime, motion, effects, req.look, style]).encode()).hexdigest()[:16]
+    out = CACHE_DIR / "preview" / f"scene-{key}.mp4"
+    if not out.exists():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_suffix(".part.mp4")
+        try:
+            fx.render_shot(picture, 4.0, tmp, motion=motion, effects=effects,
+                           beats=[0.0] if "flash" in effects else [], look=req.look,
+                           impacts=[1.2] if style else [], hit_style=style)
+        except RuntimeError as e:
+            raise HTTPException(422, str(e))
+        os.replace(tmp, out)
     return _media_info(out)
 
 

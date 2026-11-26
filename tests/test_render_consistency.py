@@ -71,9 +71,36 @@ def test_the_render_records_why_clips_were_left_out():
         Clip(id="bad", track="graphics", start=1, template="LowerThird", props={"title": ""})])
     left = {}
     timeline.sound_events(s, 10, lambda m: None, left)
-    timeline.graphic_clips(s, 10, "", lambda m: None, left_out=left)
+    timeline.graphic_clips(s, 10, {}, lambda m: None, left_out=left)
     assert left == {"late": "it starts after the video ends", "gone": "the sound isn't in the library", "bad": "Title is empty."}
     hidden = s.model_copy(update={"tracks": {"graphics": TrackState(hidden=True)}})
     left = {}
-    timeline.graphic_clips(hidden, 10, "", lambda m: None, left_out=left)
+    timeline.graphic_clips(hidden, 10, {}, lambda m: None, left_out=left)
     assert left == {"bad": "the graphics lane is hidden"}
+
+
+def test_the_preview_gets_the_renders_hits_and_cuts():
+    """/api/pacing is what the live preview draws: the hook's hit, punchy words, re-framing cuts, none when calm."""
+    from fastapi.testclient import TestClient
+
+    from crcontent import pacing, web
+
+    words = [{"text": "This", "start": 0.0}, {"text": "fish", "start": 0.3}]
+    c = TestClient(web.app)
+    hook, calm = c.post("/api/pacing", json={"scenes": [{"words": words, "length": 5.3, "still": True},
+                                                         {"words": words, "length": 5.3, "still": True, "calm": "on"}]}).json()["scenes"]
+    assert hook["impacts"] == [pacing.HOOK_FALLBACK] and hook["cuts"]
+    assert calm["impacts"] == []
+    measured = c.post("/api/pacing", json={"motion": "measured", "scenes": [{"words": words, "length": 5.3}]}).json()["scenes"][0]
+    assert measured["impacts"] == []  # a measured channel: no automatic hit, not even on the hook
+
+
+def test_a_scenes_hit_style_changes_how_its_hits_look():
+    """pacing.HIT_STYLES: "" stays the punch every video had; a video clip's hit follows its style."""
+    from crcontent import pacing, render
+    from crcontent.script import Scene
+
+    assert pacing.hit_style("") is pacing.HIT_STYLES["punch"] and Scene(narration="x", visual_query="y").hit_style == ""
+    assert "1+0.07*" in render._pace_filter(1080, 1920, [0.6], [])  # unchanged without a style
+    assert "1+0.04*" in render._pace_filter(1080, 1920, [0.6], [], "soft") and "brightness='0'" in render._pace_filter(1080, 1920, [0.6], [], "soft")
+    assert "1+0.0*" in render._pace_filter(1080, 1920, [0.6], [], "none")

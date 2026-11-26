@@ -7,6 +7,7 @@ import { isImagePath, relativeTime } from "@/lib/format";
 import type { DraftTimeline } from "@/lib/useDraftTimeline";
 import { Button, DropZone, IconButton, Segmented, buttonClass, useToast } from "./ui";
 import { HighlightsCard } from "./HighlightsCard";
+import { EffectPicker } from "./EffectPicker";
 import { CaptionPanel, LiveControls, LiveFrame, type FrameEdits } from "./LivePreview";
 import { MusicVideoOptions } from "./MusicVideoOptions";
 import { PackagingReview } from "./PackagingReview";
@@ -907,6 +908,11 @@ export function PreviewPane({
       ]}
     />
   );
+  // the effect picker under the preview: the selected graphic's look, or the scene's camera move and effects
+  const seg = live?.timeline.segments[live.timeline.pos.i];
+  const picker = live && seg && (
+    <EffectPicker edit={live.edit} scene={seg.scene} footage={seg.footage} index={seg.index} lang={lang} />
+  );
   const screen = showProgress ? (
     <Progress job={job} title={job?.kind === "excel" ? job.title : jobTitle} />
   ) : showVideo && detail ? (
@@ -951,7 +957,10 @@ export function PreviewPane({
         </div>
         <div className="mx-auto w-full max-w-[560px] shrink-0 px-4 pt-3 pb-3">
           {!showProgress && !showVideo && scene && live ? (
-            <LiveControls timeline={live.timeline} music={live.music} edit={live.edit} />
+            <div className="flex flex-col gap-2">
+              <LiveControls timeline={live.timeline} music={live.music} edit={live.edit} />
+              {picker}
+            </div>
           ) : (
             showVideo && <p className="m-0 text-center text-sm text-ink-soft">The rendered video. Switch to Edit to keep changing the draft, then render again.</p>
           )}
@@ -976,6 +985,7 @@ export function PreviewPane({
         <Phone landscape={landscape}>{screen}</Phone>
 
         {!showProgress && !showVideo && scene && live && <LiveControls timeline={live.timeline} music={live.music} edit={live.edit} />}
+        {!showProgress && !showVideo && scene && live && picker}
         {!showProgress && !showVideo && scene && live?.options && (
           <CaptionPanel style={live.edit.captions} onChange={live.edit.setCaptions} options={live.options} lang={lang} />
         )}

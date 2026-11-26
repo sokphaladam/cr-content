@@ -1,0 +1,157 @@
+{
+ "_about": "Visual intelligence plan: inspector verdicts for known footage situations and the match each gets. 'now' pins shot_footage.match_of (Phase 3: exact action needs subject >= 8); 'quality' pins quality_label from the check's quality score alone. Verdicts are hand-written from the plan's examples; replace/extend with verdicts from real reviewed clips when calibrating.",
+ "cases": [
+  {
+   "id": "hagfish-slime",
+   "note": "wildlife exact action shown",
+   "shot": {
+    "subject": "Pacific hagfish",
+    "action": "releasing a slime cloud when attacked",
+    "evidence": "exact_action"
+   },
+   "verdict": {
+    "subject": 9,
+    "action": 8,
+    "quality": 7,
+    "problem": ""
+   },
+   "now": "exact"
+  },
+  {
+   "id": "hagfish-swimming",
+   "note": "right animal, action missing: subject only, never exact",
+   "shot": {
+    "subject": "Pacific hagfish",
+    "action": "releasing a slime cloud when attacked",
+    "evidence": "exact_action"
+   },
+   "verdict": {
+    "subject": 9,
+    "action": 1,
+    "quality": 9,
+    "problem": "swimming, no slime"
+   },
+   "now": "subject_only",
+   "quality": "excellent"
+  },
+  {
+   "id": "hagfish-pretty-no-action",
+   "note": "perfect quality must not compensate for a missing action",
+   "shot": {
+    "subject": "Pacific hagfish",
+    "action": "releasing a slime cloud when attacked",
+    "evidence": "exact_action"
+   },
+   "verdict": {
+    "subject": 10,
+    "action": 4,
+    "quality": 10,
+    "problem": ""
+   },
+   "now": "subject_only"
+  },
+  {
+   "id": "raven-vs-crow",
+   "note": "look-alike species",
+   "shot": {
+    "subject": "Common raven",
+    "action": "bending a wire into a hook",
+    "evidence": "exact_action"
+   },
+   "verdict": {
+    "subject": 4,
+    "action": 7,
+    "quality": 8,
+    "problem": "a crow"
+   },
+   "now": "weak"
+  },
+  {
+   "id": "raven-borderline-subject",
+   "note": "subject 7 is not sure enough for an exact action (>= 8): subject only",
+   "shot": {
+    "subject": "Common raven",
+    "action": "bending a wire into a hook",
+    "evidence": "exact_action"
+   },
+   "verdict": {
+    "subject": 7,
+    "action": 8,
+    "quality": 8,
+    "problem": ""
+   },
+   "now": "subject_only"
+  },
+  {
+   "id": "raven-perched",
+   "note": "subject shot, no action claimed",
+   "shot": {
+    "subject": "Common raven",
+    "action": "",
+    "evidence": "subject"
+   },
+   "verdict": {
+    "subject": 8,
+    "action": null,
+    "quality": 7,
+    "problem": ""
+   },
+   "now": "good"
+  },
+  {
+   "id": "savanna-blurry",
+   "note": "right subject but blurry: still the right shot, its quality is for review",
+   "shot": {
+    "subject": "African savanna at dawn",
+    "action": "",
+    "evidence": "supporting"
+   },
+   "verdict": {
+    "subject": 8,
+    "action": null,
+    "quality": 2,
+    "problem": "heavy blur"
+   },
+   "now": "good",
+   "quality": "review"
+  },
+  {
+   "id": "1918-modern-street",
+   "note": "history: modern street for a 1918 order is the wrong period",
+   "history": true,
+   "shot": {
+    "subject": "government building, 1918",
+    "action": "",
+    "evidence": "supporting"
+   },
+   "verdict": {
+    "subject": 7,
+    "action": null,
+    "quality": 8,
+    "problem": "modern cars",
+    "period": 2,
+    "specific": 1
+   },
+   "now": "weak"
+  },
+  {
+   "id": "1918-period-street",
+   "note": "history: period-appropriate context",
+   "history": true,
+   "shot": {
+    "subject": "government building, 1918",
+    "action": "",
+    "evidence": "supporting"
+   },
+   "verdict": {
+    "subject": 8,
+    "action": null,
+    "quality": 6,
+    "problem": "",
+    "period": 8,
+    "specific": 3
+   },
+   "now": "good"
+  }
+ ]
+}

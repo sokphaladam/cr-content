@@ -46,7 +46,7 @@ def test_render_leaves_invalid_graphics_out_and_says_why():
     ok = Clip(id="a", track="graphics", start=1, duration=2, template="LowerThird", props={"title": "Raven"})
     bad = Clip(id="b", track="graphics", start=1, duration=2, template="LowerThird", props={"title": ""})
     notes = []
-    todo = timeline.graphic_clips(script(ok, bad), 10, "", notes.append)
+    todo = timeline.graphic_clips(script(ok, bad), 10, {}, notes.append)
     assert [c["clip"] for c in todo] == ["a"] and todo[0]["props"]["title"] == "Raven"
     assert "graphic b (LowerThird) left out: Title is empty." in notes[0]
     assert timeline.check([bad]) == ["Graphic b (LowerThird): Title is empty."]
@@ -56,7 +56,7 @@ def test_a_freeze_frame_spotlight_holds_the_picture_at_its_start():
     spot = Clip(id="s", track="graphics", start=2.5, duration=2, template="Spotlight", props={})
     live = Clip(id="l", track="graphics", start=6, duration=2, template="Spotlight", props={"freeze": "no"})
     asked = []
-    todo = timeline.graphic_clips(script(spot, live), 10, "", frame_at=lambda t: asked.append(t) or "data:image/jpeg;x")
+    todo = timeline.graphic_clips(script(spot, live), 10, {}, frame_at=lambda t: asked.append(t) or "data:image/jpeg;x")
     assert asked == [2.5]
     assert todo[0]["props"]["photo"] == "data:image/jpeg;x" and todo[1]["props"]["photo"] == ""
 
@@ -73,10 +73,10 @@ def test_stills_endpoint(tmp_path, monkeypatch):
 
     monkeypatch.setattr(gt, "STILLS", tmp_path)
 
-    def fake(jobs, font=""):
+    def fake(jobs, house=None):
         made = {}
         for j in jobs:
-            key = gt.still_key(j["template"], j["props"], j["seconds"])
+            key = gt.still_key(j["template"], j["props"], j["seconds"], house)
             if j["props"].get("title") == "boom":
                 made[key] = "renderer crashed"
             else:
@@ -117,5 +117,19 @@ def test_a_real_preview_frame(tmp_path, monkeypatch):
     png = tmp_path / f"{gt.still_key('LowerThird', props, 2)}.png"
     alpha = subprocess.run(["ffmpeg", "-v", "error", "-i", str(png), "-vf", "alphaextract,format=gray", "-f", "rawvideo", "-"],
                            capture_output=True, check=True).stdout
-    covered = sum(1 for b in alpha if b > 200) / len(alpha)
+    covered = sum(1 for b in alpha if b > 120) / len(alpha)  # the pill's see-through box (62%) counts
     assert 0.005 < covered < 0.2  # a lower third, not an empty or a filled frame
+
+
+def test_a_channel_projects_graphics_take_its_look():
+    """The approved mockups: Wildlife's graphics round, History's near-square, both in the project's headline font
+    and caption colours; a General project gets no look, so its graphics draw as they always have."""
+    from crcontent import profiles
+    from crcontent.styles import CaptionStyle
+
+    assert set(gt.house(CaptionStyle(), "en")) == {"font"}
+    for pid, look in (("wildlife_facts", "round"), ("hidden_history_files", "square")):
+        style = profiles.theme_captions(profiles.PROFILES[pid], "en")
+        h = gt.house(style, "en")
+        assert (h["look"], h["ink"], h["tag_color"]) == (look, style.color, style.keyword)
+        assert gt.still_key("LowerThird", {"title": "Raven"}, 3, h) != gt.still_key("LowerThird", {"title": "Raven"}, 3)

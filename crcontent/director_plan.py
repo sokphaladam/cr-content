@@ -11,7 +11,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-VERSION = 2  # 2: story phases, beat roles and open loops (attention roadmap M1); v1 plans load with them empty
+# 2: story phases, beat roles and open loops (attention roadmap M1); v1 plans load with them empty
+# 3: shot brief, per-candidate scores and technical source metadata (visual intelligence plan, Phase 0); empty on older plans
+VERSION = 3
 ASPECTS = {"short": "9:16", "long": "16:9"}
 STYLES = ("cinematic_documentary", "cinematic_wildlife", "educational", "storytelling", "cinematic_history")
 KHMER = re.compile(r"[ក-៿]")
@@ -41,6 +43,24 @@ class Camera(BaseModel):
 
 MATCHES = ("own", "drawn", "exact", "good", "subject_only", "weak", "unchecked")
 ASSET_TYPES = ("own", "graphic", "archival", "museum", "photograph", "stock", "reconstruction")
+QUALITY_LABELS = ("excellent", "good", "review", "reject")  # visual intelligence plan 7.3; "" = not inspected
+
+
+class Technical(BaseModel):
+    """What FFprobe/FFmpeg measured on the downloaded source (visual intelligence plan 7.1). None/"" = not measured."""
+    fps: float | None = None
+    codec: str = ""
+    pix_fmt: str = ""
+    bitrate: int | None = None       # bits/s; a supporting signal, not proof of quality
+    file_size: int | None = None     # bytes
+    decode_error: str = ""
+    sharpness: float | None = None   # mean across sampled frames
+    exposure: float | None = None    # mean luma 0-255
+    frozen_seconds: float | None = None
+    black_seconds: float | None = None
+    watermark: bool | None = None
+    crop_scale: float | None = None  # enlargement the 9:16 crop needs (>1 = upscaled)
+    notes: list[str] = []            # why its quality label isn't "excellent", in plain words
 
 
 class Footage(BaseModel):
@@ -69,6 +89,23 @@ class Footage(BaseModel):
     rights: Literal["", "licensed", "rights_unknown"] = ""          # a licence is stated, or it must be checked
     period_score: int | None = None  # history: Gemini's 0-10 on the period (modern objects in an 802 AD shot: low)
     rights_note: str = ""       # the creator confirmed rights_unknown material: what they checked (H7)
+    # visual intelligence plan 8.2 / 7.3; None/"" on footage found before plan v3
+    specificity_score: int | None = None  # 0-10: the required objects/details, or the actual named item, are there
+    crop_score: int | None = None         # 0-10: the subject/action survives the vertical crop
+    confidence: float | None = None       # 0-1: how sure the inspector is (low = human review, never auto-pass)
+    explanation: str = ""                 # what the inspector actually observed
+    quality_label: Literal["", "excellent", "good", "review", "reject"] = ""
+    tech: Technical | None = None
+    action_start: float | None = None  # seconds into the clip just before the action is clearest (the edit starts there)
+    evidence: str = ""                 # /cache URL of the frames the check looked at
+
+
+class Search(BaseModel):
+    """One library searched for a shot (visual intelligence plan 6.3): what was asked, where, and what came back."""
+    query: str
+    source: str
+    found: int = 0
+    note: str = ""  # why it was skipped or failed ("no API key", "rate limited"); "" = searched fine
 
 
 class Shot(BaseModel):
@@ -91,10 +128,18 @@ class Shot(BaseModel):
     alternatives: list[str] = []
     evidence: str = "subject"
     visual_origin: str = ""  # one of VISUAL_ORIGINS (history projects); "" = not set
+    # shot brief (visual intelligence plan 5.1); empty on older plans. "Action required" is evidence == "exact_action".
+    subject_identity: str = ""        # traits that tell it from look-alikes ("black tail tip, not a crow")
+    required_objects: list[str] = []  # objects/details the action needs on screen
+    location_or_habitat: str = ""
+    period: str = ""                  # history: the date or era it must look like
+    crop_priority: str = ""           # the region that must stay in a vertical crop
+    requested_duration: float = Field(default=0, ge=0)  # usable seconds of source the edit needs (0 = the shot length)
     locked: bool = False  # the user edited it or picked its footage: the AI Director and footage search leave it alone
     footage: Footage | None = None
     candidates: list[Footage] = []  # alternatives to swap to, best first
     warnings: list[str] = []        # what's wrong with its footage, in plain words
+    searches: list[Search] = []     # the last footage search: each query and library, with what it found
 
 
 class Scene(BaseModel):
@@ -103,6 +148,8 @@ class Scene(BaseModel):
     on_screen_text: str = ""
     visual_notes: str = ""
     references: list[str] = []   # links / named sources from the pasted script (references.py), tried as footage first
+    sounds: list[str] = []       # the script's "Sound:" line (sfx names): the Edit Director proposes these, not its own
+    graphic: str = ""            # the script's "Graphic:" line ("Fact | 5 cm", "Label | Name (Latin)", "Steps | a; b", "none")
     purpose: str = ""
     viewer_objective: str = ""
     emotion: str = ""
@@ -198,7 +245,7 @@ class DirectorPlan(BaseModel):
 
 
 def migrate(data: dict) -> dict:
-    """Bring a stored plan up to VERSION. v1 -> v2 only adds story fields, which default to empty."""
+    """Bring a stored plan up to VERSION. v1 -> v2 -> v3 only add fields, which default to empty."""
     version = int(data.get("version", VERSION))
     if version > VERSION:
         raise ValueError(f"This plan was made by a newer version of the app (plan v{version}). Update the app to open it.")
@@ -310,6 +357,62 @@ def from_scenes(title: str, fmt: str, lang: str, style: str, scenes: list[dict])
                           footage_queries=[visual] if visual else []))
     return DirectorPlan(project=Project(title=title, format=fmt, language=lang, visual_style=style),
                         continuity=Continuity(visual_style=style), scenes=plan_scenes, shots=shots)
+
+
+def script_cuts(plan: DirectorPlan) -> DirectorPlan | None:
+    """The shots a script already planned: one per File: link (direct picture/video), its Visual split on "then",
+    the scene's time shared out. None unless every scene has one, so the AI Director (a Gemini call) isn't needed."""
+    from .importer import _keywords  # the stock search a failed link falls back to: a few words, not the whole line
+    from .visuals import IMAGE_EXTS, VIDEO_EXTS
+
+    def is_file(r: str) -> bool:
+        return r.startswith("http") and "/wiki/" not in r and "." + r.split("?")[0].rsplit(".", 1)[-1].lower() in (*IMAGE_EXTS, *VIDEO_EXTS, ".gif")
+
+    files = {s.id: [r for r in s.references if is_file(r)][:3] for s in plan.scenes}
+    if not plan.scenes or not all(files.values()):
+        return None
+    out = plan.model_copy(deep=True)
+    length = {sid: sum(sh.duration_seconds for sh in plan.shots if sh.scene_id == sid) for sid in files}
+    out.shots = []
+    for scene in out.scenes:
+        n = len(files[scene.id])
+        parts = [p.strip() for p in re.split(r"\s*,?\s+then\s+", scene.visual_notes, flags=re.I) if p.strip()]
+        for k in range(n):
+            visual = parts[k] if len(parts) == n else scene.visual_notes
+            out.shots.append(Shot(id=f"shot-{scene.id[-3:]}-{k + 1}", scene_id=scene.id, visual_description=visual,
+                                  narration_reference=scene.narration, duration_seconds=round(length[scene.id] / n, 2),
+                                  footage_queries=[_keywords(visual)] if visual else [], shot_type=_framing(visual)))
+    return script_story(out)
+
+
+def _framing(visual: str) -> str:
+    v = visual.lower()
+    return ("extreme_close_up" if "extreme close" in v else "close_up" if "close" in v or "macro" in v
+            else "wide" if "wide" in v else "medium")
+
+
+def script_story(plan: DirectorPlan) -> DirectorPlan:
+    """Story beats from the routine script's order, for the Edit Director's free rules (graphics, calm, sounds): the
+    hook sets up, the middle builds (a beat saying a number is evidence), the second-last holds back, the last pays off.
+    The subject comes from the first Visual ("Bolas spider (Mastophora ...) on a leaf"). Beats already set are kept.
+    shortcut: roles by position, not by meaning; the AI Director plans them properly when credit allows."""
+    n = len(plan.scenes)
+    for i, s in enumerate(plan.scenes):
+        if s.phase or s.beat_role:
+            continue
+        if i == 0:
+            s.phase, s.beat_role = "setup", "pattern_interrupt"
+        elif i == n - 1:
+            s.phase, s.beat_role = "payoff", "final_payoff"
+        else:
+            s.phase = "tension"
+            s.beat_role = ("evidence" if re.search(r"\d", s.narration) else "delayed_reveal" if i == n - 2
+                           else "curiosity_gap" if i == 1 else "escalation")
+    first = plan.scenes[0].visual_notes if plan.scenes else ""
+    subject = first[:first.index(")") + 1] if "(" in first[:60] and ")" in first else first.split(",")[0]
+    if subject.strip() and not plan.continuity.subjects:
+        plan.continuity.subjects = [subject.strip()]
+    return plan
 
 
 def _cell(text: str) -> str:

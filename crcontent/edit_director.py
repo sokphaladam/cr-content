@@ -18,7 +18,7 @@ import math
 import re
 
 from . import graphic_templates as gt
-from . import sfx, sound_director
+from . import profiles, sfx, sound_director
 
 GRAPHIC_EVERY = 8      # at most one graphic per this many seconds of video
 SAME_TEMPLATE_GAP = 8  # the same template not again within this many seconds
@@ -53,14 +53,62 @@ def _gaps(plan, matched: dict[int, object]) -> tuple[list[dict], set[int]]:
     return out, weak
 
 
-def _graphic(template: str, start: float, seconds: float, props: dict, scene: int, reason: str) -> dict:
-    clean, errors = gt.validate(template, props)
+def _graphic(template: str, start: float, seconds: float, props: dict, scene: int, reason: str,
+             house: dict | None = None) -> dict:
+    """house: the channel's accent and entrance (profiles.house_props), under the graphic's own props."""
+    clean, errors = gt.validate(template, {**(house or {}), **props})
     if errors:
         return {}
     keep = {f["key"]: clean[f["key"]] for f in gt.TEMPLATES[template]["fields"]}
     return {"kind": "graphic", "scene": scene, "reason": reason, "essential": False,
             "clip": {"track": "graphics", "template": template, "template_version": gt.TEMPLATES[template]["version"],
                      "start": round(start, 2), "duration": round(seconds, 2), "props": keep, "note": reason}}
+
+
+def script_graphic(spec: str, start: float, seconds: float, scene: int, captions_y: float, make) -> dict:
+    """A script's "Graphic:" line as a graphic decision: "Fact | 5 cm", "Label | Bolas spider (Mastophora sp.)",
+    "Steps | swings; sticks; reels in", or "none" ({}). `make` is propose's graphic() with the channel's house look."""
+    kind, _, value = spec.partition("|")
+    kind, value = kind.strip().lower(), value.strip()
+    if seconds < 1 or not value:
+        return {}
+    why = f"Your script asks for this graphic in scene {scene + 1}."
+    if kind in ("fact", "number"):
+        m = re.match(r"([\d][\d,.]*)\s*(.*)", value)
+        props = {"shown": m.group(1)[:16], "unit": m.group(2)[:24]} if m else {"shown": value[:16], "unit": ""}
+        return make("Fact", start + 0.2, min(2.5, seconds - 0.2), props, scene, why)
+    if kind in ("label", "name", "subject"):
+        name, _, rest = value.partition("(")
+        return make("LowerThird", start + 0.3, min(3.0, seconds - 0.3),
+                    {"title": name.strip()[:32], "subtitle": rest.split(")")[0].strip()[:48],
+                     "at_y": round(max(captions_y - 0.1, 0.25), 2)}, scene, why)
+    if kind in ("steps", "process"):
+        steps = [x.strip() for x in value.split(";") if x.strip()][:5]
+        return make("Process", start + 0.3, min(4.0, seconds - 0.3), {"title": "", "steps": "; ".join(steps)}, scene, why)
+    return {}  # "none" or a kind the app doesn't draw
+
+
+CREDIT = {"archival": "ARCHIVE", "museum": "MUSEUM", "photograph": "PHOTOGRAPH"}
+
+
+def source_label(shot) -> tuple[dict, str] | None:
+    """A history shot's on-screen source label (visual intelligence 2.2: say what the picture is; never imply that
+    an illustrative clip is the event): (SourceLabel props, reason), or None when nothing needs saying. AI
+    reconstructions carry their own burnt-in label; your own files and drawn graphics are yours to label."""
+    f = shot.footage
+    if f is None or f.source in ("own", "card") or f.asset_type in ("reconstruction", "graphic", "own"):
+        return None
+    if f.depicts == "actual" and f.asset_type in CREDIT:
+        credit = f.author or re.sub(r"^https?://(www\.)?([^/]+).*", r"\2", f.page)
+        return ({"kind": CREDIT[f.asset_type], "source": credit[:80]},
+                "The real thing, from an archive: saying where it's from makes it evidence the viewer can trust.")
+    if shot.visual_origin in ("archive", "evidence"):
+        return ({"kind": "ILLUSTRATIVE", "source": f"Not the actual {shot.subject[:50] or 'event'}"},
+                "This picture stands in for the real thing: the label keeps it from passing as evidence.")
+    if f.asset_type == "stock" or shot.visual_origin == "context":
+        return ({"kind": "CONTEXT", "source": ""},
+                "Modern or general footage for context: labelled so it isn't taken for the historical event.")
+    return None
 
 
 def propose(script, plan, lengths: list[float], use_ai: bool = False, client=None) -> dict:
@@ -93,34 +141,74 @@ def propose(script, plan, lengths: list[float], use_ai: bool = False, client=Non
         return (not any(a < start + seconds and start < b for a, b, _ in taken)
                 and not any(t == template and abs(a - start) < SAME_TEMPLATE_GAP for a, _, t in taken))
 
+    house = profiles.house_props(script)  # a channel project's graphics start in its accent and entrance
+
+    def graphic(*args, **kw) -> dict:
+        return _graphic(*args, house=house, **kw)
+
     def add(d: dict) -> None:
         if d and free(d["clip"]["start"], d["clip"]["duration"], d["clip"]["template"]):
             graphics.append(d)
             taken.append((d["clip"]["start"], d["clip"]["start"] + d["clip"]["duration"], d["clip"]["template"]))
 
+    # the script's own Graphic: lines first, kept as written (outside the budget); they replace the rules' guess
+    asked = {i: p.graphic for i in range(len(script.scenes)) if (p := matched.get(i)) and p.graphic}
+    for i, spec in asked.items():
+        d = script_graphic(spec, starts[i], lengths[i], i, script.captions.y, graphic)
+        if d:
+            decisions.append(d)
+            taken.append((d["clip"]["start"], d["clip"]["start"] + d["clip"]["duration"], d["clip"]["template"]))
+    named = any(spec.lower().startswith("label") for spec in asked.values())
+
     subject = (plan.continuity.subjects[0] if plan and plan.continuity.subjects else "").strip()
-    if subject and not any(c.template == "LowerThird" for c in mine):
+    if subject and not named and not any(c.template == "LowerThird" for c in mine):
         i = 1 if len(lengths) > 1 and lengths[1] >= 2 and 1 not in weak else 0
         if lengths[i] >= 2:
-            add(_graphic("LowerThird", starts[i] + 0.3, min(3.0, lengths[i] - 0.3), {"title": subject[:32].capitalize(), "subtitle": ""},
+            # "Pearlfish (Encheliophis or Carapus sp.), elongated...": the name as the title, the bracket under it
+            name, _, rest = subject.split(",")[0].partition("(")
+            title, subtitle = name.strip()[:32], rest.split(")")[0].strip()[:48]
+            # the approved mockup's subject pill sits just above the captions (centred at captions.y; two lines
+            # reach ~0.05 up, the pill is ~0.035 tall)
+            at_y = round(max(script.captions.y - 0.1, 0.25), 2)
+            add(graphic("LowerThird", starts[i] + 0.3, min(3.0, lengths[i] - 0.3),
+                        {"title": title[:1].upper() + title[1:], "subtitle": subtitle, "at_y": at_y},
                          i, f"Names the subject ({subject}) once, early, so the viewer knows what they're watching."))
     for i, sc in enumerate(script.scenes):
         p = matched.get(i)
-        if not lengths[i] or i in weak or not p:
+        if not lengths[i] or i in weak or not p or i in asked:
             continue
         if p.beat_role in ("evidence", "stakes", "escalation", "mini_payoff", "final_payoff") and (m := NUMBER.search(sc.narration)):
             shown = m.group(1).rstrip(".,")
             if shown not in sc.on_screen_text and lengths[i] >= 1.5:
                 unit = (m.group(2) or "")[:24]
-                add(_graphic("Fact", starts[i] + 0.2, min(2.5, lengths[i] - 0.2), {"shown": shown[:16], "unit": unit}, i,
+                add(graphic("Fact", starts[i] + 0.2, min(2.5, lengths[i] - 0.2), {"shown": shown[:16], "unit": unit}, i,
                              f"The number the voice says in this {p.beat_role.replace('_', ' ')} beat, on screen: evidence the viewer can see."))
         if p.beat_role == "explanation" and len(STEPS.findall(sc.narration)) >= 2:
             steps = [s.strip(" ,.") for s in re.split(r"[.;]|\bthen\b|\bnext\b|\bfinally\b", sc.narration, flags=re.I) if s.strip(" ,.")]
             if 2 <= len(steps) <= 5 and all(len(s) <= 40 for s in steps):
-                add(_graphic("Process", starts[i] + 0.3, min(4.0, lengths[i] - 0.3), {"title": "", "steps": "; ".join(steps)}, i,
+                add(graphic("Process", starts[i] + 0.3, min(4.0, lengths[i] - 0.3), {"title": "", "steps": "; ".join(steps)}, i,
                              "The voice explains a sequence: the steps on screen make it easy to follow."))
     budget = max(1, math.floor(total / GRAPHIC_EVERY))
     decisions += sorted(graphics, key=lambda d: d["clip"]["start"])[:budget]
+
+    # --- history: what each scene's picture is, on screen (honesty, so outside the graphics budget) ---
+    from .ai_director import is_history
+
+    if plan and is_history(plan):
+        labelled = {i for i, sc in enumerate(script.scenes)
+                    if any(c.template == "SourceLabel" and starts[i] <= c.start < starts[i] + lengths[i] for c in mine)}
+        for i in range(len(script.scenes)):
+            p = matched.get(i)
+            first = next((s for s in plan.shots if p and s.scene_id == p.id), None)
+            if lengths[i] < 1.5 or i in labelled or not first or not (found := source_label(first)):
+                continue
+            # the History mockup's tags sit just above the captions; over the subject pill when it's in the scene too
+            pill = any(g["scene"] == i and g["clip"]["template"] == "LowerThird" for g in graphics)
+            at_y = round(max(script.captions.y - (0.16 if pill else 0.1), 0.25), 2)
+            d = graphic("SourceLabel", starts[i] + 0.2, min(3.0, lengths[i] - 0.2), {**found[0], "at_y": at_y}, i, found[1])
+            if d:
+                d["essential"] = True  # not a decoration: it keeps the picture from passing as something it isn't
+                decisions.append(d)
 
     # --- sounds: accents on the beats that matter, ambience; none on a scene with an evidence gap ---
     found = sound_director.suggest(script.model_copy(update={"clips": mine}), plan, lengths,
@@ -130,7 +218,7 @@ def propose(script, plan, lengths: list[float], use_ai: bool = False, client=Non
         accent = e["sound"] not in sfx.AMBIENT
         if accent and e["scene"] in weak:
             continue  # an accent would dress up footage that doesn't show what's said
-        if accent and e["sound"] in last and e["start"] - last[e["sound"]] < SAME_SOUND_GAP:
+        if accent and not e.get("script") and e["sound"] in last and e["start"] - last[e["sound"]] < SAME_SOUND_GAP:
             continue
         if any(c.track == "sfx" and c.sound == e["sound"] and c.start < e["start"] + e["duration"] and e["start"] < c.start + c.duration
                for c in mine):

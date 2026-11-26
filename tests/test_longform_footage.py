@@ -86,3 +86,50 @@ def test_a_montage_credits_each_part_from_its_source_record(tmp_path):
     assert _attributions(entries) == ["Photo: G. L., CC BY-SA 4.0, via Wikimedia Commons (https://c/f)",
                                       "Photo: J. E., CC BY 4.0, via iNaturalist (https://i/o)",
                                       "Stock footage: Pixabay."]
+
+
+def _libraries(monkeypatch, tmp_path, pixabay):
+    """Pexels without a key, Pixabay answering with `pixabay(query, kind)`, Mixkit with one clip; no cache."""
+    monkeypatch.setattr(footage, "SEARCH_CACHE", tmp_path)
+    monkeypatch.setattr(footage, "_down", {})
+    monkeypatch.setattr(footage.visuals, "pexels_key", lambda: "")
+    monkeypatch.setattr(footage.visuals, "pixabay_key", lambda: "k")
+    monkeypatch.setattr(footage, "_pixabay", lambda q, kind, w, portrait=False: pixabay(q, kind))
+    monkeypatch.setattr(footage.visuals, "mixkit_search", lambda q, w, portrait=False: [
+        {"source": "mixkit", "id": 1, "kind": "video", "duration": 9, "width": 1920, "height": 1080, "url": "u"}])
+    monkeypatch.setattr(footage, "_cached", lambda key, fetch: fetch())
+
+
+def test_a_missing_key_or_a_dead_library_never_stops_the_search(monkeypatch, tmp_path):
+    """Visual intelligence Phase 2: Pexels without a key is skipped (and said so), a rate-limited library is skipped
+    for COOLDOWN, the others still answer, and duplicates count once."""
+    import requests
+
+    calls = []
+
+    def pixabay(q, kind):
+        calls.append(kind)
+        if q == "busy":
+            err = requests.HTTPError("429")
+            err.response = type("R", (), {"status_code": 429})()
+            raise err
+        clip = {"source": "pixabay", "id": 7, "kind": kind, "duration": 9, "width": 1920, "height": 1080, "url": "u"}
+        return [clip, dict(clip)]  # the same clip twice
+
+    _libraries(monkeypatch, tmp_path, pixabay)
+    libs = ["pexels", "pixabay", "mixkit"]
+    report = []
+    found = footage.search("otter", libs, 1080, 5, log=lambda m: None, report=report)
+    assert sorted(footage.key(m) for m in found) == ["mixkit-video-1", "pixabay-photo-7", "pixabay-video-7"]
+    assert report[0] == {"query": "otter", "source": "pexels", "found": 0, "note": "no API key (add it in Settings)"}
+    assert [r["found"] for r in report[1:]] == [4, 1]  # before de-duplication: what each library answered
+
+    report = []
+    assert [m["source"] for m in footage.search("busy", libs, 1080, 5, log=lambda m: None, report=report)] == ["mixkit"]
+    assert "rate limited" not in report[1]["note"] and "skipped for 10 min" in report[1]["note"]
+    n = len(calls)
+    report = []
+    footage.search("otter", libs, 1080, 5, log=lambda m: None, report=report)
+    assert len(calls) == n and report[1]["note"].startswith("rate limited")  # not asked again while cooling down
+    state = {s["source"]: s for s in footage.status(libs)}
+    assert not state["pexels"]["available"] and not state["pixabay"]["available"] and state["mixkit"]["available"]

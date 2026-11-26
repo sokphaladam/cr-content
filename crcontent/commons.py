@@ -53,6 +53,36 @@ def search(query: str, count: int = 8) -> list[dict]:
     return out
 
 
+def file_record(url: str) -> dict | None:
+    """{source, licence, author, page} for a direct file link (or its File: page), from its
+    Commons page; None for any other link or when Commons has no such file."""
+    from urllib.parse import unquote, urlparse
+
+    u = urlparse(url)
+    parts = u.path.split("/")
+    if u.netloc == "commons.wikimedia.org" and u.path.startswith("/wiki/File:"):  # the file's own page
+        name = u.path.removeprefix("/wiki/File:")
+    elif u.netloc == "upload.wikimedia.org" and parts[1:3] == ["wikipedia", "commons"]:
+        rest = parts[3:]
+        if rest[:1] == ["thumb"]:  # /thumb/a/ab/Name.jpg/1280px-Name.jpg
+            rest = rest[1:]
+        if len(rest) < 3:
+            return None
+        name = rest[2]
+    else:
+        return None
+    pages = requests.get(API, params={
+        "action": "query", "format": "json", "titles": f"File:{unquote(name)}", "prop": "imageinfo",
+        "iiprop": "url|extmetadata"}, headers=HEADERS, timeout=30).json().get("query", {}).get("pages", {})
+    info = next(((p.get("imageinfo") or [{}])[0] for p in pages.values()), {})
+    meta = info.get("extmetadata") or {}
+    licence = _plain((meta.get("LicenseShortName") or {}).get("value", ""))
+    if not licence:
+        return None
+    return {"source": "commons", "licence": licence, "page": info.get("descriptionurl", ""),
+            "author": _plain((meta.get("Artist") or {}).get("value", ""))[:80] or "Unknown author"}
+
+
 def _wait_seconds(response: requests.Response) -> float:
     try:
         return max(float(response.headers.get("retry-after") or DEFAULT_WAIT), 1.0)
@@ -92,7 +122,7 @@ def download(item: dict) -> Path:
     return path
 
 
-SITES = {"commons": "Wikimedia Commons", "inaturalist": "iNaturalist", "archive": "the Internet Archive", "nasa": "NASA",
+SITES = {"commons": "Wikimedia Commons", "pexels": "Pexels", "pixabay": "Pixabay", "mixkit": "Mixkit", "unsplash": "Unsplash", "inaturalist": "iNaturalist", "archive": "the Internet Archive", "nasa": "NASA",
          "met": "The Metropolitan Museum of Art"}
 
 

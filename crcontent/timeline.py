@@ -36,7 +36,7 @@ def sound_events(script: VideoScript, length: float, log=print, left_out: dict |
     return out
 
 
-def graphic_clips(script: VideoScript, length: float, font: str, log=print, frame_at=None,
+def graphic_clips(script: VideoScript, length: float, house: dict, log=print, frame_at=None,
                   left_out: dict | None = None) -> list[dict]:
     """The graphics track as shorts.motion.overlay clips ({id, at, props}), bottom layer first. Props are checked
     against their template (graphic_templates.validate): an invalid graphic is left out, with why.
@@ -62,7 +62,7 @@ def graphic_clips(script: VideoScript, length: float, font: str, log=print, fram
         if c.template == "Spotlight" and props.get("freeze") == "yes" and frame_at:
             props["photo"] = frame_at(c.start) or ""
         seconds = round(min(c.duration, length - c.start), 3)
-        out.append({"id": c.template, "at": c.start, "clip": c.id, "props": {**props, "font": font, "seconds": seconds}})
+        out.append({"id": c.template, "at": c.start, "clip": c.id, "props": {**props, **house, "seconds": seconds}})
     return out
 
 

@@ -76,6 +76,10 @@ def caption_styles(profile: LangProfile, style: "CaptionStyle", size: tuple[int,
     # \blur build_ass adds), so white words read on snow as well as on night footage
     if style.outline == "box":
         border, outline, shadow, out_c, back_c = 3, max(10, px // 7), 0, "&H55000000&", "&H55000000&"
+    elif style.outline == "soft_box":
+        # a see-through near-black box (66%) per line, padded: white words read on snow, and the picture shows around it
+        # the letters only, with a faint shadow: build_ass draws one rounded see-through box behind the whole caption
+        border, outline, shadow, out_c, back_c = 1, 0, max(1, px // 40), "&H57100B08&", "&H66000000&"
     elif style.outline == "shadow":
         # a dark halo (blurred by build_ass) rather than a hairline, plus a drop shadow
         border, outline, shadow, out_c, back_c = 1, max(5, px // 12), max(3, px // 24), "&H50000000&", "&H66000000&"
@@ -104,7 +108,7 @@ def build_ass(scenes: list[tuple], profile: LangProfile, style: "CaptionStyle | 
     # \blur on a bordered line softens only the outline and shadow (the letters stay sharp): a touch takes the
     # jaggies off the thick black outline and makes its drop shadow soft
     blur = (r"\blur4" if style.outline == "shadow" else r"\blur10" if style.outline == "glow"
-            else "" if style.outline == "box" else r"\blur1.2")
+            else "" if style.outline in ("box", "soft_box") else r"\blur1.2")
     # the opening scene's headline is the hook: bigger than other headlines, dark on a white box, so it reads in the
     # feed at a glance on any footage
     hook_px = round(profile.font_size * {"s": 0.8, "m": 1.0, "l": 1.25}[style.size] * 0.8 * 1.3)
@@ -121,6 +125,7 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
 {caption_styles(profile, style)}
 Style: Overlay,{style.font or profile.font_name},{profile.font_size},&H00FFFFFF&,&H00FFFFFF&,&H00000000&,&H80000000&,-1,0,0,0,100,100,0,0,1,{round(profile.font_size * 6 / 92)},2,5,40,40,0,1
 Style: Hook,{style.headline_font or style.font or profile.font_name},{hook_px},{hook_ink},{hook_ink},&H00FFFFFF&,&H00FFFFFF&,{ass_weight(style.headline_font or style.font or profile.font_name)},0,0,0,100,100,0,0,3,{round(hook_px * 0.22)},0,8,70,70,0,1
+Style: Clean,{style.headline_font or style.font or profile.font_name},{profile.font_size},&H00FFFFFF&,&H00FFFFFF&,&H00000000&,&H00000000&,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
 Style: OverlayBox,{style.font or profile.font_name},{profile.font_size},&H00FFFFFF&,&H00FFFFFF&,&H33000000&,&H33000000&,-1,0,0,0,100,100,0,0,3,{round(profile.font_size * 14 / 92)},0,5,40,40,0,1
 
 [Events]
@@ -131,10 +136,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     head_y = round(HEIGHT * style.headline_y)
     n = style.words or profile.words_per_caption
     base_font = style.font or profile.font_name
-    emph = style.emphasis_font if style.emphasis_font not in ("", base_font) else ""
+    # a channel's clean look (the approved mockups): only the spoken word lights up; no keyword colour or emphasis
+    # face in the captions (the keyword colour is the headline label's there)
+    clean = style.headline_style != "box"
+    emph = style.emphasis_font if style.emphasis_font not in ("", base_font) and not clean else ""
+    cap_px = round(profile.font_size * {"s": 0.8, "m": 1.0, "l": 1.25}[style.size])  # caption_styles' size
     for si, (scene_start, scene_end, words, headline, *rest) in enumerate(scenes):
         keywords = rest[0] if rest else set()
-        if headline and si == 0:  # the hook pops in on the very first frame
+        if headline and style.headline_style != "box":  # a clean headline on a dark fade (the hook just bigger)
+            lines += _clean_headline(headline, scene_start, scene_end, head_y, style, profile, hook=si == 0,
+                                     keywords=keywords)
+        elif headline and si == 0:  # the hook pops in on the very first frame
             lines += _hook_events(_esc(_case(headline, "upper", profile.code)), scene_start, scene_end, head_y,
                                   style.headline_font or style.font or profile.font_name, hook_px, profile.code,
                                   fill=style.hook_fill)
@@ -146,12 +158,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         for gi, group in enumerate(groups):
             # each group stays on screen until the next group starts (no flicker between words)
             group_end = groups[gi + 1][0].start if gi + 1 < len(groups) else group[-1].end + 0.15
+            breaks: set[int] = set()  # word indexes a new line starts at (soft_box breaks the lines itself)
+            if style.outline == "soft_box":
+                box, breaks = _soft_box(group, style, profile, cap_px, base_font)
+                lines.append(f"Dialogue: 0,{_ts(scene_start + group[0].start)},{_ts(scene_start + group_end)},Clean,,0,0,0,,"
+                             f"{{\\an5\\pos({WIDTH // 2},{cap_y})\\bord0\\shad0\\1c&H100B08&\\1a&H57&"
+                             f"\\fscx80\\fscy80\\t(0,80,0.7,\\fscx108\\fscy108)\\t(80,130,\\fscx100\\fscy100)\\p1}}{box}")
             for wi, word in enumerate(group):
                 start = scene_start + word.start
                 end = scene_start + (group[wi + 1].start if wi + 1 < len(group) else group_end)
                 parts = []
                 for wj, w in enumerate(group):
-                    color = high if wj == wi else key_c if keyword(w.text) in keywords else base
+                    color = high if wj == wi else key_c if keyword(w.text) in keywords and not clean else base
                     # the word being spoken gets a quick 106% bump as it lights up (the group's first word rides the
                     # group's pop instead); the word after it is set back to 100% so the bump stays on that word
                     scale = (r"\fscx100\fscy100\t(0,60,\fscx106\fscy106)\t(60,160,0.6,\fscx100\fscy100)"
@@ -167,9 +185,159 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 # each group pops in: 80% -> 108% -> 100% over 130 ms
                 pop = (r"{\fscx80\fscy80\t(0,80,0.7,\fscx108\fscy108)\t(80,130,\fscx100\fscy100)}"
                        if wi == 0 else "")
-                text = f"{{\\pos({WIDTH // 2},{cap_y}){blur}}}{pop}" + " ".join(parts)
+                text = f"{{\\pos({WIDTH // 2},{cap_y}){blur}}}{pop}" + "".join(
+                    ("\\N" if j in breaks else " " if j else "") + part for j, part in enumerate(parts))
                 lines.append(f"Dialogue: 0,{_ts(start)},{_ts(end)},Caption,,0,0,0,,{text}")
+    if scenes and style.headline_style != "box":
+        # the clean look's dark fade from a little above the captions to the bottom (0 -> 70%), under the captions
+        top, strips, t1, fade = cap_y - round(HEIGHT * 0.1), 10, _ts(scenes[-1][1]), []
+        for k in range(strips):
+            alpha = 255 - round(0.7 * 255 * (k + 1) / strips)
+            y0, y1 = top + (HEIGHT - top) * k // strips - 2, top + (HEIGHT - top) * (k + 1) // strips
+            fade.append(f"Dialogue: 0,{_ts(0)},{t1},Clean,,0,0,0,,{{\\an7\\pos(0,0)\\bord0\\shad0\\blur24\\1c&H0C0805&"
+                        f"\\1a&H{alpha:02X}&\\p1}}m 0 {y0} l {WIDTH} {y0} {WIDTH} {y1} 0 {y1}")
+        lines[:0] = fade  # first: drawn under the captions on the same layer
     return header + "\n".join(lines + (extra or [])) + "\n"
+
+
+
+
+def _libass_scale(family: str, lang: str) -> float:
+    """_text_width sizes by the font's hhea ascent+descent; libass here sizes by its OS/2 win ascent+descent, which
+    is taller for many faces (Montserrat 1.22 vs 1.56 em: it draws 22% narrower). The ratio, 1.0 when unknown.
+    shortcut: only the caption box uses it; _text_width's other callers were tuned by eye on the old widths."""
+    from .styles import FONTS, font_path
+
+    try:
+        from fontTools.ttLib import TTFont
+
+        file = FONTS.get(lang, FONTS["en"]).get(family) or FONTS["en"].get(family, "")
+        f = TTFont(str(font_path(file)), lazy=True)
+        h, o = f["hhea"], f["OS/2"]
+        return min(1.0, (h.ascent - h.descent) / (o.usWinAscent + o.usWinDescent))
+    except Exception:
+        return 1.0
+
+
+def _soft_box(group, style, profile: LangProfile, px: int, family: str) -> tuple[str, set[int]]:
+    """One rounded see-through box behind a whole caption (the approved mockup's), not one per line: its ASS drawing
+    (for \\an5, which centres it) and the word indexes its lines break at. libass can't box several lines as one, so
+    the lines are balanced here (at most 3) and the box is sized from their measured widths."""
+    words = [_case(w.text, style.case, profile.code) for w in group]
+    scale = _libass_scale(family, profile.code)
+    width = lambda t: _text_width(t, family, px, profile.code) * scale  # noqa: E731
+    pad_x, pad_y = round(px * 0.7), round(px * 0.3)
+    # the box spans the frame between the clean headline's side margins, so its edges line up with the headline,
+    # the subject pill and the source tag (CLEAN_SIDE); the text is centred in it
+    room = WIDTH - 2 * CLEAN_SIDE
+    for n in (1, 2, 3):
+        rows = _balance(words, n, width)
+        if max(width(r) for r in rows) * 1.04 <= room - 2 * pad_x:  # 1.04: room for the spoken word's 106% bump
+            break
+    # Wildlife's box spans the headline's margins (its edges line up with the headline and pill); History's
+    # documentary subtitle box fits its words, as in its mockup
+    w = room if style.headline_style != "rule" else round(max(width(row) for row in rows) * 1.04) + 2 * pad_x
+    breaks, k = set(), 0
+    for row in rows[:-1]:
+        k += len(row.split())
+        breaks.add(k)
+    h = len(rows) * px + 2 * pad_y
+    # round corners for Wildlife's mockup, near-square for History's (its documentary subtitles)
+    r = min(round(px * (0.22 if style.headline_style == "rule" else 0.5)), h // 2)
+    return (f"m {r} 0 l {w - r} 0 b {w} 0 {w} 0 {w} {r} l {w} {h - r} b {w} {h} {w} {h} {w - r} {h} "
+            f"l {r} {h} b 0 {h} 0 {h} 0 {h - r} l 0 {r} b 0 0 0 0 {r} 0"), breaks
+
+
+def _fit_rows(text: str, family: str, px: int, lang: str, room: float) -> tuple[list[str], int]:
+    """`text` in at most 3 balanced lines that fit `room` px wide, shrinking the size a little if it must."""
+    words = text.split()
+    for size in (px, round(px * 0.9), round(px * 0.8)):
+        for n in (1, 2, 3):
+            rows = _balance(words, n, lambda t, s=size: _text_width(t, family, s, lang))
+            if max(_text_width(r, family, size, lang) for r in rows) <= room:
+                return rows, size
+    return _balance(words, 3, lambda t: _text_width(t, family, round(px * 0.8), lang)), round(px * 0.8)
+
+
+CLEAN_SIDE = 66  # px from the frame's edge to a clean headline (1080 wide)
+LABEL_SPACING = 0.22  # a clean headline's label: letter spacing, as a share of its size
+
+
+def _fit_label(text: str, family: str, px: int, lang: str, room: float) -> tuple[list[str], int]:
+    """A headline's small label on one line (shrinking to 70% if it must; its letter spacing counted), else two."""
+    for size in (px, round(px * 0.9), round(px * 0.8), round(px * 0.7)):
+        if _text_width(text, family, size, lang) + len(text) * size * LABEL_SPACING <= room:
+            return [text], size
+    size = round(px * 0.8)
+    return _balance(text.split(), 2, lambda s: _text_width(s, family, size, lang) + len(s) * size * LABEL_SPACING), size
+
+
+def accent_word(title: str, keywords) -> str:
+    """The headline word drawn in the highlight colour: the first of the scene's keywords in it, else its longest
+    word (4+ letters); "" for none. LivePreview's accentWord is the same rule."""
+    from .voiceover import keyword
+
+    words = title.split()
+    return next((w for w in words if keyword(w) in keywords), "") or max(
+        (w for w in words if len(keyword(w)) >= 4), key=lambda w: len(keyword(w)), default="")
+
+
+def _clean_headline(text: str, start: float, end: float, top: int, style, profile: LangProfile, hook: bool,
+                    keywords: set[str] = frozenset()) -> list[str]:
+    """A scene headline without a box (styles.HEADLINE_STYLES): a dark fade over the top of the frame, the title in
+    the headline colour with a soft dark halo, and an optional small label ("label | title") in the keyword colour:
+    above the title, left-aligned ("kicker"), or under a thin accent rule, centred ("rule"). The hook is bigger."""
+    from .styles import ass_color, ass_weight
+
+    label, _, title = text.rpartition("|") if "|" in text else ("", "", text)
+    label, title = label.strip().upper(), _case(title.strip(), "upper", profile.code)
+    family = style.headline_font or style.font or profile.font_name
+    base_px = round(profile.font_size * {"s": 0.8, "m": 1.0, "l": 1.25}[style.size] * 0.8)
+    left_aligned = style.headline_style == "kicker"
+    # libass sizes a font by its whole line height, not its em: a tall-line face like Anton draws far smaller than
+    # the same size on the web, so the kicker's big title gets more (matched by eye to the approved mockup)
+    px = round(base_px * ((1.95, 1.55) if left_aligned else (1.35, 1.1))[0 if hook else 1])
+    small = max(36, round(base_px * 0.72))
+    room = WIDTH - 2 * CLEAN_SIDE - (120 if left_aligned else 0)  # a left one also keeps off the right-side buttons
+    rows, size = _fit_rows(_esc(title), family, px, profile.code, room)
+    # one word in the highlight colour (the approved Wildlife mockup's "ITS BLOOD DISAPPEARS": a keyword, else the
+    # longest); the History mockup's centred title has none
+    if left_aligned and (accent := accent_word(title, keywords)):
+        head_c, high_c = ass_color(style.headline_color), ass_color(style.highlight)
+        rows = [" ".join(f"{{\\c{high_c}}}{t}{{\\c{head_c}}}" if t == _esc(accent) else t for t in r.split(" ")) for r in rows]
+    # the label's face: the caption font (Wildlife: "GLASS FROG"); History's date and place stamp is in its
+    # condensed emphasis face (Oswald), as in its mockup
+    label_font = (style.emphasis_font if style.headline_style == "rule" and style.emphasis_font else "") or style.font or profile.font_name
+    label_rows, small = _fit_label(_esc(label), label_font, small, profile.code, room) if label else ([], small)
+    t0, t1 = _ts(start), _ts(end)
+    fade = r"\fad(180,0)" if start > 0.05 else ""
+    an, x = (7, CLEAN_SIDE) if left_aligned else (8, WIDTH // 2)
+    label_face = f"\\fn{label_font}\\b1\\fs{small}\\fsp{round(small * LABEL_SPACING)}\\c{ass_color(style.keyword)}\\q2"
+    label_text = "\\N".join(label_rows)
+    title_tags = (f"\\fn{family}\\b{ass_weight(family)}\\fs{size}\\c{ass_color(style.headline_color)}"
+                  f"\\bord{max(2, size // 18)}\\3c&H000000&\\3a&HA0&\\shad0\\blur{max(3, size // 12)}\\q2")
+    out, y = [], top
+    if label and left_aligned:
+        out.append(f"Dialogue: 3,{t0},{t1},Clean,,0,0,0,,{{\\an7\\pos({x},{y}){fade}{label_face}\\bord0\\shad0}}{label_text}")
+        y += round(small * 1.3 * len(label_rows))
+    out.append(f"Dialogue: 3,{t0},{t1},Clean,,0,0,0,,{{\\an{an}\\pos({x},{y}){fade}{title_tags}}}" + "\\N".join(rows))
+    y += round(len(rows) * size * 1.08)
+    if style.headline_style == "rule":
+        rule_w, gap = round(WIDTH * 0.155), round(small * 0.6)
+        out.append(f"Dialogue: 3,{t0},{t1},Clean,,0,0,0,,{{\\an7\\pos({x - rule_w // 2},{y + gap}){fade}\\bord0\\shad0"
+                   f"\\1c{ass_color(style.highlight)}\\p1}}m 0 0 l {rule_w} 0 {rule_w} 3 0 3")
+        y += 2 * gap
+        if label:
+            out.append(f"Dialogue: 3,{t0},{t1},Clean,,0,0,0,,{{\\an8\\pos({x},{y}){fade}{label_face}\\bord0\\shad0}}{label_text}")
+            y += round(small * 1.3 * len(label_rows))
+    # the fade: dark at the top, gone a little under the headline (strips, blurred into one smooth gradient)
+    bottom, strips = y + round(size * 1.6), 10
+    for k in range(strips):
+        alpha = 255 - round(0.85 * 255 * (1 - k / strips))
+        y0, y1 = round(bottom * k / strips), round(bottom * (k + 1) / strips) + 2
+        out.append(f"Dialogue: 1,{t0},{t1},Clean,,0,0,0,,{{\\an7\\pos(0,0){fade}\\bord0\\shad0\\blur24\\1c&H0C0805&"
+                   f"\\1a&H{alpha:02X}&\\p1}}m 0 {y0} l {WIDTH} {y0} {WIDTH} {y1} 0 {y1}")
+    return out
 
 
 HOOK_SIDE = 64  # px kept clear on each side of the hook's box (1080 wide)

@@ -5,7 +5,7 @@ import { AbsoluteFill, Easing, interpolate, spring, useCurrentFrame, useVideoCon
 import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import world from "world-atlas/countries-110m.json";
-import { useFont } from "./font";
+import { cleanTitle, useHouse, type House } from "./Templates";
 
 type Point = { label: string; lat: number; lon: number };
 export type HistoryMapProps = {
@@ -21,7 +21,7 @@ export type HistoryMapProps = {
   accent: string;
   font: string;
   seconds?: number;
-};
+} & House;
 
 const SLATE = "#F8FAFC", SKY = "#38BDF8", INK = "#020617";
 const CX = 540, CY = 720, R = 330;  // the same lens as MapZoom: clear of the top labels and the captions (y ~1230)
@@ -43,10 +43,10 @@ const rewind = (g: Geometry): Geometry => {
 
 const host = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; } };
 
-export const HistoryMap = ({ title, period, points, route, zoom, map_source, region, region_source, region_dates, accent, font }: HistoryMapProps) => {
+export const HistoryMap = ({ title, period, points, route, zoom, map_source, region, region_source, region_dates, accent, font, ...house }: HistoryMapProps) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
-  const family = useFont(font);
+  const { family, clean } = useHouse(font, house);
   const pts = points?.length ? points : [{ label: title, lat: 0, lon: 0 }];
   const lat = pts.reduce((s, p) => s + p.lat, 0) / pts.length;
   const lon = pts.reduce((s, p) => s + p.lon, 0) / pts.length;
@@ -74,7 +74,8 @@ export const HistoryMap = ({ title, period, points, route, zoom, map_source, reg
     <AbsoluteFill style={{ opacity: 1 - exit, fontFamily: family }}>
       {period && (
         <div style={{ position: "absolute", left: 0, right: 0, top: CY - R - 110, display: "flex", justifyContent: "center", opacity: Math.min(tag, 1) }}>
-          <div style={{ padding: "8px 26px", borderRadius: 12, background: accent, color: INK, fontSize: 44, fontWeight: 900, letterSpacing: 3 }}>
+          <div style={clean ? { padding: "6px 22px", borderRadius: clean.pill === 999 ? 999 : 0, background: accent, color: "#101419", fontSize: 34, fontWeight: 700, letterSpacing: 7 }
+            : { padding: "8px 26px", borderRadius: 12, background: accent, color: INK, fontSize: 44, fontWeight: 900, letterSpacing: 3 }}>
             {period.toUpperCase()}
           </div>
         </div>
@@ -113,8 +114,11 @@ export const HistoryMap = ({ title, period, points, route, zoom, map_source, reg
       </svg>
       <div style={{ position: "absolute", left: 0, right: 0, top: CY + R + 26, display: "flex", flexDirection: "column", alignItems: "center", gap: 12,
         opacity: Math.min(tag, 1), transform: `translateY(${(1 - tag) * 30}px)` }}>
-        <div style={{ padding: "12px 32px", borderRadius: 999, background: "rgba(2, 6, 23, 0.86)", border: `3px solid ${accent}`, color: SLATE,
-          fontSize: 48, fontWeight: 900, letterSpacing: 2, whiteSpace: "nowrap", maxWidth: 860, overflow: "hidden", textOverflow: "ellipsis" }}>
+        <div style={clean
+          ? { ...cleanTitle(clean, 56), padding: "12px 32px", borderRadius: clean.pill, background: clean.panel, textShadow: "none",
+              whiteSpace: "nowrap", maxWidth: 860, overflow: "hidden", textOverflow: "ellipsis" }
+          : { padding: "12px 32px", borderRadius: 999, background: "rgba(2, 6, 23, 0.86)", border: `3px solid ${accent}`, color: SLATE,
+              fontSize: 48, fontWeight: 900, letterSpacing: 2, whiteSpace: "nowrap", maxWidth: 860, overflow: "hidden", textOverflow: "ellipsis" }}>
           {title.toUpperCase()}
         </div>
         {credit && <div style={{ color: SLATE, opacity: 0.8, fontSize: 22, maxWidth: 900, textAlign: "center", textShadow: `0 2px 6px ${INK}` }}>{credit}</div>}

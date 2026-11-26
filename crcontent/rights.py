@@ -5,6 +5,7 @@ Pre-filled from what the app knows (stock source, a music track's saved licence 
 `auto` until you confirm it. This is your own record: nothing here is verified, and it never replaces YouTube Studio's
 copyright (Content ID) and ad-suitability checks.
 """
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -47,19 +48,23 @@ def documented(a: Asset) -> bool:
 
 def _media_asset(rel: str, n: int) -> Asset:
     name = Path(rel).name
+    if len(name) > 150:  # Asset.name's 200 limit: a very long file name, shortened (its end kept: the extension)
+        name = f"{name[:60]}…{name[-60:]}"
+    # Asset.id's limit is 120: a long path gets a stable short id (the same file keeps the same id)
+    aid = f"media:{rel}" if len(rel) <= 114 else f"media:{hashlib.sha1(rel.encode()).hexdigest()}"
     kind = "image" if Path(rel).suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") else "footage"
     m = re.match(r"(pexels|pixabay|mixkit|unsplash)-(?:photo-|video-)?([\w-]+?)(?:-preview)?\.", name)  # visuals.py saves videos as pixabay-<id>.mp4
     if m:
         site, licence = STOCK[m[1]]
-        return Asset(id=f"media:{rel}", name=f"Scene {n} {kind}: {site} #{m[2]}", type=kind, source=site, license=licence,
+        return Asset(id=aid, name=f"Scene {n} {kind}: {site} #{m[2]}", type=kind, source=site, license=licence,
                      attribution_required="no", commercial="yes", derivatives="yes", auto=True)
     from . import commons
 
     if line := commons.credit(ROOT / rel):
-        return Asset(id=f"media:{rel}", name=f"Scene {n} {kind}: {name}", type=kind, source=commons.site(ROOT / rel),
+        return Asset(id=aid, name=f"Scene {n} {kind}: {name}", type=kind, source=commons.site(ROOT / rel),
                      license=line, attribution_required="yes", attribution_text=line, auto=True)
     own = rel.startswith("uploads/")
-    return Asset(id=f"media:{rel}", name=f"Scene {n} {kind}: {name}", type=kind,
+    return Asset(id=aid, name=f"Scene {n} {kind}: {name}", type=kind,
                  source="Your upload" if own else "", auto=True,
                  notes="Your own file: add where it came from." if own else "")
 

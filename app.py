@@ -54,7 +54,8 @@ def _start_cloud_server() -> None:
     if url.hostname not in ("localhost", "127.0.0.1"):
         return
     try:
-        from server.main import app as cloud_app  # source runs only: the installer never ships server/ or its secrets
+        # the installed engine bundles server/ but not its secrets: they come from the data folder's .env
+        from server.main import app as cloud_app
     except (ImportError, SystemExit) as e:
         print(f"Cloud server not started: {e}", flush=True)
         return

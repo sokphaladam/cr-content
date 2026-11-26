@@ -261,5 +261,57 @@ def test_v1_plan_loads_with_empty_story_beats():
             s.pop(k)
     v1["story"].pop("loops"); v1.pop("story_warnings"); v1["version"] = 1
     plan = director_plan.load(v1)
-    assert plan.version == 2 and plan.scenes[0].phase == "" and plan.story.loops == []
+    assert plan.version == director_plan.VERSION and plan.scenes[0].phase == "" and plan.story.loops == []
     assert [s.narration for s in plan.scenes] == [s["narration"] for s in SCENES]
+
+
+def test_v2_plan_loads_with_empty_shot_brief_and_scores():
+    """Phase 0: a plan saved before v3 (no shot brief, no new footage scores) loads unchanged, new fields empty."""
+    shot_keys = ("subject_identity", "required_objects", "location_or_habitat", "period", "crop_priority", "requested_duration")
+    foot_keys = ("specificity_score", "crop_score", "confidence", "explanation", "quality_label", "tech")
+    v2 = director_plan.from_scenes("t", "short", "en", "educational", SCENES).model_dump()
+    v2["shots"][0]["footage"] = {"source": "pexels", "kind": "video", "file": "a.mp4", "subject_score": 8,
+                                 "action_score": 7, "quality_score": 6, "problem": "", "match": "exact"}
+    for s in v2["shots"]:
+        for k in shot_keys:
+            s.pop(k)
+    v2["version"] = 2
+    before = json.loads(json.dumps(v2))
+    plan = director_plan.load(v2)
+    shot, foot = plan.shots[0], plan.shots[0].footage
+    assert plan.version == director_plan.VERSION and shot.required_objects == [] and shot.requested_duration == 0
+    assert (foot.match, foot.subject_score, foot.action_score) == ("exact", 8, 7)
+    assert all(getattr(foot, k) in (None, "") for k in foot_keys)
+    dumped = plan.model_dump()  # every field the old plan had survives the round trip
+    assert {k: v for k, v in dumped["shots"][0].items() if k in before["shots"][0] and k != "footage"} == \
+        {k: v for k, v in before["shots"][0].items() if k != "footage"}
+    assert [s["narration"] for s in dumped["scenes"]] == [s["narration"] for s in before["scenes"]]
+
+
+def test_script_cuts_one_shot_per_file_link_without_the_ai():
+    from crcontent.director_plan import from_scenes, script_cuts
+
+    plan = from_scenes("T", "short", "en", "cinematic_wildlife", [
+        {"narration": "One two three four five six seven eight nine ten eleven twelve.", "visual_query": "Spider on a leaf, wide, then its silk line, close-up"},
+        {"narration": "Short line here.", "visual_query": "Moth flying"}])
+    assert script_cuts(plan) is None  # no links: the AI Director plans it
+    plan.scenes[0].references = ["https://x.org/a.jpg", "https://x.org/b.mp4", "https://commons.wikimedia.org/wiki/File:a.jpg"]
+    assert script_cuts(plan) is None  # a scene without a file link: still the AI Director
+    plan.scenes[1].references = ["https://x.org/c.jpg"]
+    cut = script_cuts(plan)
+    assert [s.id for s in cut.shots] == ["shot-001-1", "shot-001-2", "shot-002-1"]
+    assert cut.shots[0].visual_description == "Spider on a leaf, wide" and cut.shots[1].visual_description == "its silk line, close-up"
+    assert abs(sum(s.duration_seconds for s in cut.shots[:2]) - plan.shots[0].duration_seconds) < 0.05
+
+
+def test_script_story_fills_beats_and_subject_by_order():
+    from crcontent.director_plan import from_scenes, script_story
+
+    plan = script_story(from_scenes("T", "short", "en", "cinematic_wildlife", [
+        {"narration": "Hook.", "visual_query": "Bolas spider (Mastophora hutchinsoni) on a leaf, close-up"},
+        {"narration": "Why?", "visual_query": "Moth"}, {"narration": "It swings 5 cm.", "visual_query": "Silk"},
+        {"narration": "Wait.", "visual_query": "Spider"}, {"narration": "Twist.", "visual_query": "Moth caught"}]))
+    assert [(s.phase, s.beat_role) for s in plan.scenes] == [
+        ("setup", "pattern_interrupt"), ("tension", "curiosity_gap"), ("tension", "evidence"),
+        ("tension", "delayed_reveal"), ("payoff", "final_payoff")]
+    assert plan.continuity.subjects == ["Bolas spider (Mastophora hutchinsoni)"]

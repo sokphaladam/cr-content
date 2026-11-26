@@ -180,7 +180,7 @@ function StoryReview({ script, lang, total, onIssue, fixIn }: { script: VideoScr
         </Button>
       </div>
       <p className="m-0 text-2xs text-ink-soft">
-        Sends the script text (title, narration, footage searches, headlines) to Gemini with your API key. No video, pictures
+        Sends the script text (title, narration, headlines) to Gemini with your API key. No video, pictures
         or audio. You get advice on the hook, payoff, structure and ending, not a prediction of views.
       </p>
       {report && <QualityReportView key={report.created} report={{ ...report, outdated: madeFrom !== key }} total={total} onSelect={onIssue} fixIn={fixIn} />}

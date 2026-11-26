@@ -532,6 +532,7 @@ def inspect_file(path: Path, profile: str, expect: dict, cancel: threading.Event
         audio_checks(checks, found, rules, issue)
     covered = edit_checks(checks, path.parent) if profile == "short" else set()
     covered |= history_checks(checks, path.parent, result)
+    footage_checks(checks, path.parent)
     if profile == "lyric":
         animation_checks(checks, path, result)
     return _finish(result, [n for n in NOT_YET if n[0] not in covered])
@@ -662,6 +663,17 @@ def edit_checks(checks: list, folder: Path) -> set[str]:
                 _check(checks, "story.plan", "storytelling", "pass", "The story raises its questions and pays them off",
                        f"{len(plan.scenes)} beats checked in the draft's Director Plan.")
     return covered
+
+
+def footage_checks(checks: list, folder: Path) -> None:
+    """The planned footage's findings recorded at render (meta.json "footage_checks", visual intelligence 12.2):
+    the exact action a clip doesn't show, a subject it may not show, quality to review, each with its scene and shot."""
+    try:
+        found = json.loads((folder / "meta.json").read_text(encoding="utf-8")).get("footage_checks")
+    except (OSError, ValueError):
+        return
+    for item in found or []:
+        checks.append({**item, "description": f"{item.get('description', '')} (recorded when it was rendered)".strip()})
 
 
 def history_checks(checks: list, folder: Path, result: dict) -> set[str]:

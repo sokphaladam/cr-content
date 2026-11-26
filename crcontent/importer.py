@@ -42,7 +42,8 @@ Rules:
 - visual_query: 2-4 concrete ENGLISH words a stock footage site would have, based on the scene's visual description
   (e.g. "Close-up of an octopus eye staring at the camera" -> "octopus eye closeup"). Never describe animations,
   icons or text overlays; pick the real-world subject instead.
-- on_screen_text: the scene's on-screen text (keep its emoji), or "" if none.
+- on_screen_text: the scene's on-screen text exactly as written (keep its emoji, and a "label | title" split with its
+  "|"), or "" if none.
 - title: the script's title, or a short catchy one if missing.
 - caption: the post caption if the script has one; otherwise write a 1-2 sentence caption in the script's language
   that ends with a question.
@@ -73,7 +74,21 @@ def import_with_claude(text: str, lang: str, client: llm.Client | None = None) -
 # ---------- Basic parser (no Gemini needed) ----------
 
 FIELD = re.compile(r"^\s*(?:[-*•]\s*)?\**\s*(visual|b-?roll|footage|on[- ]?screen(?: text)?|text overlay|text|"
-                   r"voice ?over|vo|narration|script|caption|hashtags?|title)\s*\**\s*[:：]\s*(.*)$", re.I)
+                   r"voice ?over|vo|narration|script|caption|hashtags?|title|sounds?|sfx|graphics?)\s*\**\s*[:：]\s*(.*)$", re.I)
+SCRIPT_ONLY = {"sound", "sounds", "sfx", "graphic", "graphics"}
+
+
+def scene_notes(text: str) -> list[dict[str, str]]:
+    """Each timestamped section's labelled lines ({"visual": ..., "sound": ..., "graphic": ...}), in order: what the
+    parser shortens or skips, read for the Director Plan. Lines before the first section (the title) are left out."""
+    out: list[dict[str, str]] = []
+    for line in text.splitlines():
+        if SECTION.match(line) and not FIELD.match(line):
+            out.append({})
+        elif out and (m := FIELD.match(line)):
+            key = m.group(1).lower().rstrip("s") if m.group(1).lower() in SCRIPT_ONLY else m.group(1).lower()
+            out[-1].setdefault("sound" if key == "sfx" else key, m.group(2).strip())
+    return out
 SECTION = re.compile(r"^\s*(?:\[[^\]]*\]|\(?\d{1,2}[:.]?\d{0,2}\s*[–-]\s*\d{1,2}[:.]?\d{0,2}\s*s?\)?|#+\s|scene\s*\d+|"
                      r"\*\*\s*\[)", re.I)
 END_MARKERS = re.compile(r"^\s*(production tips|notes?|tips|want me to|would you like|let me know)\b", re.I)
@@ -108,6 +123,9 @@ def parse_basic(text: str) -> VideoScript:
                 continue
             if key.startswith("hashtag"):
                 hashtags = [h.lstrip("#") for h in re.split(r"[\s,]+", value) if h.strip("#")]
+                continue
+            if key in SCRIPT_ONLY:  # edit notes for the Director (web.py reads them per scene), never voiceover
+                last_field = None
                 continue
             if current is None:
                 current = {"narration": "", "visual": "", "text": ""}

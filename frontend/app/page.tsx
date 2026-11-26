@@ -50,6 +50,7 @@ import { TopBar } from "@/components/TopBar";
 import { UpdateNotice } from "@/components/UpdateNotice";
 import { Button, Drawer, ResizeHandle, ToastProvider, useToast } from "@/components/ui";
 import { usePaneWidth } from "@/lib/appearance";
+import { touched } from "@/lib/clips";
 import { DraftHistory } from "@/lib/draftHistory";
 import { useDraftTimeline } from "@/lib/useDraftTimeline";
 
@@ -659,6 +660,8 @@ function Studio() {
               options,
               edit: {
                 captions: draft.captions,
+                look: draft.look,
+                motion: draft.motion,
                 setCaptions: (patch) =>
                   setDraft((d) => ({
                     ...d,
@@ -677,6 +680,8 @@ function Studio() {
                 tracks: draft.tracks,
                 selectedClip: activeClip,
                 onSelectClip: (id) => selectClip(id, false),
+                patchClip: (id, patch) =>
+                  setDraft((d) => ({ ...d, clips: d.clips.map((c) => (c.id === id ? touched({ ...c, ...patch }) : c)) })),
               },
             }
           : null

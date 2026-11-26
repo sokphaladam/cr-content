@@ -109,6 +109,25 @@ def rules(script, plan, lengths: list[float]) -> list[dict]:
     return out
 
 
+def script_sounds(script, plan, lengths: list[float]) -> list[dict]:
+    """The script's own "Sound:" lines (plan Scene.sounds): a riser builds into the beat's end, an ambience lies under
+    the beat, any other sound hits as it starts."""
+    starts = [sum(lengths[:i]) for i in range(len(lengths))]
+    out = []
+    for i, p in _scene_index(script, plan).items():
+        if i >= len(lengths) or not lengths[i] or not p.sounds:
+            continue
+        for name in p.sounds:
+            why = f"Your script asks for {name} in scene {i + 1}."
+            if name == "riser":
+                out.append(_event(starts[i] + lengths[i] - min(2.0, lengths[i]), name, min(2.0, lengths[i]), 0.6, why, scene=i))
+            elif name in sfx.AMBIENT or name == "drone":
+                out.append(_event(starts[i], name, lengths[i], 0.6, why, fade_in=0.4, fade_out=1.0, scene=i))
+            else:
+                out.append(_event(starts[i] + 0.05, name, lengths[i], 0.8, why, duck=True, scene=i))
+    return [{**e, "script": True} for e in out]
+
+
 def _space(events: list[dict], total: float, existing: list[float]) -> list[dict]:
     """Keep the essential ones first, then the rest, never two accents within GAP s (or of a sound already on the
     timeline), and at most one accent per PER_SECONDS of video."""
@@ -175,6 +194,13 @@ def suggest(script, plan, lengths: list[float], existing: list[float] = (), use_
         return {"source": "rules", "note": "Make the voiceover first: suggestions need the scenes' timing.", "events": []}
     budget = max(1, math.floor(total / PER_SECONDS))
     note = ""
+    given = script_sounds(script, plan, lengths)
+    if given:  # the script chose its sounds: kept as written, rules only for its other scenes, no Gemini call
+        done = {e["scene"] for e in given}
+        rest = _space([e for e in rules(script, plan, lengths) if e["scene"] not in done], total,
+                      [*existing, *(e["start"] for e in given)])
+        return {"source": "rules", "note": "Your script's Sound: lines, and simple rules for the scenes without one.",
+                "events": sorted(given + rest, key=lambda e: e["start"])}
     if use_ai:
         try:
             events = _space(_ask(script, plan, lengths, sfx.catalog(duration), budget, client), total, list(existing))

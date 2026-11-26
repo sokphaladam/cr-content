@@ -393,6 +393,56 @@ def history_footage_checks(checks: list, plan) -> None:
         _check(checks, "history.visual", "visual", "pass", "No evidence shot uses a stand-in picture")
 
 
+def plan_footage_checks(checks: list, plan, scenes: list, starts: list[float] = (), lengths: list[float] = ()) -> None:
+    """Each planned shot's footage that is in the video (visual intelligence plan 12.1): an exact action it doesn't
+    show, a subject it may not show, a check that wasn't sure, and quality to review, tied to the scene, its time and
+    the shot. Footage the creator replaced in the editor isn't the plan's any more, so it isn't judged here."""
+    if plan is None:
+        return
+    from .shot_footage import SURE
+
+    where = {sc.narration.strip(): i for i, sc in reversed(list(enumerate(scenes)))}
+    index = {s.id: where.get(s.narration.strip()) for s in plan.scenes}
+    used = flagged = 0
+    for shot in plan.shots:
+        f, i = shot.footage, index.get(shot.scene_id)
+        if f is None or i is None or not f.file:
+            continue
+        sc = scenes[i]
+        if Path(f.file).name not in {Path(m).name for m in (sc.media, *(b.media for b in sc.broll)) if m}:
+            continue
+        used += 1
+        span = (starts[i], starts[i] + lengths[i]) if i < len(lengths) and lengths[i] else ()
+
+        def flag(key: str, title: str, description: str, severity: str, fix: str) -> None:
+            nonlocal flagged
+            flagged += 1
+            item = _scene(_check(checks, f"footage.{key}.{shot.id}", "visual", "warning", title, description, severity, fix,
+                                 *span), i)
+            item["shot"] = shot.id  # the editor opens this shot in the Director Plan
+
+        scores = f"subject {f.subject_score}/10, action {f.action_score}/10" if f.action_score is not None else ""
+        if shot.evidence == "exact_action" and shot.action and f.match in ("subject_only", "weak", "unchecked"):
+            flag("action", f"Scene {i + 1}: the footage doesn't show that {shot.action}",
+                 f"{shot.id} must show the action the narration states; its clip is {f.match.replace('_', ' ')}"
+                 + (f" ({scores})" if scores else "") + (f". Seen: {f.explanation}" if f.explanation else "."), "high",
+                 "Find a clip of the action, mark the shot as supporting footage, or reword the line.")
+        elif f.match == "weak":
+            flag("subject", f"Scene {i + 1}: the footage may not show {shot.subject or 'the subject'}",
+                 f"{shot.id}: {f.problem or f.explanation or 'subject ' + str(f.subject_score) + '/10'}", "medium",
+                 "Pick an alternative or your own clip for this shot.")
+        if f.confidence is not None and f.confidence < SURE and f.match in ("exact", "good"):
+            flag("unsure", f"Scene {i + 1}: the footage check wasn't sure ({f.confidence:.0%})",
+                 f"{shot.id}: {f.explanation or 'look at it'}", "low", "Look at the clip before publishing.")
+        if f.quality_label in ("review", "reject"):
+            notes = "; ".join(f.tech.notes) if f.tech and f.tech.notes else f"quality {f.quality_label}"
+            flag("quality", f"Scene {i + 1}: footage quality to review", f"{shot.id}: {notes}", "low",
+                 "Fine for a deliberate look; otherwise pick a sharper or better-fitting clip.")
+    if used and not flagged:
+        _check(checks, "footage.plan", "visual", "pass", "The planned footage shows what each shot needs",
+               f"{used} planned shot(s) in the video: right subject, the stated actions, usable quality.")
+
+
 def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[float], full: bool, plan=None,
                   research=None) -> dict:
     """lengths: each scene's length in seconds as the editor's timeline has it (0 = not voiced yet).
@@ -559,6 +609,7 @@ def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[floa
     retention_checks(checks, scenes, lengths, starts, cs, rules)
     timeline_checks(checks, script, sum(lengths) if not unvoiced else 0)
     plan_story_checks(checks, plan, scenes, starts, lengths)
+    plan_footage_checks(checks, plan, scenes, starts, lengths)
 
     # --- storytelling (advice, never a verdict) ---
     first = scenes[0].narration.strip()
@@ -791,7 +842,7 @@ class ShortPreviewRequest(BaseModel):
     draft: str = ""  # its Director Plan feeds the story-beat checks
 
 
-STORY_ASPECTS = ("hook", "promise", "early_payoff", "purpose", "narration_footage", "structure", "ending")
+STORY_ASPECTS = ("hook", "promise", "early_payoff", "purpose", "structure", "ending")
 STORY_SCHEMA = {
     "type": "object",
     "properties": {"items": {"type": "array", "items": {
@@ -808,7 +859,6 @@ Reels, TikTok) before it is rendered. Give exactly one item per aspect:
 - promise: does the opening set up a clear question, event or claim?
 - early_payoff: is something of the promise delivered early, not only at the end?
 - purpose: is there a scene with no clear narrative purpose? (scene = its 1-based number, else 0)
-- narration_footage: does each scene's footage search (visual_query) / headline fit what the narration says? (name the worst scene)
 - structure: is there a hook, development and payoff?
 - ending: does it end complete, abruptly, or loop back to the opening on purpose?
 ok = true when it works. title: one short line. note: one or two sentences, specific to this script, phrased as advice
@@ -833,8 +883,9 @@ def story_review(req: StoryRequest):
     if not sc.scenes:
         raise HTTPException(400, "The script has no scenes.")
     text = {"title": sc.title, "language": LANGS.get(req.lang, LANGS["en"]).name,
-            "scenes": [{"n": i + 1, "narration": x.narration, "visual_query": x.visual_query,
-                        "headline": x.on_screen_text} for i, x in enumerate(sc.scenes)]}
+            # no footage searches: the planned-footage checks and "Check footage with Gemini" judge the footage itself
+            "scenes": [{"n": i + 1, "narration": x.narration, "headline": x.on_screen_text}
+                       for i, x in enumerate(sc.scenes)]}
     try:
         response = make_client().beta.messages.create(
             model=LLM_MODEL, max_tokens=2500, system=STORY_SYSTEM,
@@ -848,7 +899,7 @@ def story_review(req: StoryRequest):
     checks = []
     result = {"stage": "preview", "profile": "short", "profile_label": "AI story review (Gemini)", "mode": "full",
               "created": datetime.now().isoformat(timespec="seconds"), "checks": checks, "cancelled": False,
-              "sampled": "the script text only (title, narration, footage searches, headlines), reviewed by Gemini; "
+              "sampled": "the script text only (title, narration, headlines), reviewed by Gemini; "
                          "advice for a human to weigh, not a prediction of views"}
     seen = set()
     for it in items:

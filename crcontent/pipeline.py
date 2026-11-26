@@ -679,6 +679,7 @@ def suggest_thumbnails(job: Path, lang: str, count: int = 4, idea: str = "") -> 
 # ---------- AI scene art ----------
 
 # camera moves for pictures the director didn't plan (or picked by hand), so consecutive shots never repeat a move
+MEASURED_CYCLE = ["push_in", "pan_left", "pull_out", "pan_right"]  # slow 2D moves: no 3D dolly/orbit on documents
 MOTION_CYCLE = ["dolly_3d", "pan_left", "push_in", "orbit_3d", "pull_out", "pan_right", "rise_3d", "tilt_up"]
 
 
@@ -2163,10 +2164,13 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
         still = picked[i] is not None and picked[i].suffix.lower() in IMAGE_EXTS
         # pacing: a hit on the punchy words (and always one in the hook, within its first 2 s), and cuts to new
         # framings so a picture never sits unchanged for more than ~2 s (moving footage needs fewer)
-        calm = scene.calm in ("auto", "on")  # an explanation or a held reveal: only marked hits, slower re-framing
+        # an explanation or a held reveal: only marked hits, slower re-framing. A measured edit (a channel's motion
+        # style) treats every scene so unless the editor switched its calm off
+        calm = scene.calm in ("auto", "on") or (script.motion == "measured" and scene.calm != "off")
         impacts = pacing.impacts(words, scene.impacts, length, hook=i == 0, auto=not calm)
         cuts = pacing.cuts(length, impacts, (pacing.CUT_EVERY if still else 2.6) * (1.8 if calm else 1)) if not broll else []
-        hits += [scene_at + t for t in impacts]
+        if scene.hit_style != "none":  # "no hit": no hit sound either
+            hits += [scene_at + t for t in impacts]
         scene_at += length
         if still and scene.layout == "fill" and not broll and fx.available():
             # pictures get a real camera move (3D parallax where planned) and effects instead of a flat zoom
@@ -2177,15 +2181,17 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
                 # (sparkles, speed lines, glow) look fake on it; keep only the flash (no film grain: it muddies the
                 # picture and eats the encoder's bitrate)
                 effects = [e for e in scene.effects if e == "flash"]
-            fx.render_shot(picked[i], length, clip, motion=scene.motion or MOTION_CYCLE[i % len(MOTION_CYCLE)],
+            cycle = MEASURED_CYCLE if script.motion == "measured" else MOTION_CYCLE
+            fx.render_shot(picked[i], length, clip, motion=scene.motion or cycle[i % len(cycle)],
                            effects=effects,
                            voice=mp3, seed=i, impacts=impacts, cuts=cuts, focus=subject_focus(picked[i]),
                            # flash = a hard cut into the scene; never on the opening frame (it's what the feed shows)
-                           beats=[0.0] if "flash" in scene.effects and i > 0 and not calm else [])
+                           beats=[0.0] if "flash" in scene.effects and i > 0 and not calm else [], look=script.look,
+                           hit_style=scene.hit_style)
         else:
             render_scene(picked[i], mp3, length, clip, start=max(scene.media_start, 0.0), layout=scene.layout,
                          footage2=second.get(i), broll=broll, bright=i == 0, impacts=impacts, cuts=cuts,
-                         speed=scene.speed)
+                         speed=scene.speed, look=script.look, hit_style=scene.hit_style)
         clips.append(clip)
     if hits:
         log(f"      {len(hits)} hits, {len(pacing.sound_times(hits))} with a sound")
@@ -2208,9 +2214,8 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
     for family in {style.font, style.headline_font, style.emphasis_font} - {""}:
         _install_font(profile, work / "fonts", FONTS.get(lang, FONTS["en"]).get(family, ""))
     # the timeline's graphics clips (M4), laid over the picture at the times the editor shows them
-    from . import timeline
+    from . import graphic_templates as gt, timeline
     from .shorts import motion
-    from .styles import font_path
 
     picture = "joined.mp4"
     left_out: dict[str, str] = {}  # clip id -> why it isn't in the video (recorded for the final inspector)
@@ -2225,8 +2230,7 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
             log(f"      ! couldn't take the frame at {sec:.1f} s for a spotlight; it spotlights the moving picture")
             return ""
 
-    todo = timeline.graphic_clips(script, t, motion.font_url(font_path(style.font_file(lang) if style.font else profile.font_file)),
-                                  log, frame_at, left_out)
+    todo = timeline.graphic_clips(script, t, gt.house(style, lang, profile.font_file), log, frame_at, left_out)
     if todo:
         drawn = motion.overlay(work, picture, todo, log)
         if drawn:

@@ -14,7 +14,7 @@ import {
   type ReconstructionBrief,
   type ResearchBrief,
 } from "@/lib/api";
-import { Button, Chip, FileInput, Message } from "./ui";
+import { Button, buttonClass, Chip, FileInput, Message } from "./ui";
 
 const words = (v: string) => v.replace(/_/g, " ");
 const EVIDENCE: Record<PlanShot["evidence"], string> = {
@@ -78,6 +78,7 @@ export function DirectorPlanPanel({
   const [jobId, setJobId] = useState<string | null>(null); // a footage search running for this plan
   const [jobDetail, setJobDetail] = useState("");
   const [mediaFolder, setMediaFolder] = useState("");
+  const [providers, setProviders] = useState<NonNullable<DirectorPlan["providers"]>>([]);
 
   useEffect(() => {
     let live = true;
@@ -87,6 +88,7 @@ export function DirectorPlanPanel({
         setPlan(p);
         setJobId(p.footage_job ?? null);
         setMediaFolder(p.media_folder ?? "");
+        setProviders(p.providers ?? []);
       },
       (e) => live && setMsg({ text: (e as Error).message, error: true }),
     );
@@ -136,6 +138,14 @@ export function DirectorPlanPanel({
       setJobId((await api.planFootage(kind, refId, shots)).id);
       setJobDetail("starting…");
       setMsg({ text: "" });
+    } catch (e) {
+      setMsg({ text: (e as Error).message, error: true });
+    }
+  }
+
+  async function own(shot: string, file: File) {
+    try {
+      setPlan(await api.ownFootage(kind, refId, shot, file));
     } catch (e) {
       setMsg({ text: (e as Error).message, error: true });
     }
@@ -255,7 +265,8 @@ export function DirectorPlanPanel({
               title={kind === "short" ? "Search each beat's clip again with these shots and rebuild the pre-flight report (the voice is kept)" : undefined}>
               {kind === "short"
                 ? "Find clips again with this plan"
-                : plan.shots.some((s) => s.footage) ? "Find footage again" : "Find footage for every shot"}
+                : plan.shots.some((s) => s.footage) ? "Find footage again"
+                : plan.scenes.some((s) => s.references?.length) ? "Use script footage (search only the rest)" : "Find footage for every shot"}
             </Button>
           )}
           {!jobId && kind !== "short" && plan.shots.some((s) => s.footage) && plan.shots.some((s) => !s.footage && s.shot_type !== "graphic") && (
@@ -274,6 +285,17 @@ export function DirectorPlanPanel({
         {kind === "short" && (
           <p className="m-0 text-xs text-ink-soft">
             Shorts Mode uses one clip per beat, found for its first shot. Swap or trim a beat&apos;s clip on the Pre-flight page.
+          </p>
+        )}
+        {providers.length > 0 && (
+          <p className="m-0 text-xs text-ink-soft">
+            Searches {providers.filter((p) => p.available).map((p) => p.source).join(", ") || "no library"}
+            {providers.filter((p) => !p.available).map((p) => (
+              <span key={p.source}>
+                {" · "}
+                <span className="text-ink">{p.source}</span> skipped: {p.reason}
+              </span>
+            ))}
           </p>
         )}
         {mediaFolder && kind !== "short" && (
@@ -409,6 +431,16 @@ export function DirectorPlanPanel({
                   >
                     “{scene.narration}”
                   </span>
+                  {(scene.references ?? []).length > 0 && (
+                    <span className="text-xs text-ink-soft">
+                      Footage from your script (used first, cut by cut):
+                      {scene.references!.map((r, k) => (
+                        <a key={r} href={r.startsWith("http") ? r : undefined} target="_blank" rel="noreferrer" className="ml-1 underline">
+                          {k + 1}. {decodeURIComponent(r.split("?")[0].split("/").pop() || r).slice(0, 40)}
+                        </a>
+                      ))}
+                    </span>
+                  )}
                   {history && (scene.claim_ids ?? []).map((cid) => {
                     const c = claims[cid];
                     if (!c) return null;
@@ -445,6 +477,7 @@ export function DirectorPlanPanel({
                   onEdit={(p) => void editShot(shot.id, p)}
                   onUnlock={() => void unlock(shot.id)}
                   onPick={(i) => void pick(shot.id, i)}
+                  onOwn={kind === "short" ? undefined : (f) => void own(shot.id, f)}
                   onSearch={jobId || kind === "short" ? undefined : () => void findFootage([shot.id])}
                   rebuild={shot.visual_origin === "reconstruction" && kind !== "short" ? { kind, refId, onPlan: setPlan } : undefined}
                 />
@@ -458,7 +491,7 @@ export function DirectorPlanPanel({
 }
 
 /** Scroll to a shot and put the cursor in what it shows, so it can be changed right away. */
-function goToShot(id: string) {
+export function goToShot(id: string) {
   const row = document.getElementById(`plan-${id}`);
   if (!row) return;
   row.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -471,6 +504,7 @@ function ShotRow({
   onEdit,
   onUnlock,
   onPick,
+  onOwn,
   onSearch,
   rebuild,
 }: {
@@ -480,9 +514,11 @@ function ShotRow({
   onEdit: (p: Partial<PlanShot>) => void;
   onUnlock: () => void;
   onPick: (index: number) => void;
+  onOwn?: (file: File) => void; // your own clip for this shot (not in Shorts Mode)
   onSearch?: () => void; // absent while a search runs
 }) {
   const [desc, setDesc] = useState(shot.visual_description);
+  const [searches, setSearches] = useState(shot.footage_queries.join("; "));
   const [secs, setSecs] = useState(String(shot.duration_seconds));
   return (
     <div id={id} className="grid scroll-mt-4 gap-1.5 rounded-md bg-ink/[0.03] p-2 text-sm">
@@ -492,11 +528,19 @@ function ShotRow({
           {words(shot.camera.angle)} · {words(shot.camera.movement)} ·{" "}
           {shot.camera.framing}
         </span>
-        <span
-          className={`text-xs ${shot.evidence === "exact_action" ? "font-semibold text-ink" : "text-ink-soft"}`}
+        <select
+          aria-label={`How closely ${shot.id}'s footage must match`}
+          title="What the footage must prove: use supporting or illustrative when no clip shows the exact action"
+          className={`field-input h-6 w-auto px-1 py-0 text-xs ${shot.evidence === "exact_action" ? "font-semibold text-ink" : "text-ink-soft"}`}
+          value={shot.evidence}
+          onChange={(e) => onEdit({ evidence: e.target.value as PlanShot["evidence"] })}
         >
-          · {EVIDENCE[shot.evidence]}
-        </span>
+          {Object.entries(EVIDENCE).map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
+        </select>
         {shot.visual_origin && (
           <Chip tone={shot.visual_origin === "reconstruction" || shot.visual_origin === "context" ? "caption" : "neutral"}>
             {ORIGIN[shot.visual_origin]}
@@ -515,6 +559,17 @@ function ShotRow({
       </div>
       {shot.purpose && (
         <span className="text-xs text-ink-soft">{shot.purpose}</span>
+      )}
+      {(shot.subject || shot.narration_reference) && (
+        <span className="text-xs text-ink-soft">
+          {shot.subject && (
+            <>
+              Must show: <span className="text-ink">{shot.subject}</span>
+              {shot.action && ` ${shot.evidence === "exact_action" ? "doing" : "maybe"}: ${shot.action}`}
+            </>
+          )}
+          {shot.narration_reference && ` · for “${shot.narration_reference.slice(0, 120)}”`}
+        </span>
       )}
       <textarea
         aria-label={`What ${shot.id} shows`}
@@ -546,8 +601,40 @@ function ShotRow({
           />
           s
         </label>
-        {shot.footage_queries.length > 0 && (
-          <span>Searches: {shot.footage_queries.join(" · ")}</span>
+        <label className="flex min-w-48 flex-1 items-center gap-1">
+          Searches
+          <input
+            aria-label={`Searches for ${shot.id}, separated by ;`}
+            title="Separate searches with ; then press Search to use them"
+            className="field-input h-7 flex-1 px-1.5 py-0 text-xs"
+            value={searches}
+            onChange={(e) => setSearches(e.target.value)}
+            onBlur={() => {
+              const next = searches.split(";").map((q) => q.trim()).filter(Boolean);
+              if (next.join("|") !== shot.footage_queries.join("|")) onEdit({ footage_queries: next });
+            }}
+          />
+        </label>
+        {shot.footage && !shot.locked && (
+          <Button size="sm" variant="ghost" icon={<Lock className="size-3.5" />} onClick={() => onEdit({})}
+            title="Keep this clip: a new search or re-plan won't replace it">
+            Keep
+          </Button>
+        )}
+        {onOwn && (
+          <label className={`${buttonClass("ghost", "sm")} cursor-pointer`} title="Use your own clip or photo for this shot (it is kept)">
+            Use my file
+            <input
+              type="file"
+              accept="video/*,image/*"
+              className="sr-only"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = ""; // the same file again is read again
+                if (f) onOwn(f);
+              }}
+            />
+          </label>
         )}
       </div>
       {shot.factual_requirements.length > 0 && (
@@ -674,6 +761,13 @@ function Thumb({ f, className = "" }: { f: PlanFootage; className?: string }) {
   return <img src={src} alt="" loading="lazy" className={`rounded object-cover ${className}`} />;
 }
 
+/** A downloaded file's URL through the engine's /cache mount ("" for a file elsewhere, like your own media).
+ *  shortcut: matches the path's "/cache/" folder; switch to a URL from the engine if the data folder moves. */
+function cacheUrl(path: string) {
+  const rel = path.replace(/\\/g, "/").split("/cache/")[1];
+  return rel ? `${API_BASE}/cache/${rel.split("/").map(encodeURIComponent).join("/")}` : "";
+}
+
 /** The shot's footage: what was picked, how well it matches, where it's from, its problems, and the alternatives. */
 function FootageView({ shot, onPick, onSearch }: { shot: PlanShot; onPick: (i: number) => void; onSearch?: () => void }) {
   const f = shot.footage;
@@ -682,6 +776,8 @@ function FootageView({ shot, onPick, onSearch }: { shot: PlanShot; onPick: (i: n
         f.subject_score !== null && `subject ${f.subject_score}/10`,
         f.action_score !== null && `action ${f.action_score}/10`,
         f.quality_score !== null && `quality ${f.quality_score}/10`,
+        f.crop_score != null && `9:16 crop ${f.crop_score}/10`,
+        f.confidence != null && `sure ${Math.round(f.confidence * 100)}%`,
       ]
         .filter(Boolean)
         .join(" · ")
@@ -695,16 +791,31 @@ function FootageView({ shot, onPick, onSearch }: { shot: PlanShot; onPick: (i: n
             <>
               <span className="flex flex-wrap items-center gap-1">
                 <Chip tone={MATCH[f.match].tone}>{MATCH[f.match].label}</Chip>
+                {f.quality_label && <Chip tone={f.quality_label === "excellent" || f.quality_label === "good" ? "ink" : "caption"}>{f.quality_label}</Chip>}
                 {f.rights === "rights_unknown" && <Chip tone="caption">rights unknown</Chip>}
                 {f.depicts === "actual" && <Chip tone="ink">the real subject</Chip>}
                 {f.asset_type === "reconstruction" ? <Chip tone="caption">AI reconstruction</Chip> : f.depicts === "illustrative" && <Chip>illustrative</Chip>}
                 <span className="text-ink-soft">
-                  {f.kind} · {f.asset_type ? `${f.asset_type} · ` : ""}{f.source}
+                  {f.kind} · {f.asset_type ? `${f.asset_type} · ` : ""}{f.source === "reference" ? "from your script" : f.source}
                   {f.duration ? ` · ${f.duration.toFixed(0)} s` : ""}
                 </span>
               </span>
               {scores && <span className="text-ink-soft">{scores}</span>}
               {f.problem && <span className="text-ink">Gemini: {f.problem}</span>}
+              {(f.explanation || f.evidence) && (
+                <span className="text-ink-soft">
+                  {f.explanation && `Seen: ${f.explanation}`}
+                  {f.action_start ? ` · starts at ${f.action_start.toFixed(1)} s` : ""}
+                  {f.evidence && (
+                    <>
+                      {f.explanation ? " · " : ""}
+                      <a href={`${API_BASE}${f.evidence}`} target="_blank" rel="noreferrer" className="underline">
+                        frames checked
+                      </a>
+                    </>
+                  )}
+                </span>
+              )}
               {f.source !== "own" && (
                 <span className="truncate text-ink-soft">
                   {f.author && `${f.author} · `}
@@ -738,12 +849,33 @@ function FootageView({ shot, onPick, onSearch }: { shot: PlanShot; onPick: (i: n
           </Button>
         )}
       </div>
+      {f?.kind === "video" && f.file && cacheUrl(f.file) && (
+        <details className="text-xs text-ink-soft">
+          <summary className="cursor-pointer">Preview the segment used</summary>
+          {/* #t= starts it where the edit does (where the check saw the action) */}
+          <video src={`${cacheUrl(f.file)}#t=${f.action_start ?? 0}`} controls muted preload="none" className="mt-1 max-h-56 rounded" />
+        </details>
+      )}
       {shot.warnings.length > 0 && (
         <ul className="m-0 grid gap-0.5 pl-4 text-xs text-ink">
           {shot.warnings.map((w, i) => (
             <li key={i}>{w}</li>
           ))}
         </ul>
+      )}
+      {(shot.searches?.length ?? 0) > 0 && (
+        <details className="text-xs text-ink-soft">
+          <summary className="cursor-pointer">
+            Searched {new Set(shot.searches!.map((s) => s.query)).size} queries in {new Set(shot.searches!.map((s) => s.source)).size} libraries
+          </summary>
+          <ul className="m-0 grid gap-0.5 pl-4">
+            {shot.searches!.map((s, i) => (
+              <li key={i}>
+                “{s.query}” · {s.source}: {s.note || `${s.found} found`}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {shot.candidates.length > 0 && (
         <div className="flex flex-wrap gap-1.5" aria-label="Alternatives">

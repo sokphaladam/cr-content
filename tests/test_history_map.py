@@ -47,7 +47,7 @@ def test_render_leaves_an_unsourced_region_out_and_keeps_map_zoom():
     old = Clip(id="g2", track="graphics", template="MapZoom", start=5, duration=3, props={})
     left: dict = {}
     s = VideoScript(title="T", caption="c", hashtags=[], scenes=[Scene(narration="a", visual_query="b")], clips=[bad, old])
-    out = timeline.graphic_clips(s, 10, "", log=lambda *_: None, left_out=left)
+    out = timeline.graphic_clips(s, 10, {}, log=lambda *_: None, left_out=left)
     assert [c["id"] for c in out] == ["MapZoom"] and "needs the link" in left["g1"]
 
 

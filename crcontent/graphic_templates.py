@@ -66,7 +66,7 @@ TEMPLATES = {
         _num("size", 180, 60, 450, "Size", 5), _color()], place={"y": 0.45, "enter": "none", "exit": "fade"}),
     "LowerThird": _t("Lower third", "The subject, species or place, with a short line under it.", 3, [
         _text("title", "Common octopus", 32, "Title", required=True), _text("subtitle", "Octopus vulgaris", 48, "Line under it"),
-        _color()], place={"y": 0.74, "enter": "slide_left", "exit": "fade"}),
+        _color()], version=3, place={"y": 0.61, "enter": "slide_left", "exit": "fade"}),  # 2: the pill above the captions; 3: on the headline's left edge
     "Spotlight": _t("Freeze-frame spotlight", "The picture holds still and dims around the subject, to point it out.", 2, [
         _num("spot_x", 0.5, 0, 1, "Subject across", 0.01), _num("spot_y", 0.45, 0, 1, "Subject down", 0.01),
         _num("radius", 0.22, 0.05, 0.5, "Spot size", 0.01), _num("dim", 0.7, 0, 0.95, "Darken", 0.05),
@@ -99,6 +99,16 @@ TEMPLATES = {
         _text("quote", "The walls are of stone, and very high.", 200, "Quoted passage", required=True),
         _text("source", "Zhou Daguan, The Customs of Cambodia", 80, "Source (author, title)", required=True),
         _text("date", "1297", 24, "Date"), _color(default="#B99A60")], place={"y": 0.42, "enter": "fade", "exit": "fade"}),
+    # what the picture is (visual intelligence plan 2.2): archive, museum, context, illustrative; never a source it doesn't have
+    "SourceLabel": _t("Source label", "Says what the picture is and where it's from: ARCHIVE, CONTEXT FOOTAGE, ILLUSTRATIVE...", 3, [
+        _text("kind", "ARCHIVE", 24, "Label", required=True), _text("source", "", 80, "Source"),
+        # just above History's captions (y 0.70), clear of a two-line scene headline at the top
+        _color(default="#B99A60")], place={"y": 0.61, "enter": "fade", "exit": "fade"}),
+    "Newspaper": _t("Newspaper clipping", "A headline from a real newspaper, with its masthead, date and source.", 4, [
+        _text("masthead", "The Daily Chronicle", 40, "Newspaper", required=True), _text("date", "", 30, "Date"),
+        _text("headline", "Headline as printed", 90, "Headline", required=True), _text("deck", "", 140, "Line under it"),
+        _text("source", "Where you found it", 80, "Source (archive, link)", required=True), _color(default="#B99A60")],
+        place={"y": 0.42, "enter": "fade", "exit": "fade"}),
     "SizeCompare": _t("Size comparison", "The subject's length next to a person (or a phone, under 40 cm).", 3.4, [
         _num("metres", 1.0, 0.005, 100, "Length (m)", 0.01), _text("shown", "1", 12, "As said", required=True),
         _text("unit", "metre", 16, "Unit")], fixed={"photo": ""}, place={"enter": "none", "exit": "none"}),
@@ -221,29 +231,54 @@ def _bundle_dir(project: Path) -> Path:
     return CACHE_DIR / "remotion-bundle" / h.hexdigest()[:12]
 
 
-def still_key(template: str, props: dict, seconds: float) -> str:
-    v = TEMPLATES[template]["version"] if template in TEMPLATES else 0
-    return hashlib.sha1(json.dumps([template, v, props, round(seconds, 2)], sort_keys=True).encode()).hexdigest()[:20]
+LOOKS = {"kicker": "round", "rule": "square"}  # a channel's clean headline style -> its graphics' look
 
 
-def render_stills(jobs: list[dict], font: str = "", timeout: int = 300) -> dict[str, str]:
-    """Preview PNGs for [{template, props (validated), seconds}], cached by everything that changes them.
-    Returns {key: "" (made) or the reason it failed}; the PNG is STILLS/<key>.png."""
+def house(style, lang: str, fallback_file: str = "") -> dict:
+    """What every graphic of a project draws with besides its own props: the caption font (a data: URL; the
+    language's `fallback_file` when the project has none) and, for a channel's clean look (the approved mockups),
+    `look` ("round": Wildlife Facts, "square": Hidden History Files), the headline font and the caption text and
+    keyword colours. A General project gets no look: its graphics draw as they always have."""
     from .shorts import motion
+    from .styles import FONTS, font_path
+
+    fonts = FONTS.get(lang, FONTS["en"])
+    body = fonts.get(style.font, "") if style.font else fallback_file
+    out = {"font": motion.font_url(font_path(body) if body else None)}
+    if look := LOOKS.get(style.headline_style, ""):
+        head = fonts.get(style.headline_font, "")
+        tag = fonts.get(style.emphasis_font, "") if look == "square" else ""  # History's tags: its condensed face
+        out |= {"tag_font": motion.font_url(font_path(tag))} if tag else {}
+        out |= {"look": look, "title_font": motion.font_url(font_path(head) if head else None), "ink": style.color,
+                "tag_color": style.keyword}
+    return out
+
+
+def still_key(template: str, props: dict, seconds: float, house: dict | None = None) -> str:
+    v = TEMPLATES[template]["version"] if template in TEMPLATES else 0
+    return hashlib.sha1(json.dumps([template, v, props, round(seconds, 2), house or {}], sort_keys=True).encode()).hexdigest()[:20]
+
+
+def render_stills(jobs: list[dict], house: dict | None = None, timeout: int = 300) -> dict[str, str]:
+    """Preview PNGs for [{template, props (validated), seconds}], cached by everything that changes them.
+    Returns {key: "" (made) or the reason it failed}; the PNG is STILLS/<key>.png. house: the project's (house())."""
+    from .shorts import motion
+
+    house = house or {}
 
     exe = motion.node()
     if not (motion.PROJECT / "node_modules").is_dir() or not exe:
-        return {still_key(j["template"], j["props"], j["seconds"]): "Remotion isn't installed (Node and `npm install`)" for j in jobs}
+        return {still_key(j["template"], j["props"], j["seconds"], house): "Remotion isn't installed (Node and `npm install`)" for j in jobs}
     STILLS.mkdir(parents=True, exist_ok=True)
     result, todo = {}, []
     for j in jobs:
-        key = still_key(j["template"], j["props"], j["seconds"])
+        key = still_key(j["template"], j["props"], j["seconds"], house)
         if (STILLS / f"{key}.png").is_file():
             result[key] = ""
         elif key not in result:
             result[key] = "not made"
             todo.append({"id": j["template"], "frame": preview_frame(j["template"], j["seconds"]), "out": str(STILLS / f"{key}.png"),
-                         "props": {**j["props"], "font": font, "seconds": j["seconds"]}, "key": key})
+                         "props": {**j["props"], **house, "seconds": j["seconds"]}, "key": key})
     if not todo:
         return result
     with _lock:  # one headless Chrome at a time

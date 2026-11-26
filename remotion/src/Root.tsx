@@ -4,7 +4,7 @@ import { HistoryMap, type HistoryMapProps } from "./HistoryMap";
 import { MapZoom, type MapProps } from "./MapZoom";
 import { placed } from "./Placed";
 import { SizeCompare, type SizeProps } from "./SizeCompare";
-import { Callout, DocumentExcerpt, KineticTitle, LowerThird, Process, SplitCompare, Spotlight, Timeline } from "./Templates";
+import { Callout, DocumentExcerpt, KineticTitle, LowerThird, Newspaper, Process, SourceLabel, SplitCompare, Spotlight, Timeline } from "./Templates";
 
 // One composition per graphic. Each renders as a short transparent clip that ffmpeg lays over the Short
 // (crcontent/shorts/motion.py), so only the frames a graphic is on screen get rendered. Every one is wrapped in
@@ -44,6 +44,10 @@ export const Root = () => (
 
     <Composition id="DocumentExcerpt" component={placed(DocumentExcerpt)} {...frame}
       defaultProps={{ quote: "The walls are of stone, and very high.", source: "Zhou Daguan, The Customs of Cambodia", date: "1297", accent, font: "", seconds: 4 }} />
+    <Composition id="SourceLabel" component={placed(SourceLabel)} {...frame}
+      defaultProps={{ kind: "ARCHIVE", source: "National Archives", accent: "#B99A60", font: "", seconds: 3 }} />
+    <Composition id="Newspaper" component={placed(Newspaper)} {...frame}
+      defaultProps={{ masthead: "The Daily Chronicle", date: "4 March 1918", headline: "Order Announced", deck: "", source: "Library of Congress", accent: "#B99A60", font: "", seconds: 4 }} />
 
   </>
 );

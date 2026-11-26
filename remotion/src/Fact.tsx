@@ -1,5 +1,5 @@
 import { AbsoluteFill, Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
-import { useFont } from "./font";
+import { cleanTitle, useHouse, type House } from "./Templates";
 
 export type FactProps = {
   shown: string;        // the number as the voice says it ("400", "2.5 MILLION")
@@ -9,15 +9,15 @@ export type FactProps = {
   font: string;         // the font as a data: URL (one prebuilt bundle serves every Short), "" = system sans
   accent: string;
   seconds?: number;     // how long it stays on screen
-};
+} & House;
 
 const COUNT = 12;  // frames the count-up takes (0.4 s, as the ASS version)
 const OUT = 7;     // frames of the exit
 
-export const Fact = ({ shown, value, unit, y, font, accent }: FactProps) => {
+export const Fact = ({ shown, value, unit, y, font, accent, ...house }: FactProps) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
-  const family = useFont(font);
+  const { family, clean } = useHouse(font, house);
 
   const land = spring({ frame, fps, config: { damping: 9, stiffness: 180, mass: 0.7 } });   // slams in, overshoots
   const thump = spring({ frame: frame - COUNT, fps, config: { damping: 7, stiffness: 260 } }); // a beat when it lands
@@ -32,6 +32,21 @@ export const Fact = ({ shown, value, unit, y, font, accent }: FactProps) => {
   const blur = interpolate(frame, [0, 6], [14, 0], { extrapolateRight: "clamp" }) + 18 * exit;
   const glow = interpolate(frame, [0, 4, 22], [0, 0.9, 0.35], { extrapolateRight: "clamp" }) * (1 - exit);
   const bar = interpolate(frame, [6, 18], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) });
+
+  // a channel's clean look (the approved mockup's "35 CM LONG"): the number in the headline font and the accent, the
+  // unit beside it, a soft shadow; it rises in and counts up, no burst, sparks or outline
+  if (clean) {
+    const rise = spring({ frame, fps, config: { damping: 16, stiffness: 140 } });
+    return (
+      <AbsoluteFill style={{ opacity: Math.min(1, rise * 1.4) * (1 - exit) }}>
+        <div style={{ position: "absolute", left: 0, right: 0, top: y - 100, display: "flex", justifyContent: "center", alignItems: "baseline",
+          gap: 24, transform: `translateY(${(1 - rise) * 40}px)` }}>
+          <span style={{ ...cleanTitle(clean, 200), color: accent, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{text}</span>
+          {unit && <span style={{ ...cleanTitle(clean, 84), whiteSpace: "nowrap" }}>{unit}</span>}
+        </div>
+      </AbsoluteFill>
+    );
+  }
 
   return (
     <AbsoluteFill style={{ opacity: 1 - exit }}>

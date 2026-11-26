@@ -9,10 +9,10 @@ HISTORY, WILDLIFE = profiles.PROFILES["hidden_history_files"], profiles.PROFILES
 
 def test_profile_themes():
     w = profiles.theme_captions(WILDLIFE, "en")
-    assert (w.color, w.highlight, w.keyword, w.size) == ("#F8FAFC", "#FFC857", "#42C7D9", "l")
+    assert (w.color, w.highlight, w.keyword, w.size) == ("#F8FAFC", "#FFC857", "#42C7D9", "m")
     h = profiles.theme_captions(HISTORY, "en")
     assert (h.color, h.highlight, h.keyword, h.headline_color, h.hook_fill) == \
-        ("#D6C9AC", "#B99A60", "#76AFA7", "#F0E8D8", "#B99A60")
+        ("#EDE3CC", "#D8B977", "#9CCBC3", "#F0E8D8", "#B99A60")  # lighter golds/teal: they read on the soft box
     assert (HISTORY.headline_font_preferences[0], HISTORY.caption_font_preferences[0]) == ("Cinzel", "Inter")
     assert (WILDLIFE.headline_font_preferences[0], WILDLIFE.caption_font_preferences[0]) == ("Anton", "Montserrat")
     assert profiles.theme_captions(None, "en") == CaptionStyle()
@@ -56,11 +56,13 @@ def test_theme_reaches_ass_headline_and_hook():
     words = [type("W", (), {"text": t, "start": i * 0.3, "end": i * 0.3 + 0.3})() for i, t in enumerate(["old", "map"])]
     full = captions.build_ass([(0, 1, words, "Hook", {"map"})], LANGS["en"], style)
     assert "Style: Hook," in full and ass_color("#141414") in full.split("Style: Hook,")[1].splitlines()[0]  # dark ink
-    assert ass_color("#B99A60") in full and ass_color("#76AFA7") in full  # spoken word + keyword
+    caps = [line for line in full.splitlines() if ",Caption,," in line]
+    assert ass_color("#D8B977") in "".join(caps)  # the spoken word lights up...
+    assert ass_color("#9CCBC3") not in "".join(caps)  # ...and only it: the clean look has no keyword colour (its mockup)
 
 
 def test_new_projects_take_their_channel_theme(client):  # noqa: F811
-    for pid, highlight in (("hidden_history_files", "#B99A60"), ("wildlife_facts", "#FFC857"), ("", "#FACC15")):
+    for pid, highlight in (("hidden_history_files", "#D8B977"), ("wildlife_facts", "#FFC857"), ("", "#FACC15")):
         r = client.post("/api/script-video", json={"text": PASTED, "format": "short", "channel_profile_id": pid})
         assert r.status_code == 200, r.text
         assert drafts.load(r.json()["id"]).script.captions.highlight == highlight

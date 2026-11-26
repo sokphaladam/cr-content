@@ -1,5 +1,6 @@
 """Cloud sign-in and sync: the server (on SQLite, with storage in memory) and two computers syncing through it."""
 import base64
+import hashlib
 import importlib
 import io
 import json
@@ -130,7 +131,6 @@ def test_two_computers_sync(server, tmp_path, monkeypatch):
 
     def sync_on(root):
         monkeypatch.setattr(cloud, "ROOT", root)
-        monkeypatch.setattr(cloud, "OUTPUT_DIR", root / "output")
         monkeypatch.setattr(cloud, "STATE", root.parent / f"{root.name}-state.json")
         return cloud.sync()
 
@@ -138,20 +138,28 @@ def test_two_computers_sync(server, tmp_path, monkeypatch):
     (pc1 / "drafts" / "d1" / "script.json").write_text("v1")
     (pc1 / "output" / "video.mp4").write_bytes(b"\x00video")
     (pc1 / ".env").write_text("SECRET=1")  # never synced
-    assert sync_on(pc1)["uploaded"] == 2
-    assert sync_on(pc2)["downloaded"] == 2
+    # an older version synced renders: a cloud copy outside drafts is never downloaded or deleted
+    main.storage.blobs["users/alice/output/old.mp4"] = b"old"
+    api("POST", "/files/commit", json={"path": "output/old.mp4", "sha256": hashlib.sha256(b"old").hexdigest(), "size": 3})
+    assert sync_on(pc1)["uploaded"] == 1  # only drafts sync, never renders
+    assert sync_on(pc2)["downloaded"] == 1
     assert (pc2 / "drafts" / "d1" / "script.json").read_text() == "v1"
-    assert (pc2 / "output" / "video.mp4").read_bytes() == b"\x00video"
+    assert not (pc2 / "output" / "video.mp4").exists() and not (pc2 / "output" / "old.mp4").exists()
+    assert "output/old.mp4" in [f["path"] for f in api("GET", "/files")["files"]]
     assert not (pc2 / ".env").exists()
     assert sync_on(pc2) == {"uploaded": 0, "downloaded": 0, "deleted": 0, "conflicts": 0, "failed": 0}
 
     # an edit on one computer and a delete on the other both travel
     (pc2 / "drafts" / "d1" / "script.json").write_text("v2")
-    (pc2 / "output" / "video.mp4").unlink()
+    (pc2 / "drafts" / "d2").mkdir()
+    (pc2 / "drafts" / "d2" / "draft.json").write_text("x")
     sync_on(pc2)
     sync_on(pc1)
+    (pc1 / "drafts" / "d2" / "draft.json").unlink()
+    sync_on(pc1)
+    sync_on(pc2)
     assert (pc1 / "drafts" / "d1" / "script.json").read_text() == "v2"
-    assert not (pc1 / "output" / "video.mp4").exists()
+    assert not (pc2 / "drafts" / "d2" / "draft.json").exists()
 
     # changed on both: neither copy is lost
     (pc1 / "drafts" / "d1" / "script.json").write_text("from pc1")

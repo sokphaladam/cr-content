@@ -53,15 +53,15 @@ def test_sound_events_trim_fade_and_follow_the_track():
 
 def test_graphic_clips_become_remotion_jobs():
     under = GFX.model_copy(update={"id": "g0", "layer": 0, "start": 5})
-    todo = timeline.graphic_clips(script(GFX, under), 4.5, "data:font")
+    todo = timeline.graphic_clips(script(GFX, under), 4.5, {"font": "data:font"})
     assert [c["clip"] for c in todo] == ["g1"]  # g0 starts after the video's end
     [job] = todo
     assert job["id"] == "Fact" and job["at"] == 1
     assert job["props"]["shown"] == "7" and job["props"]["unit"] == "HEARTS"  # the clip's props over the defaults
     assert job["props"]["seconds"] == 3 and job["props"]["font"] == "data:font"
-    assert [c["clip"] for c in timeline.graphic_clips(script(GFX, under), 30, "")] == ["g0", "g1"]  # bottom layer first
+    assert [c["clip"] for c in timeline.graphic_clips(script(GFX, under), 30, {})] == ["g0", "g1"]  # bottom layer first
     notes = []
-    assert timeline.graphic_clips(script(GFX, graphics=TrackState(hidden=True)), 30, "", notes.append) == []
+    assert timeline.graphic_clips(script(GFX, graphics=TrackState(hidden=True)), 30, {}, notes.append) == []
     assert "hidden" in notes[0]
 
 

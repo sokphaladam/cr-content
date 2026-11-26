@@ -107,9 +107,14 @@ CUT_ZOOMS = [1.0, 1.18, 1.08, 1.25, 1.12]  # the framings a clip punches between
 CLEAN_GRADE = "eq=contrast=1.04:saturation=1.08"
 
 
-def _pace_filter(W: int, H: int, impacts: list[float], cuts: list[float]) -> str:
+def _pace_filter(W: int, H: int, impacts: list[float], cuts: list[float], hit_style: str = "") -> str:
     """Filter for a scene's pacing (pacing.impacts / pacing.cuts): at each cut the shot punches in or out to the next
-    framing; on each hit it zooms in hard, shakes and flashes white for a few frames. "null" without either."""
+    framing; on each hit it zooms in hard, shakes and flashes white for a few frames, as `hit_style` sets
+    (pacing.HIT_STYLES: a video clip gets its zoom, shake and flash; the colour split and ring are photos only).
+    "null" without either."""
+    from .pacing import hit_style as _hit_style
+
+    hs = _hit_style(hit_style)
     impacts = [b for b in impacts if b >= 0]
     cuts = [c for c in cuts if c > 0]
     if not impacts and not cuts:
@@ -124,10 +129,10 @@ def _pace_filter(W: int, H: int, impacts: list[float], cuts: list[float]) -> str
     framing = "1"
     for k in range(len(CUT_ZOOMS) - 1, 0, -1):
         framing = f"if(eq(mod({n},{len(CUT_ZOOMS)}),{k}),{CUT_ZOOMS[k]},{framing})"
-    z = f"({framing})*(1+0.07*({strike}))"  # firm, not wild (like fx.render_shot's impacts)
-    x = f"iw/2-iw/zoom/2+iw/zoom*0.015*({strike})*sin({T}*91)"
-    y = f"ih/2-ih/zoom/2+ih/zoom*0.012*({strike})*sin({T}*73)"
-    flash = f"0.85*pow({hits('t')},4)" if impacts else "0"
+    z = f"({framing})*(1+{hs['zoom']}*({strike}))"  # firm, not wild (like fx.render_shot's impacts)
+    x = f"iw/2-iw/zoom/2+iw/zoom*{0.015 * hs['shake']:.4f}*({strike})*sin({T}*91)"
+    y = f"ih/2-ih/zoom/2+ih/zoom*{0.012 * hs['shake']:.4f}*({strike})*sin({T}*73)"
+    flash = f"{0.85 * hs['flash'] / 0.92:.3f}*pow({hits('t')},4)" if impacts and hs["flash"] else "0"
     return (f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={W}x{H}:fps={FPS},"
             f"eq=brightness='{flash}':eval=frame,setsar=1,format=yuv420p")
 
@@ -146,7 +151,8 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
                  size: tuple[int, int] = (WIDTH, HEIGHT), look: str = "", drift: int = 0, layout: str = "fill",
                  footage2: Path | None = None, broll: list[tuple[Path, float, float]] = (),
                  bright: bool = False, impacts: list[float] = (), cuts: list[float] = (),
-                 focus: tuple[float, float] | None = None, push: bool = False, speed: float = 1.0) -> None:
+                 focus: tuple[float, float] | None = None, push: bool = False, speed: float = 1.0,
+                 hit_style: str = "") -> None:
     """One scene: background cropped to `size` (9:16 by default) and looped/trimmed to the narration length.
 
     voice=None renders a silent track (music videos add the song in finalize); `start` skips into a video
@@ -223,7 +229,7 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
         vf += (f";[{n_inputs}:v]{slow}{_cover(W, H)},trim=duration={seconds:.3f},setpts=PTS-STARTPTS+{at:.3f}/TB,{grade}{dissolve}[b{k}];"
                f"[{current}][b{k}]overlay=enable='between(t,{at:.3f},{at + seconds:.3f})':eof_action=pass[o{k}]")
         current = f"o{k}"
-    vf += f";[{current}]{_pace_filter(W, H, impacts, cuts)}[v]"
+    vf += f";[{current}]{_pace_filter(W, H, impacts, cuts, hit_style)}[v]"
 
     audio_index = sum(1 for a in inputs if a == "-i")
     audio_in = ["-i", str(voice)] if voice else ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]

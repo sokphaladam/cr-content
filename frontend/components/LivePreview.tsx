@@ -1,13 +1,16 @@
 "use client";
 
 import { Pause, Play, RotateCcw } from "lucide-react";
+import { LiveGraphic, liveProps, useLiveGraphics } from "./LiveGraphic";
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { API_BASE, api, DEFAULT_CAPTIONS, fileUrl, keyword, type CaptionStyle, type ChannelProfile, type Clip, type Lang, type Options, type Scene, type TextOverlay, type TrackName, type TrackState } from "@/lib/api";
+import { API_BASE, api, DEFAULT_CAPTIONS, fileUrl, keyword, type CaptionStyle, type ChannelProfile, type Clip, type Lang, type Look, type Options, type Scene, type TextOverlay, type TrackName, type TrackState } from "@/lib/api";
 import { audible, trackOf } from "@/lib/clips";
 import type { GraphicStill } from "@/lib/api";
 import { loadCaptionFonts } from "@/lib/captionFonts";
 import { isImagePath } from "@/lib/format";
+import { MEASURED_CYCLE, MOTION_CYCLE, shotAt, shotTransform } from "@/lib/pacing";
 import { cutBefore, type DraftTimeline, type Segment } from "@/lib/useDraftTimeline";
+import { LOOK_CSS } from "./MusicVideoOptions";
 import { clock } from "./Transcript";
 import { Button, IconButton, Segmented, Spinner } from "./ui";
 
@@ -33,6 +36,11 @@ function letterStyle(style: CaptionStyle, px: number): CSSProperties {
   switch (style.outline) {
     case "box":
       return { background: "rgb(0 0 0 / 0.67)", padding: `0 ${cq(px / 7)}`, boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone" };
+    case "soft_box": // like the render (captions._soft_box): one rounded see-through near-black box (66%) round the caption
+      // Wildlife: full width between the headline's 66 px side margins (its edges line up with the headline and
+      // pill); History: fitted to its words, like documentary subtitles
+      return { display: style.headline_style === "rule" ? "inline-block" : "block", background: "rgb(8 11 16 / 0.66)", padding: `${cq(px * 0.3)} ${cq(px * 0.7)}`,
+        borderRadius: cq(px * (style.headline_style === "rule" ? 0.22 : 0.5)), textShadow: "0 1px 2px rgb(0 0 0 / 0.6)" };
     case "shadow":
       return { textShadow: `${cq(px / 22)} ${cq(px / 22)} ${cq(3)} rgb(0 0 0 / 0.56)` };
     case "glow":
@@ -90,13 +98,16 @@ function Media({ src, time, playing, className = "", zoom = 1 }: { src: string; 
 }
 
 /** The scene's footage in its layout: fill (cropped), fit (whole clip over a blurred copy) or split (two clips). */
-function Footage({ seg, offset, playing }: { seg: Segment; offset: number; playing: boolean }) {
+function Footage({ seg, offset, playing, look = "", pace, measured = false }: {
+  seg: Segment; offset: number; playing: boolean; look?: Look | ""; pace?: Pace; measured?: boolean;
+}) {
   const scene = seg.scene;
   const src = seg.footage;
   const time = offset + (scene.media_start ?? 0);
   // like crcontent/render.py: the opening scene is lifted (it's the frame people see in the feed), the rest darkened
   // a little so white captions stay readable
-  const grade = seg.index === 0 ? "brightness-[1.03] contrast-[1.06] saturate-[1.25]" : "brightness-[0.94] saturate-[1.1]";
+  // a project's colour grade (a channel look) replaces both, as render_scene's `look` does
+  const grade = look ? "" : seg.index === 0 ? "brightness-[1.03] contrast-[1.06] saturate-[1.25]" : "brightness-[0.94] saturate-[1.1]";
   if (scene.layout === "split") {
     return (
       <div className="absolute inset-0 grid grid-rows-2">
@@ -116,11 +127,29 @@ function Footage({ seg, offset, playing }: { seg: Segment; offset: number; playi
       </div>
     );
   }
-  // a still photo gets the render's slow push-in, 1 -> 1.18 over the scene
-  const zoom = isImagePath(src) ? 1 + 0.18 * Math.min(offset / Math.max(seg.length, 0.1), 1) : 1;
+  // the render's camera: a photo's move (the scene's, else the cycle's), re-framing cuts and hits (punch, shake,
+  // flash); a video clip only gets the cuts and hits (render._pace_filter). B-roll scenes aren't re-framed.
+  const cycle = measured ? MEASURED_CYCLE : MOTION_CYCLE;
+  const move = isImagePath(src) ? scene.motion || cycle[seg.index % cycle.length] : "";
+  const shot = shotAt(offset, seg.length, move, pace?.impacts ?? [], pace?.cuts ?? [], scene.hit_style ?? "");
+  const photo = !!move; // the colour split and the ring are drawn on photos only, as in the render
+  // the colour split: red and blue copies pushed apart, as cq so it scales with the frame like the render's px
+  const split = photo && shot.split > 0.5 ? cq(shot.split) : "";
   return (
     <div className="absolute inset-0 overflow-hidden">
-      <Media src={src} time={time} playing={playing} zoom={zoom} className={`object-cover ${grade}`} />
+      <div className="absolute inset-0" style={{
+        transform: shotTransform(shot),
+        filter: split ? `drop-shadow(${split} 0 0 rgb(255 0 0 / 0.55)) drop-shadow(-${split} 0 0 rgb(0 140 255 / 0.55))` : undefined,
+      }}>
+        <Media src={src} time={time} playing={playing} className={`object-cover ${grade}`} />
+      </div>
+      {photo && shot.ringAlpha > 0.02 && (
+        // the shockwave ring racing out from the subject (a little above the middle, as the preview has no depth map)
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0" style={{
+          background: `radial-gradient(circle at 50% 45%, transparent ${(shot.ring - 0.04) * 178}cqw, rgb(255 255 255 / ${shot.ringAlpha}) ${shot.ring * 178}cqw, transparent ${(shot.ring + 0.04) * 178}cqw)`, // 178 cqw = the frame's height
+        }} />
+      )}
+      {shot.flash > 0.01 && <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-white" style={{ opacity: shot.flash }} />}
     </div>
   );
 }
@@ -198,6 +227,7 @@ export type ItemRef = { uid: string; list: "broll" | "texts"; k: number };
 export interface FrameEdits {
   captions: CaptionStyle;
   setCaptions: (patch: Partial<CaptionStyle>) => void;
+  look?: Look | ""; // the footage colour grade, drawn like the render
   patchScene: (uid: string, patch: (s: Scene) => Partial<Scene>) => void;
   selected?: ItemRef | null;
   onSelect?: (item: ItemRef) => void;
@@ -206,13 +236,46 @@ export interface FrameEdits {
   tracks?: Partial<Record<TrackName, TrackState>>;
   selectedClip?: string | null;
   onSelectClip?: (id: string) => void;
+  patchClip?: (id: string, patch: Partial<Clip>) => void; // the effect picker under the preview
+  motion?: "" | "measured"; // the project's motion style (a measured edit: every scene calm unless switched off)
+}
+
+type Pace = { impacts: number[]; cuts: number[] };
+
+/** Each scene's hits and re-framing cuts, asked of the engine (pacing.py, as the render works them out) shortly
+ *  after the words, lengths or calm settings change; by segment index. */
+function usePacing(segments: Segment[], motion: string): Pace[] {
+  const [pace, setPace] = useState<Pace[]>([]);
+  const body = segments.map((s) => ({
+    words: (s.voice?.words ?? []).map((w) => ({ text: w.text, start: w.start })),
+    impacts: s.scene.impacts ?? [],
+    length: s.length,
+    calm: s.scene.calm ?? "",
+    still: !!s.footage && isImagePath(s.footage),
+    broll: (s.scene.broll ?? []).length > 0,
+  }));
+  const key = JSON.stringify([body, motion]);
+  useEffect(() => {
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      api.pacing(body, motion).then((r) => alive && setPace(r.scenes)).catch(() => {}); // without it: no hits, as before
+    }, 600);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- key captures every input
+  }, [key]);
+  return pace;
 }
 
 /** The frame at the playhead, drawn like the render. With `edit`, captions, headline and text can be dragged. */
 export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; lang: Lang; edit?: FrameEdits }) {
   const frame = useRef<HTMLDivElement>(null);
-  const stills = useGraphicStills(edit?.clips ?? [], lang);
+  const stills = useGraphicStills(edit?.clips ?? [], lang, { ...DEFAULT_CAPTIONS, ...edit?.captions });
+  const live = useLiveGraphics(edit?.clips ?? [], lang, houseOf({ ...DEFAULT_CAPTIONS, ...edit?.captions }));
   const { segments, pos, playing } = timeline;
+  const pace = usePacing(segments, edit?.motion ?? "");
   const seg = segments[pos.i] ?? segments[0];
   const style = { ...DEFAULT_CAPTIONS, ...edit?.captions };
   if (!seg) return null;
@@ -224,6 +287,7 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
   const headline = scene.on_screen_text.trim(); // emoji included: the render draws them in colour
   const caption = captionAt(seg, pos.t, style.words || LANG_CAPTION[lang].words, !playing);
   const keys = new Set(scene.keywords ?? []);
+  const clean = !!style.headline_style && style.headline_style !== "box";
   const counted = segments.filter((s) => s.length > 0);
   const brollK = (scene.broll ?? []).findIndex((b) => offset >= b.at && offset < b.at + b.duration);
   const broll = brollK >= 0 ? scene.broll![brollK] : undefined;
@@ -235,7 +299,9 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
   return (
     <div ref={frame} className="absolute inset-0">
       {seg.footage || scene.layout === "split" ? (
-        <Footage seg={seg} offset={offset} playing={playing} />
+        <div className="absolute inset-0" style={edit?.look ? { filter: LOOK_CSS[edit.look] } : undefined}>
+          <Footage seg={seg} offset={offset} playing={playing} look={edit?.look} pace={pace[seg.index]} measured={edit?.motion === "measured"} />
+        </div>
       ) : (
         <div className="absolute inset-0 bg-[linear-gradient(160deg,#1e3c72,#2a5298_45%,#6a11cb)]">
           <p className="absolute inset-x-0 bottom-[14%] px-[8cqw] text-center text-[3.6cqw] leading-snug text-white/70">
@@ -259,10 +325,14 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
           .filter((c) => c.track === "graphics" && timeline.now >= c.start && timeline.now < c.start + c.duration)
           .sort((a, b) => a.layer - b.layer)
           .map((c) => {
-            // Remotion's own still of it (the render's drawing, settled, before it goes out); its motion plays in the render
-            const still = stills[stillKey(c)];
+            // played live by its own Remotion template where it can be (the render's motion, in step with the
+            // playhead); otherwise Remotion's still of it (settled, before it goes out)
+            const still = stills[stillKey(c, JSON.stringify(houseOf(style)))];
+            const props = liveProps(live, c);
             const selected = c.id === edit?.selectedClip;
-            const status = !still
+            const status = props
+              ? "Plays as in the render"
+              : !still
               ? "Drawing the preview…"
               : "errors" in still
                 ? `Won't render: ${still.errors.join(" ")}`
@@ -271,7 +341,9 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
                   : "Preview frame (motion plays in the render)";
             return (
               <div key={c.id} className="absolute inset-0">
-                {still && "url" in still && (
+                {props ? (
+                  <LiveGraphic clip={c} props={props} house={live.house} t={timeline.now - c.start} />
+                ) : still && "url" in still && (
                   // eslint-disable-next-line @next/next/no-img-element -- the engine's cached PNG
                   <img src={`${API_BASE}${still.url}`} alt="" className="pointer-events-none absolute inset-0 h-full w-full" />
                 )}
@@ -292,7 +364,28 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
               </div>
             );
           })}
-      {headline && (
+      {style.headline_style && style.headline_style !== "box" && (
+        // the clean look's dark fade from a little above the captions to the bottom, under them (captions.build_ass)
+        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0"
+          style={{ top: `${(style.y - 0.1) * 100}%`, background: "linear-gradient(rgb(5 8 12 / 0), rgb(5 8 12 / 0.7))" }} />
+      )}
+      {headline && style.headline_style && style.headline_style !== "box" && (
+        <>
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0"
+            style={{ height: `${(style.headline_y + 0.2) * 100}%`, background: "linear-gradient(rgb(5 8 12 / 0.85), rgb(5 8 12 / 0))" }} />
+          <Draggable
+            frame={frame}
+            label="Drag to move the headlines"
+            onMove={edit && ((_, y) => edit.setCaptions({ headline_y: Math.min(Math.max(y - 0.02, 0.03), 0.85) }))}
+            className={style.headline_style === "kicker" ? "absolute max-w-[76%]" : "absolute left-1/2 w-[88%] -translate-x-1/2"}
+            style={{ top: `${style.headline_y * 100}%`, left: style.headline_style === "kicker" ? cq(66) : undefined }}
+          >
+            <CleanHeadline text={headline} style={style} px={px} font={headFont} hook={seg.index === 0} lang={lang} keys={keys}
+              labelFont={style.headline_style === "rule" && style.emphasis_font ? `"${style.emphasis_font}"` : font} />
+          </Draggable>
+        </>
+      )}
+      {headline && (!style.headline_style || style.headline_style === "box") && (
         <Draggable
           frame={frame}
           label="Drag to move the headlines"
@@ -336,7 +429,7 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
           label="Drag to move the captions"
           onMove={edit && ((_, y) => edit.setCaptions({ y: Math.min(Math.max(y, 0.08), 0.92) }))}
           className="absolute inset-x-0 -translate-y-1/2"
-          style={{ top: `${style.y * 100}%`, paddingInline: cq(90) }}
+          style={{ top: `${style.y * 100}%`, paddingInline: cq(style.outline === "soft_box" ? 66 : 90) }}
         >
           <p
             key={`${seg.index}-${caption.index}`}
@@ -349,8 +442,9 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
                 <span
                   key={j}
                   style={{
-                    color: j === caption.spoken && (playing || pos.t >= w.start) ? style.highlight : keys.has(keyword(w.text)) ? style.keyword : undefined,
-                    fontFamily: style.emphasis_font && keys.has(keyword(w.text)) ? `"${style.emphasis_font}"` : undefined,
+                    // a clean look (the mockups): only the spoken word lights up (captions.build_ass)
+                    color: j === caption.spoken && (playing || pos.t >= w.start) ? style.highlight : !clean && keys.has(keyword(w.text)) ? style.keyword : undefined,
+                    fontFamily: !clean && style.emphasis_font && keys.has(keyword(w.text)) ? `"${style.emphasis_font}"` : undefined,
                   }}
                 >
                   {cased(w.caption ?? w.text, style, lang)}
@@ -409,16 +503,21 @@ function TextItem({
 }
 
 /** Background music the way the render mixes it in (looped, at a quarter volume; the render also ducks it under the voice). */
-const stillKey = (c: Clip) => JSON.stringify([c.template, c.template_version ?? 0, c.props, Math.round(c.duration * 100) / 100]);
+/** The caption style fields a graphic draws with (graphic_templates.house): the fonts and a channel's clean look. */
+export const houseOf = (s: CaptionStyle) => ({ font: s.font, headline_font: s.headline_font, headline_style: s.headline_style, color: s.color, keyword: s.keyword });
+const stillKey = (c: Clip, house: string) => JSON.stringify([c.template, c.template_version ?? 0, c.props, Math.round(c.duration * 100) / 100, house]);
 const stillCache = new Map<string, GraphicStill>(); // kept across drafts: the engine caches the PNGs too
 
 /** Preview frames of every graphic clip, fetched in one batch (shortly after edits stop) and kept by everything that
  *  changes them, so an edit shows a new frame and an unchanged graphic isn't drawn again. */
-function useGraphicStills(clips: Clip[], lang: Lang): Record<string, GraphicStill> {
+function useGraphicStills(clips: Clip[], lang: Lang, style: CaptionStyle): Record<string, GraphicStill> {
   const [known, setKnown] = useState<Record<string, GraphicStill>>({});
+  const captions = houseOf(style);
+  const house = JSON.stringify(captions);
+  const key = (c: Clip) => stillKey(c, house);
   const graphics = clips.filter((c) => c.track === "graphics");
-  const missing = graphics.filter((c) => !stillCache.has(stillKey(c)));
-  const missingKey = missing.map(stillKey).join("\n");
+  const missing = graphics.filter((c) => !stillCache.has(key(c)));
+  const missingKey = missing.map(key).join("\n");
   useEffect(() => {
     if (!missingKey) return;
     let live = true;
@@ -428,10 +527,11 @@ function useGraphicStills(clips: Clip[], lang: Lang): Record<string, GraphicStil
         const { items } = await api.graphicStills(
           todo.map((c) => ({ template: c.template, props: c.props, seconds: c.duration, version: c.template_version ?? 0 })),
           lang,
+          captions,
         );
-        todo.forEach((c, k) => items[k] && stillCache.set(stillKey(c), items[k]));
+        todo.forEach((c, k) => items[k] && stillCache.set(key(c), items[k]));
       } catch (e) {
-        todo.forEach((c) => stillCache.set(stillKey(c), { failed: (e as Error).message }));
+        todo.forEach((c) => stillCache.set(key(c), { failed: (e as Error).message }));
       }
       if (live) setKnown(Object.fromEntries(stillCache));
     }, 500);
@@ -441,7 +541,7 @@ function useGraphicStills(clips: Clip[], lang: Lang): Record<string, GraphicStil
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- missingKey captures the clips to fetch
   }, [missingKey, lang]);
-  return { ...known, ...Object.fromEntries(graphics.flatMap((c) => (stillCache.has(stillKey(c)) ? [[stillKey(c), stillCache.get(stillKey(c))!]] : []))) };
+  return { ...known, ...Object.fromEntries(graphics.flatMap((c) => (stillCache.has(key(c)) ? [[stillKey(c, house), stillCache.get(key(c))!]] : []))) };
 }
 
 /** The timeline's sound clips, played with the preview (trimmed, at their gain and fades, under the lane's level). */
@@ -566,7 +666,47 @@ export function LiveControls({ timeline, music, edit }: { timeline: DraftTimelin
   );
 }
 
-const OUTLINE_LABELS: Record<CaptionStyle["outline"], string> = { outline: "Outline", box: "Box", shadow: "Shadow", glow: "Glow" };
+const OUTLINE_LABELS: Record<CaptionStyle["outline"], string> = { outline: "Outline", box: "Box", shadow: "Shadow", glow: "Glow", soft_box: "Soft box" };
+const HEADLINE_LABELS: Record<NonNullable<CaptionStyle["headline_style"]>, string> = {
+  box: "On a box", kicker: "Clean: label above, left", rule: "Clean: centred, rule and stamp" };
+
+/** The headline word in the highlight colour: the first keyword in it, else its longest (4+ letters); captions.accent_word. */
+function accentWord(title: string, keys: Set<string>) {
+  const words = title.split(" ");
+  const long = words.filter((w) => keyword(w).length >= 4);
+  return words.find((w) => keys.has(keyword(w))) ?? long.reduce((a, w) => (keyword(w).length > keyword(a).length ? w : a), long[0] ?? "");
+}
+
+/** A clean headline (styles.HEADLINE_STYLES, captions._clean_headline): "label | title", a dark fade over the top. */
+function CleanHeadline({ text, style, px, font, labelFont, hook, lang, keys }: {
+  text: string; style: CaptionStyle; px: number; font: string; labelFont: string; hook: boolean; lang: Lang; keys: Set<string> }) {
+  const cut = text.lastIndexOf("|");
+  const label = cut >= 0 ? text.slice(0, cut).trim() : "";
+  const title = (cut >= 0 ? text.slice(cut + 1) : text).trim();
+  const kicker = style.headline_style === "kicker";
+  const accent = kicker ? accentWord(title, keys) : ""; // the History mockup's centred title has no accent word
+  // sizes as the render draws them (libass sizes by line height, so its numbers differ; matched by eye)
+  const base = px * 0.8;
+  const size = base * (kicker ? (hook ? 1.2 : 0.95) : hook ? 0.85 : 0.7);
+  const small = base * 0.45;
+  const labelEl = label && (
+    <span lang={lang} style={{ fontFamily: labelFont, fontSize: cq(small), letterSpacing: "0.22em", color: style.keyword }}
+      className="block font-bold whitespace-nowrap uppercase">{label}</span>
+  );
+  return (
+    <span className={`flex flex-col gap-[0.6cqw] ${kicker ? "items-start text-left" : "items-center text-center"}`}>
+      {kicker && labelEl}
+      <span lang={lang} style={{ fontFamily: font, fontSize: cq(size), color: style.headline_color, textShadow: "0 2px 10px rgb(0 0 0 / 0.55)" }}
+        className="block leading-[1.08] uppercase">
+        {title.split(" ").map((w, i) => (
+          <span key={i} style={w === accent ? { color: style.highlight } : undefined}>{i ? " " : ""}{w}</span>
+        ))}
+      </span>
+      {!kicker && <span className="my-[1cqw] block h-px w-[15.5cqw]" style={{ background: style.highlight }} />}
+      {!kicker && labelEl}
+    </span>
+  );
+}
 
 /** Caption look for the whole video: a preset, then font, size, colours, outline, case and words per caption. */
 /** A channel profile's caption look with its first installed fonts (profiles.theme_captions). */
@@ -575,24 +715,53 @@ export function themeCaptions(profile: ChannelProfile, fonts: string[]): Partial
   return { ...profile.caption_defaults, font: pick(profile.caption_font_preferences), headline_font: pick(profile.headline_font_preferences), emphasis_font: pick(profile.emphasis_font_preferences ?? []) };
 }
 
-/** `channel`: the project's channel profile id; offers to re-apply its look (only on a deliberate click). */
-export function CaptionPanel({ style, onChange, options, lang, channel = "" }: { style: CaptionStyle; onChange: (patch: Partial<CaptionStyle>) => void; options: Options; lang: Lang; channel?: string }) {
+/** `channel`: the project's channel profile id. With `onApplyChannel`, any project (General too) can take a channel's
+ * look on a deliberate click; with `onLook`, the footage colour grade can be changed. */
+export function CaptionPanel({ style, onChange, options, lang, channel = "", look = "", onLook, motion = "", onMotion, onApplyChannel }: {
+  style: CaptionStyle; onChange: (patch: Partial<CaptionStyle>) => void; options: Options; lang: Lang; channel?: string;
+  look?: Look | ""; onLook?: (look: Look | "") => void;
+  motion?: "" | "measured"; onMotion?: (motion: "" | "measured") => void;
+  onApplyChannel?: (profile: ChannelProfile) => void;
+}) {
   const presets = options.captions?.presets ?? {};
   const fonts = options.styles?.fonts[lang] ?? [];
   const words = style.words || LANG_CAPTION[lang].words;
   const [profiles, setProfiles] = useState<ChannelProfile[]>([]);
+  const offer = Boolean(channel || onApplyChannel);
   useEffect(() => {
-    if (channel) api.profiles().then(setProfiles, () => setProfiles([]));
-  }, [channel]);
-  const profile = channel ? profiles.find((p) => p.id === channel) : undefined;
+    if (offer) api.profiles().then(setProfiles, () => setProfiles([]));
+  }, [offer]);
+  const [picked, setPicked] = useState("");
+  const profile = profiles.find((p) => p.id === (picked || channel)) ?? (onApplyChannel ? profiles[0] : undefined);
+  const looks = options.styles?.looks;
   return (
     <section aria-labelledby="caption-style" className="grid gap-3 card p-3.5">
       <div className="flex items-center justify-between">
         <h3 id="caption-style" className="block-title">
           Captions
         </h3>
+        {profile && onApplyChannel && profiles.length > 1 && (
+          <select aria-label="Channel style" className="field-input ml-auto h-7 w-auto py-0 text-sm" value={profile.id} onChange={(e) => setPicked(e.target.value)}>
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.display_name}
+              </option>
+            ))}
+          </select>
+        )}
         {profile && (
-          <Button size="sm" variant="ghost" className="ml-auto" title="Replaces the caption and headline look with the channel's; your words, footage and timing stay" onClick={() => onChange(themeCaptions(profile, fonts))}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className={onApplyChannel && profiles.length > 1 ? "" : "ml-auto"}
+            title="Replaces the caption, headline and footage look with the channel's; your words, footage and timing stay"
+            onClick={() => {
+              onChange(themeCaptions(profile, fonts));
+              if (onLook) onLook(profile.look);
+              if (onMotion) onMotion(profile.motion);
+              onApplyChannel?.(profile);
+            }}
+          >
             Apply {profile.display_name} style
           </Button>
         )}
@@ -640,6 +809,40 @@ export function CaptionPanel({ style, onChange, options, lang, channel = "" }: {
             ))}
           </select>
         </label>
+        <label className="grid gap-1">
+          <span className="field-label">Headline</span>
+          <select className="field-input h-8 py-0 text-sm" value={style.headline_style ?? "box"}
+            title="Clean headlines: write “label | title” for the small line"
+            onChange={(e) => onChange({ headline_style: e.target.value as CaptionStyle["headline_style"] })}>
+            {Object.entries(HEADLINE_LABELS).map(([v, l]) => (
+              <option key={v} value={v}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </label>
+        {onMotion && (
+          <label className="grid gap-1">
+            <span className="field-label">Motion</span>
+            <select className="field-input h-8 py-0 text-sm" value={motion} onChange={(e) => onMotion(e.target.value as "" | "measured")}>
+              <option value="">Punchy: hits, flashes, 3D moves</option>
+              <option value="measured">Measured: calm, slow moves</option>
+            </select>
+          </label>
+        )}
+        {onLook && looks && (
+          <label className="grid gap-1">
+            <span className="field-label">Footage look</span>
+            <select className="field-input h-8 py-0 text-sm" value={look} onChange={(e) => onLook(e.target.value as Look | "")}>
+              <option value="">Clean</option>
+              {Object.entries(looks).map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="grid gap-1">
           <span className="field-label">Headline font</span>
           <select className="field-input h-8 py-0 text-sm" value={style.headline_font} onChange={(e) => onChange({ headline_font: e.target.value })}>

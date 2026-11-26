@@ -1,8 +1,20 @@
 import type { TemplateDef, TemplateField } from "./api";
 
-/** A graphics template's defaults: what a new graphic of it starts with. */
-export function templateDefaults(def: TemplateDef | undefined): Record<string, string | number> {
-  return Object.fromEntries((def?.fields ?? []).map((f) => [f.key, f.default]));
+/** A graphics template's defaults: what a new graphic of it starts with. `house`: a channel's accent and entrance
+ *  (houseProps), used where the template has that field and allows the value. */
+export function templateDefaults(def: TemplateDef | undefined, house: Record<string, string> = {}): Record<string, string | number> {
+  return Object.fromEntries(
+    (def?.fields ?? []).map((f) => {
+      const h = house[f.key];
+      return [f.key, h !== undefined && (f.type !== "choice" || f.options?.includes(h)) ? h : f.default];
+    }),
+  );
+}
+
+/** The house props of a channel project's new graphics, like crcontent/profiles.house_props ({} for General). */
+export function houseProps(d: { channel?: string; motion?: string; captions: { highlight: string } }): Record<string, string> {
+  if (!d.channel) return {};
+  return { accent: d.captions.highlight, ...(d.motion === "measured" ? { enter: "fade" } : {}) };
 }
 
 /** What's wrong with one field's value, in plain words ("" = fine). The same checks as

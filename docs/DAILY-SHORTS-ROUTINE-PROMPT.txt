@@ -1,0 +1,129 @@
+Write today's two YouTube Shorts scripts (one per channel) for Sokphaladam, all in English.
+
+Channels:
+1. Jackdaw1715 (animal facts) – https://www.youtube.com/@jackdawanimalfacts
+2. Hidden History Files (lost civilizations, unsolved mysteries, strange history) – https://www.youtube.com/@HiddenHistoryFiles-i7e
+
+STEP 1 – Avoid duplicates (required):
+- Use the vidIQ tool vidiq_channel_videos (videoFormat "short", and also "long") on @jackdawanimalfacts and @HiddenHistoryFiles-i7e to see what is already uploaded.
+- In Google Drive, search for a Google Doc named "Daily Shorts Scripts Log". If it exists, read it: it lists every topic already scripted. If it does not exist, create it.
+- These topics are already taken and must never be reused: common cuckoo chick pushing out eggs (brood parasite); Strasbourg Dancing Plague of 1518. Also don't reuse anything already on the channels: freeze-tolerant wood frog, survived being eaten alive, crows holding grudges/tools, ravens planning, parrots, animal that stops its heart, oldest living animal, axolotl regrowth, wombat cube poop, mantis shrimp punch, hummingbird torpor, and all the cat/dog topics.
+- Pick a NEW topic for each channel: no repeat of the same animal/event, and no near-duplicate angle either. Pick topics with a true, verifiable, surprising fact and real story tension. Check the facts with web search if unsure. For disputed history, use careful wording (e.g. "some say", "records claim").
+
+STEP 2 – Write each script:
+- About 25 seconds total, about 60–70 words of voiceover, in 5 timed beats (e.g. 0–3s, 3–8s, 8–14s, 14–20s, 20–25s).
+- Each beat is a small edit of its own: the app builds the edit from your script alone (no AI Director), one shot per File: link, so plan the CUTS inside each beat. A beat of 3 seconds or less is 1 cut; a longer beat is 2 cuts (3 at most): the first is the beat's main shot, the others its B-roll cutaways. Each cut shows something different that adds to the line (wide → close detail, the animal → the behaviour, the place → the object → the document), never the same picture twice.
+- Storytelling flow: SETUP (hook in the first 3 seconds that makes skipping impossible – shock, mystery or a "this shouldn't be possible" line) → TENSION (build up, raise stakes, open a loop) → PAYOFF (twist or reveal at the very end; the last line should make people rewatch or comment).
+- Short, punchy voiceover lines. No filler, no "did you know", fit with timeline, no greetings or channel plugs.
+- On-screen text rule: it must ADD something the voiceover doesn't say (a number, a date, a twist or a question) and never repeat the voiceover word for word. BUT it must stay anchored to that same beat's voiceover: it extends or sharpens what is being said in that moment, so a viewer instantly sees why it's on screen. Never introduce a new person, name or fact on screen that the voiceover hasn't set up (bad example: voiceover talks about her isolation, on-screen says "Only roommate: her sister, Nessie" when the sister is never mentioned). Before finishing, check every beat: "Would a viewer who only hears this beat's voiceover understand this text?" If not, rewrite it.
+- On-screen text LENGTH: each On-screen Text must be under 40 characters (39 max), counting letters, spaces, numbers, punctuation and emoji. Before sending, count every On-screen Text line; if any is 40 or more, shorten it (cut words, use digits, drop articles) – never split it across two lines.
+- On-screen text LAYOUT (the app's clean headline): the app draws On-screen Text as a title at the top of the frame, with no box. A small label goes above (animal facts) or under (history) the title: write it as "label | title" on the same line, with " | " between them. EVERY scene in BOTH scripts must use this "label | title" format – never a plain title without a label, not even on middle or final beats. The 39-character limit counts the whole line, label included. Keep the title part to 26 characters or fewer, because it is drawn big, and keep the label short (1–4 words).
+  - Jackdaw1715 (the approved Wildlife Facts design): the title is drawn left-aligned in tall condensed capitals, with ONE word in yellow. The app colours the scene's key word if it is in the title, otherwise the longest word, so make the most dramatic word the longest one in the title (good: "Its blood disappears"; weak: "Rear entry only", where no word stands out). Write titles in sentence case: the app capitalises them. Labels on every beat: on the first beat the label is the animal's common name, e.g. "GLASS FROG | Its blood disappears". On later beats use a short label that frames that beat and stays anchored to its voiceover: a number setup ("GROWS UP TO | 35 cm long"), a story stage ("THE CATCH | It can't see you"), or a question tag ("BUT HOW? | Its liver hides it").
+  - Hidden History Files (the approved Hidden History design): the title is drawn centred in a classical serif (Cinzel), all capitals, with no coloured word, a thin gold rule under it, then the label as a small date and place stamp. Write the title as a calm, factual line, not a shout: "The book nobody can read", not "THIS BOOK IS CURSED!!!". Labels on every beat: use a real date and/or place stamp for that beat, e.g. "1900 · Flannan Isles | The keepers vanished", "c. 1404–1438 · Beinecke Library, Yale | The book nobody can read", "1901 · Inquiry report | No sign of a struggle". Only put a date or place there if the research supports it; never invent one. If no supported date or place fits a beat, use a short factual tag instead, such as "THE RECORD", "THE THEORY" or "STILL UNSOLVED".
+  - Final check: before sending, confirm that every On-screen Text line in both scripts contains " | ". If any line lacks it, add a label.
+- Captions (both channels): the voiceover is shown as small sentence-case captions on one see-through box low in the frame, a few words at a time. Keep each Voiceover line short and plain, with no symbols, emoji or ALL-CAPS words (they look wrong in the box).
+- Graphics the app adds by itself (write so they work):
+  - (When a beat has a "Graphic:" line – see SOUND & GRAPHIC LINES below – the app draws that instead of guessing.)
+  - Subject label: a small pill just above the captions naming the subject, from the first beat. In Jackdaw1715's first-beat Visual, name the animal as "Common name (Scientific name)", e.g. "Pearlfish (Carapus acus)", so the pill reads "PEARLFISH  Carapus acus". In Hidden History Files, name the object, person or place the same way, e.g. "Antikythera mechanism (bronze, c. 100 BC)".
+  - Big number: when a beat's voiceover says a real figure with its unit (e.g. "up to 35 centimetres", "over 600 years"), the app shows it as a large number. Use digits and a unit in the voiceover for at least one middle beat of each script, and don't repeat that number in that beat's On-screen Text (it would appear twice).
+  - Source tag (Hidden History Files): the app labels each picture as ARCHIVE, MUSEUM, PHOTOGRAPH, ILLUSTRATIVE or CONTEXT from where it came from. So in the Visual line say exactly what the picture is ("museum replica", "archive photo, 1901", "modern photo of the site", "illustration"), and make the Reference the real archive, museum or Commons page so it can be credited.
+- Visuals: concrete and cinematic, built for the app's clean layout. The subject (the animal, object or place) fills the MIDDLE of a tall 9:16 frame. Keep the top quarter calm (sky, water, a dark or plain background), because the title sits there over a dark fade. Keep the area about 70% down the frame calm too, because the captions sit there on a small see-through box. Avoid busy text, signs or logos in the picture. Each Visual line should name where the subject sits, e.g. "close-up, frog centred, dark background".
+- Start every Visual line with the subject's plain name and what it is doing (e.g. "Glass frog sleeping under a leaf, close-up, frog centred, dark background"): the app keeps only the first few content words as the shot's search and notes for the Director, so the subject must come first. When a beat has 2 cuts, describe them in order in the same Visual line, joined by "then" (e.g. "Glass frog on a leaf, wide, then its see-through belly, close-up").
+
+MEDIA LINKS for each scene (these are the footage – the app uses them first and only searches stock when one fails its check, so give one verified file per cut and the Director needs no footage search):
+- One File: line per cut, in the order the cuts play. Every File in a script must be a different file.
+- File: must be ONE direct URL to an actual image or video file that matches the scene – a link that opens the media file itself, ending in a file extension such as .jpg, .jpeg, .png, .webp, .gif, .mp4 or .webm (e.g. https://upload.wikimedia.org/wikipedia/commons/... .jpg). Not a web page, not a search page, not the words "Image" or "Video".
+- Prefer free-to-use sources: Wikimedia Commons (use the upload.wikimedia.org file URL, not the File: page), Pexels, Pixabay, NASA, Library of Congress, museum open-access collections. Use a video file when the scene needs motion, an image otherwise.
+- Pick media that fits the clean layout:
+  - Large enough to stay sharp on a phone: an image at least 1080 px wide, ideally taller than wide (portrait). A landscape picture gets cropped to 9:16, so it must be at least 1920 px tall or 3000 px wide. Use the original upload.wikimedia.org file, never a /thumb/ or small preview size.
+  - The subject is central, with clear space above and below it.
+  - No watermark, baked-in caption, subtitle or channel logo.
+  - For animal facts, prefer media that shows the exact behaviour the line states, not just the animal.
+  - For history, prefer the real object, document, site or an authentic archive photo over modern stock. If you must use a modern or illustrative picture, say so in the Visual line ("modern photo of the site", "illustration").
+- EVERY scene must have at least one File: line: if even one scene has none, the whole video falls back to the paid AI planner.
+- Every beat longer than 4 seconds should have 2 File: links (2 different files): its main shot and its B-roll. Search harder before giving a beat 1 file; a single picture held 5-6 seconds looks like a slideshow, so prefer a .mp4/.webm video when a long beat has only one file.
+- Only use URLs you actually found with web search / web fetch in this run. Never invent or guess a URL. If you truly cannot find a verified file for a second cut, give that beat 1 cut instead of reusing or making one up.
+- Reference: the page where each file came from (source/licence page, e.g. the Wikimedia Commons File: page or the Pexels page), so it can be credited. One Reference: line per File: line, in the same order, and all Reference: lines come AFTER all the File: lines of that scene (the app gives cut 1 the first link it finds, cut 2 the second, and so on).
+
+SOUND & GRAPHIC LINES (optional, the app's editor uses them as written – no AI):
+- Sound: only these names work: impact, whoosh, riser, chime, pulse, drone, rain, wind, water, birds, thunder, flap. impact/whoosh/chime/pulse/flap hit as the beat starts; riser builds into the END of the beat (use it on the beat before the payoff); drone/rain/wind/water/birds lie under the whole beat. Use 1 sound per beat at most on 3-4 beats, never the same accent twice in a row. Typical: hook = whoosh, the number beat = impact, beat before payoff = riser, payoff = chime.
+- Graphic: at most 2-3 per Short, one per beat:
+  - "Graphic: Label | Common name (Scientific name)" – the subject pill; only once, on beat 1 or 2. (History: "Graphic: Label | Object name (material, date)".)
+  - "Graphic: Fact | <number> <unit>" – a big number the voiceover says in that same beat (e.g. "Fact | 5 cm"); never a number that isn't spoken, and not one already in that beat's On-screen Text.
+  - "Graphic: Steps | step one; step two; step three" – 2-5 short steps (under 40 characters each) when the voiceover explains a process.
+  - "Graphic: none" – keep that beat clean.
+- Never put anything else on these lines; any unknown word in Sound: is ignored.
+
+FORMAT – STRICT. The scripts are pasted into an app whose fallback parser only understands labelled lines, and anything after "Voiceover:" that it doesn't recognise gets read aloud. So follow this template exactly, for each script:
+
+Title: <video title>
+
+[0–3s]
+File: <direct URL to the .jpg/.png/.mp4 etc. file>
+Reference: <source page URL of that file>
+Visual: <subject first: what is shown>
+On-screen Text: <label | title, under 40 characters>
+Sound: <optional: 1-2 sound names>
+Graphic: <optional: Label | ..., Fact | ..., Steps | ..., or none>
+Voiceover: <spoken line only>
+
+[3–8s]
+File: <cut 1 direct file URL>
+File: <cut 2 direct file URL>
+Reference: <cut 1 source page URL>
+Reference: <cut 2 source page URL>
+Visual: <subject first: cut 1, then cut 2>
+On-screen Text: <label | title, under 40 characters>
+Sound: <optional: 1-2 sound names>
+Graphic: <optional: Label | ..., Fact | ..., Steps | ..., or none>
+Voiceover: <spoken line only>
+
+...same order for every scene...
+
+Hashtags: #tag1 #tag2 #tag3
+
+Rules for the format:
+- The first line of each script is "Title: ..." – never a bare title, never a location/date line.
+- Inside every scene the order is always: timestamp line, File: (1-3, one per cut), Reference: (same count, same order), Visual:, On-screen Text:, Sound: (optional), Graphic: (optional), Voiceover:. No B-roll: line (the app merges it into Visual and it pushes the subject out of the search). Voiceover: is ALWAYS the last line of a scene – nothing after it until the next timestamp.
+- Every On-screen Text: line, in every scene, is written as "label | title".
+- The Voiceover: line contains only words to be spoken: no URLs, labels, notes or brackets.
+- Hashtags go on one line starting with "Hashtags:" after the last scene. Exactly 3.
+- No extra headings, bullets, bold, notes or commentary inside a script (the Research section below is the one exception, for Hidden History Files only).
+
+RESEARCH SECTION (Hidden History Files only, required):
+The app reads this section into the project's research brief, so the video starts researched and nobody has to run research again. Put it at the very end of the Hidden History script, inside the same code block, after the Hashtags line and one empty line. It starts with a line that is exactly "Research:" (nothing else on that line), then one labelled line per item, in this format:
+
+Research:
+Summary: <1-2 plain sentences: what happened, when and where>
+Period: <the date or date range, e.g. 1919 or c. 1404–1438>
+Places: <place; place>
+People: <person; person> (omit the line if no named people)
+Source S1 [archive]: <page title> | <publisher or site> | <URL of the page>
+Quote S1: <one or two sentences copied WORD FOR WORD from that page>
+Source S2 [reference]: <page title> | <publisher or site> | <URL of the page>
+Quote S2: <...>
+Claim [central]: <one fact the voiceover states> (S1, S2)
+Claim [supporting]: <another fact> (S2)
+Claim [supporting]: <a contested fact> (S1; disputed by S3)
+Timeline: <date> | <what happened>
+Open question: <what the sources don't settle>
+
+Rules for the research section:
+- Sources: 2 to 5, numbered S1, S2, S3... Only pages you actually opened with web search / web fetch in this run; never invent or guess a URL. The kind in brackets is one of: primary (an original document or record), archive (a museum, library or archive page), scholarly (a university, journal or academic book), reference (an encyclopedia such as Wikipedia, or a news or general site). Prefer archive, primary and scholarly sources; Wikipedia may be used but never as the only source of a central claim.
+- Quotes: every source needs at least one Quote line, copied exactly from that page (no paraphrase, no added words). The app only counts a claim as supported when a cited source has a quote, so a source without a quote backs nothing.
+- Claims: one per fact the voiceover or on-screen text states (dates, numbers, names, places, causes). Mark the 2-4 facts the story rests on as [central], the rest [supporting]. After each claim, cite the sources that back it in brackets, e.g. (S1, S2); add "; disputed by S3" when a source disagrees. If no source you found backs a fact, still list the claim with no brackets, and soften that line in the voiceover ("some say", "records claim").
+- Timeline: 2-4 dated events, oldest first. Open question: 0-2 lines.
+- Plain text only, one item per line, no bullets or bold. Never put the research in the Jackdaw1715 script.
+
+PUBLISH SCHEDULE (all times Phnom Penh, UTC+7):
+- Give each script a publish date and time so Sokphaladam doesn't have to remember when to post it. The publish date is today's date in Asia/Phnom_Penh (this task runs in the morning, so both Shorts go out the same evening).
+- Pick the publish time from this table by today's day of the week. It comes from Jackdaw1715's YouTube viewer-activity data: viewers peak at 7–9 PM Phnom Penh time, so posting 1–2 hours earlier lets the Short get picked up before the peak.
+  Sunday 5:00 PM (best day) | Monday 6:00 PM (weakest day) | Tuesday 5:30 PM | Wednesday 5:30 PM | Thursday 5:30 PM | Friday 5:30 PM | Saturday 6:00 PM
+- Use the same time for both channels (Hidden History Files has no viewer-activity data yet).
+- Never suggest 9:00–11:00 AM; that is the lowest-activity time.
+- Write the plan as one line, e.g. "📅 Publish: Thu 27 Nov 2026, 5:30 PM (Phnom Penh, UTC+7)". This line always goes OUTSIDE the code block, never inside a script, because the app would read it.
+
+STEP 3 – Deliver:
+- Append today's date, both titles, both topics and the publish date and time (one line each) and the full scripts to the "Daily Shorts Scripts Log" Google Doc, so future runs can avoid them.
+- Send both full scripts to the user with SendUserMessage, under the headings "🐦 Jackdaw1715" and "📜 Hidden History Files" (headings outside the scripts). Directly under each heading, put that script's "📅 Publish: ..." line, then the script inside its own code block so it can be copied and pasted cleanly. End with one line saying they were saved to the log doc, and one line reminding: "When scheduling in YouTube Studio, check the time zone is Phnom Penh (GMT+7)."
+If Google Drive is unavailable, still write and send the scripts, and say the log could not be updated.

@@ -536,6 +536,7 @@ def render_shot(image: Path, length: float, out: Path, *, size: tuple[int, int] 
                 voice: Path | None = None, look: str = "", seed: int = 0, parallax: float = 1.0,
                 tape: str = "", wear: float = 0.0, frame: str = "full", stamp: str = "", fade: bool = False,
                 impacts: list[float] = (), cuts: list[float] = (), focus: tuple[float, float] | None = None,
+                hit_style: str = "",
                 progress=None) -> None:
     """`image` filling a `size` frame for `length` seconds with a camera move and effects, as an mp4.
 
@@ -610,6 +611,9 @@ def render_shot(image: Path, length: float, out: Path, *, size: tuple[int, int] 
     radius = (torch.sqrt((xs.float() * W) ** 2 + (ys.float() * H) ** 2) / math.hypot(W, H)) if angle is not None else None
     beats = [b for b in beats if 0 <= b < length]
     impacts = sorted(b for b in impacts if 0 <= b < length)
+    from .pacing import hit_style as _hit_style
+
+    hs = _hit_style(hit_style)
     cuts = sorted(c for c in cuts if 0 < c < length)
     if (impacts or cuts) and depth is None and parallax > 0 and focus is None:
         try:  # only to find the subject, so punch-ins and shockwaves centre on it
@@ -675,10 +679,10 @@ def render_shot(image: Path, length: float, out: Path, *, size: tuple[int, int] 
                         cy += (focus[1] - cy) * pull
                     since_hit = [t - b for b in impacts if t >= b]
                     strike = math.exp(-min(since_hit) * 7) if since_hit else 0.0  # 1 on the hit, gone in ~0.4 s
-                    if strike > 0.01:
-                        zoom *= 1 + 0.07 * strike
-                        cx += 0.021 * strike * math.sin(t * 91 + 1.3) / zoom  # shake
-                        cy += 0.018 * strike * math.sin(t * 73) / zoom
+                    if strike > 0.01:  # how the hit looks: the scene's hit_style (pacing.HIT_STYLES)
+                        zoom *= 1 + hs["zoom"] * strike
+                        cx += hs["shake"] * 0.021 * strike * math.sin(t * 91 + 1.3) / zoom  # shake
+                        cy += hs["shake"] * 0.018 * strike * math.sin(t * 73) / zoom
                     # keep the frame inside the picture (punch-ins and shakes can push it past an edge)
                     cx = min(max(cx, -1 + fx / zoom), 1 - fx / zoom)
                     cy = min(max(cy, -1 + fy / zoom), 1 - fy / zoom)
@@ -702,8 +706,8 @@ def render_shot(image: Path, length: float, out: Path, *, size: tuple[int, int] 
                         gx = gx + (deck.offsets(n, t, hit) * (2 * fx / (W * zoom))).to(half)[:, None]
                     grid = torch.stack([gx, gy], -1)[None]
                     frame = F.grid_sample(src, grid, mode="bicubic", padding_mode="reflection", align_corners=False)
-                    if "chromatic" in effects or strike > 0.02:
-                        shift = ((1.5 if "chromatic" in effects else 0) + 9 * hit + 14 * strike) / W
+                    if "chromatic" in effects or (strike > 0.02 and hs["split"]):
+                        shift = ((1.5 if "chromatic" in effects else 0) + 9 * hit + hs["split"] * strike) / W
                         r_ch = F.grid_sample(src[:, :1], grid + torch.tensor([shift, 0], device=dev, dtype=half),
                                              mode="bilinear", padding_mode="reflection", align_corners=False)
                         b_ch = F.grid_sample(src[:, 2:], grid - torch.tensor([shift, 0], device=dev, dtype=half),
@@ -761,13 +765,13 @@ def render_shot(image: Path, length: float, out: Path, *, size: tuple[int, int] 
                         frame = frame + (1 - frame) * (0.55 * hit ** 2)
                     if strike > 0.01:
                         age = min(since_hit)
-                        if age < 0.4:  # a shockwave ring racing out from the subject
+                        if age < 0.4 and hs["ring"]:  # a shockwave ring racing out from the subject
                             sx_f = (focus[0] - cx) / (fx / zoom)  # the subject on screen, -1..1
                             sy_f = (focus[1] - cy) / (fy / zoom)
                             dist = torch.sqrt(((xs - sx_f) * (W / H)) ** 2 + (ys - sy_f) ** 2)
-                            ring = torch.exp(-((dist - (0.12 + age * 3.2)) / 0.07) ** 2) * (0.7 * strike)
+                            ring = torch.exp(-((dist - (0.12 + age * 3.2)) / 0.07) ** 2) * (hs["ring"] * strike)
                             frame = _screen(frame, ring[None, None].expand(1, 3, H, W))
-                        frame = frame + (1 - frame) * (0.92 * strike ** 4)  # white flash: 2-3 frames
+                        frame = frame + (1 - frame) * (hs["flash"] * strike ** 4)  # white flash: 2-3 frames
                     if "grain" in effects:  # fine, faint, luma only and per pixel (2x2 blocks turned to mush in x264)
                         frame = frame + torch.randn(1, 1, H, W, device=dev, dtype=half) * 0.010
                     frame = frame.clamp(0, 1)

@@ -29,7 +29,12 @@ def _font(lang: str, px: int, heavy: bool) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(path), px) if path else ImageFont.load_default(px)
 
 
-def _backdrop(size: tuple[int, int], under: Path | None) -> Image.Image:
+def _rgb(hex_: str) -> tuple[int, int, int]:
+    h = hex_.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _backdrop(size: tuple[int, int], under: Path | None, base: tuple[int, int, int] | None = None) -> Image.Image:
     """A dark backdrop: the scene's neighbouring footage blurred far out of focus when there is one (so the card sits
     in the video's colours), else a deep blue-grey gradient; vignetted either way."""
     W, H = size
@@ -37,7 +42,7 @@ def _backdrop(size: tuple[int, int], under: Path | None) -> Image.Image:
         img = ImageOps.fit(Image.open(under).convert("RGB"), (W // 8, H // 8)).filter(ImageFilter.GaussianBlur(6))
         img = Image.blend(img.resize(size, Image.BICUBIC), Image.new("RGB", size, (12, 14, 20)), 0.72)
     else:
-        top, bottom = (28, 32, 44), (10, 11, 16)
+        top, bottom = ((28, 32, 44), (10, 11, 16)) if base is None else (tuple(min(c + 16, 255) for c in base), base)
         grad = Image.linear_gradient("L").resize(size)
         img = Image.composite(Image.new("RGB", size, bottom), Image.new("RGB", size, top), grad)
     shade = Image.radial_gradient("L").resize(size).point(lambda v: int(v * 0.55))
@@ -93,16 +98,20 @@ def _rounded(img: Image.Image, radius: int) -> Image.Image:
 
 
 def draw(card: dict, out: Path, size: tuple[int, int], lang: str = "en", under: Path | None = None,
-         pictures: list[Path | None] = ()) -> Path:
+         pictures: list[Path | None] = (), theme: dict[str, str] | None = None) -> Path:
     """The card {style, title, items} as a png at `size`. `under`: footage to blur into the backdrop; `pictures`: one
-    per versus item."""
+    per versus item. `theme`: a channel's {background, accent, ink} hex colours (profiles.card_theme); none = the
+    general card colours."""
+    theme = theme or {}
+    accent = _rgb(theme["accent"]) if theme.get("accent") else ACCENT
+    ink = _rgb(theme["ink"]) if theme.get("ink") else INK
     W, H = size
     k = min(H, W) / 1080   # a 9:16 frame is 1080 wide: scaling by its 1920 height overflows into the captions
     style = card.get("style") if card.get("style") in STYLES else "headline"
     title = " ".join(str(card.get("title") or "").split())
     items = [" ".join(str(i).split()) for i in card.get("items") or [] if str(i).strip()]
     items = [i[:1].upper() + i[1:] for i in items]  # "parrot brain" -> "Parrot brain"
-    img = _backdrop(size, under)
+    img = _backdrop(size, under, _rgb(theme["background"]) if theme.get("background") else None)
     d = ImageDraw.Draw(img)
 
     if style == "versus" and len(items) >= 2:
@@ -121,25 +130,25 @@ def draw(card: dict, out: Path, size: tuple[int, int], lang: str = "en", under: 
                 lines = _wrap(d, label, big, pw * 0.84, 3)
                 y = top + ph / 2 - big.size * 1.15 * len(lines) / 2
                 for ln in lines:
-                    d.text((x - d.textlength(ln, font=big) / 2, y), ln, font=big, fill=INK)
+                    d.text((x - d.textlength(ln, font=big) / 2, y), ln, font=big, fill=ink)
                     y += big.size * 1.15
                 continue
             font = _fit(d, label, lang, round(54 * k), True, pw)
-            d.text((x - d.textlength(label, font=font) / 2, top + ph + round(26 * k)), label, font=font, fill=INK)
+            d.text((x - d.textlength(label, font=font) / 2, top + ph + round(26 * k)), label, font=font, fill=ink)
         vs = _font(lang, round(84 * k), True)
         cy = top + ph / 2
-        d.ellipse((W / 2 - 70 * k, cy - 70 * k, W / 2 + 70 * k, cy + 70 * k), fill=ACCENT)
+        d.ellipse((W / 2 - 70 * k, cy - 70 * k, W / 2 + 70 * k, cy + 70 * k), fill=accent)
         d.text((W / 2, cy), "VS", font=vs, fill=(20, 20, 24), anchor="mm")
         if title:
             font = _fit(d, title, lang, round(64 * k), True, W * 0.8)
-            _centred(d, H * 0.11, title, font, INK, W)
+            _centred(d, H * 0.11, title, font, ink, W)
 
     elif style == "list" and items:
         items = items[:6]
         font_t = _fit(d, title, lang, round(76 * k), True, W * 0.8) if title else None
         y = H * 0.16
         if font_t:
-            _centred(d, y, title, font_t, INK, W)
+            _centred(d, y, title, font_t, ink, W)
             y += font_t.size * 1.6
         cols = 3 if len(items) > 4 else 2 if len(items) > 1 else 1
         rows = -(-len(items) // cols)
@@ -151,18 +160,18 @@ def draw(card: dict, out: Path, size: tuple[int, int], lang: str = "en", under: 
             d.rounded_rectangle((x0, y0, x0 + cw - gap, y0 + ch), round(16 * k), fill=(24, 27, 36),
                                 outline=(54, 58, 70), width=max(round(2 * k), 1))
             num = _font(lang, round(ch * 0.46), True)
-            d.text((x0 + 26 * k, y0 + ch / 2), str(n + 1), font=num, fill=ACCENT, anchor="lm")
+            d.text((x0 + 26 * k, y0 + ch / 2), str(n + 1), font=num, fill=accent, anchor="lm")
             font = _fit(d, label, lang, round(min(46 * k, ch * 0.32)), False, cw - gap - 130 * k)
-            d.text((x0 + 110 * k, y0 + ch / 2), label, font=font, fill=INK, anchor="lm")
+            d.text((x0 + 110 * k, y0 + ch / 2), label, font=font, fill=ink, anchor="lm")
 
     elif style == "end":
         x0 = round(W * 0.07)
-        d.rectangle((x0, H * 0.36, x0 + 10 * k, H * 0.62), fill=ACCENT)
+        d.rectangle((x0, H * 0.36, x0 + 10 * k, H * 0.62), fill=accent)
         font = _font(lang, round(70 * k), True)
         lines = _wrap(d, title or "Thanks for watching", font, W * 0.36, 3)
         y = H * 0.36
         for ln in lines:
-            d.text((x0 + 40 * k, y), ln, font=font, fill=INK)
+            d.text((x0 + 40 * k, y), ln, font=font, fill=ink)
             y += font.size * 1.15
         if items:
             d.text((x0 + 40 * k, y + 16 * k), items[0], font=_font(lang, round(38 * k), False), fill=SOFT)
@@ -185,9 +194,9 @@ def draw(card: dict, out: Path, size: tuple[int, int], lang: str = "en", under: 
         y = H * (0.42 if H > W else 0.5) - step * len(lines) / 2 - (30 * k if sub else 0)
         bar = 140 * k
         if text:
-            d.rectangle((W / 2 - bar / 2, y - 46 * k, W / 2 + bar / 2, y - 36 * k), fill=ACCENT)
+            d.rectangle((W / 2 - bar / 2, y - 46 * k, W / 2 + bar / 2, y - 36 * k), fill=accent)
         for ln in lines:
-            _centred(d, y, ln, font, INK, W)
+            _centred(d, y, ln, font, ink, W)
             y += step
         if sub:
             sf = _fit(d, sub, lang, round(44 * k), False, W * 0.7)

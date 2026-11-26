@@ -5,7 +5,7 @@ Sign-in: the browser opens Google's page, which comes back to this engine (/api/
 127.0.0.1); the engine hands the code to the cloud server, which checks it with Google and returns our own token.
 The token is kept in APP_HOME/session.json, outside the data folder, so it never syncs.
 
-Sync: drafts, uploads, assets, campaigns, songs and the finished videos. Not .env, accounts.json or the upload
+Sync: the drafts only (draft.json, a few KB each): never renders, songs, uploads or assets. Not .env, accounts.json or the upload
 schedule: those hold keys and sign-ins, and two computers running one schedule would upload everything twice.
 Each side is compared with how it looked at the last sync (APP_HOME/sync-state.json): what changed on one side
 goes to the other, deletes included. A file changed on both computers is never overwritten: this computer's copy
@@ -27,13 +27,12 @@ from urllib.parse import urlencode
 import requests
 
 from . import locations
-from .config import OUTPUT_DIR, ROOT
+from .config import ROOT
 
 GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 SESSION = locations.APP_HOME / "session.json"
 STATE = locations.APP_HOME / "sync-state.json"
-SYNCED = ("drafts", "uploads", "assets", "campaigns", "songs")  # in the data folder; videos sync as "output/..."
-VIDEOS = "output"
+SYNCED = ("drafts",)  # in the data folder
 SKIP_SUFFIXES = (".tmp", ".part", ".partial")
 
 
@@ -152,10 +151,10 @@ def _unreachable(e: Exception) -> str:
     url = server()
     if not url:
         return "Cloud sync isn't set up: add CLOUD_URL to .env in the data folder."
-    if "localhost" in url or "127.0.0.1" in url:  # the desktop app never starts the server itself
-        return (f"Nothing is answering at {url}. The cloud server isn't running on this computer: start it with "
-                f"`uvicorn server.main:app --port {url.rsplit(':', 1)[-1] if url.count(':') > 1 else 80}`, "
-                f"or point CLOUD_URL at the deployed server.")
+    if "localhost" in url or "127.0.0.1" in url:  # app.py runs the server inside the engine for a localhost URL
+        return (f"Nothing is answering at {url}. The app starts the cloud server itself, but it didn't start: "
+                f"engine.log says why (usually DATABASE_URL, GOOGLE_CLIENT_SECRET and the S3_ settings missing from "
+                f"the data folder's .env). Or point CLOUD_URL at a deployed server.")
     return f"Can't reach the cloud server at {url} ({type(e).__name__}). Check the connection and try again."
 
 
@@ -182,7 +181,7 @@ def plan(local: dict, remote: dict, base: dict) -> list[tuple[str, str]]:
 
 
 def _roots() -> dict[str, Path]:
-    return {**{name: ROOT / name for name in SYNCED}, VIDEOS: OUTPUT_DIR}
+    return {name: ROOT / name for name in SYNCED}
 
 
 def _local_path(path: str) -> Path:
@@ -272,8 +271,11 @@ def sync() -> dict:
     state = _read(STATE)
     if state.get("root") != str(ROOT):  # another data folder: compare from scratch (no deletes, only conflicts)
         state = {"root": str(ROOT)}
-    base, hashes = state.get("files", {}), state.get("hashes", {})
-    remote = {f["path"]: f["sha256"] for f in _api("GET", "/files")["files"]}
+    # only synced folders: files an older version synced (output/, songs/...) stay as they are on both sides
+    ours = lambda p: p.partition("/")[0] in SYNCED  # noqa: E731
+    base = {p: s for p, s in state.get("files", {}).items() if ours(p)}
+    hashes = {p: h for p, h in state.get("hashes", {}).items() if ours(p)}
+    remote = {f["path"]: f["sha256"] for f in _api("GET", "/files")["files"] if ours(f["path"])}
     try:
         local = scan(hashes, report=True)
     except _Stopped:  # keep the fingerprints made so far: the next sync skips those files

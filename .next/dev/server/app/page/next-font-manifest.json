@@ -1,0 +1,12 @@
+{
+  "pages": {},
+  "app": {
+    "[project]/app/page": [
+      "static/media/bricolage_grotesque_latin-s.p.1iqnhac4m3hwo.woff2",
+      "static/media/noto_sans_latin-s.p.05o5-i1cea2yx.woff2",
+      "static/media/noto_sans_khmer_khmer-s.p.2fuhpntt-ha2i.woff2"
+    ]
+  },
+  "appUsingSizeAdjust": true,
+  "pagesUsingSizeAdjust": false
+}

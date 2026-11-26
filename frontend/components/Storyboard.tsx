@@ -37,8 +37,8 @@ import {
   Wand2,
   BookOpenCheck,
 } from "lucide-react";
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { api, DEFAULT_CAPTIONS, fileUrl, pinnedComment, type ArtStyle, type CaptionStyle, type Clip, type DraftData, type Lang, type Options, type TrackName, type TrackState, type VideoScript } from "@/lib/api";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { api, DEFAULT_CAPTIONS, fileUrl, pinnedComment, type ArtStyle, type CaptionStyle, type ChannelProfile, type Clip, type DraftData, type Lang, type Look, type Options, type TrackName, type TrackState, type VideoScript } from "@/lib/api";
 import { usePaneWidth } from "@/lib/appearance";
 import { isImagePath } from "@/lib/format";
 import type { DraftTimeline } from "@/lib/useDraftTimeline";
@@ -52,7 +52,7 @@ import { MusicFinder } from "./MusicFinder";
 import { CaptionPanel, type ItemRef } from "./LivePreview";
 import { SceneCard, type DraftScene } from "./SceneCard";
 import { Timeline } from "./Timeline";
-import { DirectorPlanPanel } from "./DirectorPlanPanel";
+import { DirectorPlanPanel, goToShot } from "./DirectorPlanPanel";
 import { ResearchPanel } from "./ResearchPanel";
 import { HistoryGatePanel } from "./HistoryGatePanel";
 import { ClipInspector, GraphicsBin, useCatalog } from "./ClipInspector";
@@ -60,7 +60,7 @@ import { SoundPanel } from "./SoundPanel";
 import { EditDirectorPanel } from "./EditDirectorPanel";
 import { applyEdits } from "@/lib/editDirector";
 import { duplicateIn, makeClip, splitAt, touched, trackOf } from "@/lib/clips";
-import { templateDefaults } from "@/lib/templates";
+import { houseProps, templateDefaults } from "@/lib/templates";
 import { Transcript, clock } from "./Transcript";
 import { Button, Chip, Field, IconButton, ResizeHandle, Segmented, Spinner, useToast } from "./ui";
 
@@ -79,6 +79,9 @@ export interface Draft {
   key_visual: string; // content plan's Key Visual: the cover is taken from the scene keyUid
   keyUid: string | null;
   captions: CaptionStyle;
+  look: Look | ""; // footage colour grade; "" = the clean grade
+  channel: string; // the channel profile whose style was applied; "" = General
+  motion: "" | "measured"; // the channel's motion style; "" = the punchy edit
   facts: string[];
   sources: string;
   pinned_comment: string;
@@ -120,6 +123,9 @@ export function toDraft(
     key_visual: script.key_visual ?? "",
     keyUid: scenes[(script.key_scene ?? 0) - 1]?.uid ?? null,
     captions: { ...DEFAULT_CAPTIONS, ...script.captions },
+    look: script.look ?? "",
+    channel: script.channel ?? "",
+    motion: script.motion ?? "",
     facts: script.facts ?? [],
     sources: script.sources ?? "",
     pinned_comment: script.pinned_comment ?? "",
@@ -138,7 +144,7 @@ function planFields(
   scenes: DraftScene[],
 ): Pick<
   VideoScript,
-  | "mood" | "key_visual" | "key_scene" | "captions" | "facts" | "sources" | "pinned_comment" | "art_style" | "art_bible" | "art_subject" | "art_avoid"
+  | "mood" | "key_visual" | "key_scene" | "captions" | "look" | "channel" | "motion" | "facts" | "sources" | "pinned_comment" | "art_style" | "art_bible" | "art_subject" | "art_avoid"
   | "clips" | "tracks"
 > {
   return {
@@ -146,6 +152,9 @@ function planFields(
     key_visual: d.key_visual,
     key_scene: scenes.findIndex((s) => s.uid === d.keyUid) + 1,
     captions: d.captions,
+    look: d.look,
+    channel: d.channel,
+    motion: d.motion,
     facts: d.facts.map((f) => f.trim()).filter(Boolean),
     sources: d.sources.trim(),
     pinned_comment: d.pinned_comment.trim(),
@@ -202,6 +211,8 @@ function toScript(d: Draft): VideoScript {
       effects: s.effects,
       calm: s.calm, // the render paces calm scenes; the Edit Director leaves "on"/"off" alone
       calm_note: s.calm_note,
+      hit_style: s.hit_style, // the effect picker's choices
+      speed: s.speed,
     })),
     caption: d.caption.trim(),
     hashtags: d.hashtags.split(/[\s,]+/).map((h) => h.replace(/^#/, "")).filter(Boolean),
@@ -382,6 +393,42 @@ export function Storyboard({
   }, [draft.id]);
   const [narrowTab, setNarrowTab] = useState<LeftTab | RightTab>("scene");
   const wide = useMinWidth(1024);
+  // a draft whose scenes have no footage yet: once its plan's footage search is done, put the footage in the video by
+  // itself (the Director panel does this too, but only while its tab is open). An ordinary edit: it can be undone.
+  const scenesRef = useRef(draft.scenes);
+  useEffect(() => {
+    scenesRef.current = draft.scenes; // the latest scenes, read once the search is done
+  });
+  useEffect(() => {
+    const id = draft.id;
+    if (!id) return;
+    let live = true;
+    (async () => {
+      try {
+        let plan = await api.plan("draft", id);
+        for (let job = plan.footage_job; job && live; job = plan.footage_job) {
+          await new Promise((r) => setTimeout(r, 3000));
+          const j = await api.job(job);
+          if (j.status !== "done" && j.status !== "error") continue;
+          plan = await api.plan("draft", id);
+          break;
+        }
+        if (!live || scenesRef.current.some((s) => s.media) || !plan.shots.some((s) => s.footage)) return;
+        const r = await api.assemblePlan("draft", id, scenesRef.current.map(({ uid: _, ...s }) => s)); // eslint-disable-line @typescript-eslint/no-unused-vars
+        if (!live || scenesRef.current.some((s) => s.media)) return; // the panel (or you) got there first
+        setDraft((d) => ({
+          ...d,
+          mood: d.mood || r.mood || "",
+          scenes: d.scenes.map((s, i) => (r.scenes?.[i] ? { ...s, ...r.scenes[i], uid: s.uid } : s)),
+        }));
+      } catch {
+        // no plan (an older draft) or the engine is away: the Director panel's button still does it
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [draft.id, setDraft]);
   // the side panels can be dragged wider or narrower; the widths are remembered
   const leftPane = usePaneWidth("editor-project", 300, 240, 560);
   const rightPane = usePaneWidth("editor-inspector", 380, 300, 560);
@@ -446,7 +493,7 @@ export function Storyboard({
     if (trackOf(draft.tracks, "graphics").locked) return toast("The graphics lane is locked: unlock it on the timeline first.", "error");
     const def = cat?.templates[template];
     const c = makeClip(draft.clips, "graphics", timeline.now, {
-      template, template_version: def?.version ?? 0, duration: def?.seconds ?? 3, props: templateDefaults(def),
+      template, template_version: def?.version ?? 0, duration: def?.seconds ?? 3, props: templateDefaults(def, houseProps(draft)),
     });
     setDraft((d) => ({ ...d, clips: [...d.clips, c] }));
     selectClip(c.id, false);
@@ -842,7 +889,7 @@ export function Storyboard({
       <>
         <MediaBin scenes={draft.scenes} activeUid={activeUid} activeItem={activeItem} onActive={activate} onSelectItem={selectItem} />
         <h3 className="group-label m-0 border-t border-line px-3 pt-3">Graphics: click to add at the playhead</h3>
-        <GraphicsBin lang={draft.lang} onAdd={addGraphic} />
+        <GraphicsBin lang={draft.lang} captions={draft.captions} onAdd={addGraphic} />
       </>
     ),
     scenes: (
@@ -942,7 +989,18 @@ export function Storyboard({
     ) : null,
     captions: (
       <div className="p-3">
-        <CaptionPanel style={draft.captions} onChange={(patch) => setDraft((d) => ({ ...d, captions: { ...d.captions, ...patch } }))} options={options} lang={draft.lang} channel={channel} />
+        <CaptionPanel style={draft.captions} onChange={(patch) => setDraft((d) => ({ ...d, captions: { ...d.captions, ...patch } }))} options={options} lang={draft.lang} channel={draft.channel || channel}
+          look={draft.look}
+          onLook={(look: Look | "") => setDraft((d) => ({ ...d, look }))}
+          motion={draft.motion}
+          onMotion={(motion) => setDraft((d) => ({ ...d, motion }))}
+          onApplyChannel={(p: ChannelProfile) => {
+            setChannel(p.id);
+            setDraft((d) => ({ ...d, channel: p.id, motion: p.motion }));
+            // a project with a Director Plan records the profile; one without keeps just the look
+            if (draft.id) api.planChannel("draft", draft.id, p.id).catch(() => {});
+          }}
+        />
       </div>
     ),
     check: (
@@ -963,6 +1021,18 @@ export function Storyboard({
           }}
           onApply={(c) => setDraft((d) => applyFix(d, c, keptScenes))}
           fixIn={(c) => {
+            if (c.shot) {
+              const shot = c.shot;
+              return {
+                label: `open ${shot} in the Director Plan`,
+                go: () => {
+                  setLeftTab("director");
+                  if (!wide) setNarrowTab("director");
+                  // shortcut: waits 400 ms for the plan tab to load; scroll from the panel's onLoad if it proves too short
+                  setTimeout(() => goToShot(shot), 400);
+                },
+              };
+            }
             if (c.category === "captions" && c.scene === undefined)
               return { label: "open Captions", go: () => { setRightTab("captions"); if (!wide) setNarrowTab("captions"); } };
             // hook / opening findings carry no scene: the hook is scene 1

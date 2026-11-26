@@ -68,6 +68,8 @@ export interface ChannelProfile {
   caption_font_preferences: string[]; // first installed one wins
   headline_font_preferences: string[];
   emphasis_font_preferences: string[]; // the keyword words in captions
+  look: Look | ""; // the footage colour grade a project starts with; "" = the general clean grade
+  motion: "" | "measured"; // "" = punchy edit; measured = calm scenes, slow moves, longer dissolves, fading graphics
 }
 
 /** The Director Plan of a Script-to-Video project (crcontent/director_plan.py). */
@@ -95,6 +97,19 @@ export interface PlanFootage {
   depicts?: "" | "actual" | "illustrative" | "unknown";
   rights?: "" | "licensed" | "rights_unknown";
   period_score?: number | null;
+  // visual intelligence (plan v3); missing on older footage
+  specificity_score?: number | null;
+  crop_score?: number | null;
+  confidence?: number | null; // 0-1
+  explanation?: string;
+  quality_label?: "" | "excellent" | "good" | "review" | "reject";
+  tech?: {
+    fps: number | null; codec: string; pix_fmt: string; bitrate: number | null; file_size: number | null;
+    decode_error: string; sharpness: number | null; exposure: number | null; frozen_seconds: number | null;
+    black_seconds: number | null; watermark: boolean | null; crop_scale: number | null; notes?: string[];
+  } | null;
+  action_start?: number | null; // seconds into the clip where the edit starts (just before the action shows)
+  evidence?: string; // /cache URL of the frames the check looked at
 }
 export interface PlanShot {
   id: string;
@@ -116,10 +131,18 @@ export interface PlanShot {
   alternatives: string[];
   evidence: "exact_action" | "subject" | "supporting" | "illustrative";
   visual_origin?: "" | "archive" | "context" | "evidence" | "graphic" | "reconstruction"; // history projects
+  // shot brief (plan v3); missing on older plans
+  subject_identity?: string;
+  required_objects?: string[];
+  location_or_habitat?: string;
+  period?: string;
+  crop_priority?: string;
+  requested_duration?: number;
   locked: boolean;
   footage: PlanFootage | null;
   candidates: PlanFootage[];
   warnings: string[];
+  searches?: { query: string; source: string; found: number; note: string }[]; // the last footage search, per library
 }
 export interface PlanScene {
   id: string;
@@ -137,6 +160,7 @@ export interface PlanScene {
   opens?: string[];
   resolves?: string[];
   tension?: number | null;
+  references?: string[]; // the pasted script's File: links (tried as this scene's footage before any search)
   claim_ids?: string[]; // research claims this scene states (history projects)
 }
 export interface PlanLoop {
@@ -162,6 +186,7 @@ export interface DirectorPlan {
   evidence?: string; // the channel analytics the AI Director was given ("" = none; missing on an older engine)
   footage_job?: string | null; // a footage search running for it (GET and re-plan answers only)
   media_folder?: string; // where your own clips for its shots go (GET only)
+  providers?: { source: string; available: boolean; reason: string }[]; // libraries a search uses; skipped ones say why (GET only)
 }
 export type PlanKind = "draft" | "long" | "short"; // short: a Shorts Mode job
 
@@ -179,6 +204,8 @@ export interface Scene {
   media: string; // "" = automatic footage, otherwise a project-relative path
   seconds?: number; // length of a scene without narration (a sound-effect beat)
   keywords?: string[]; // transcript editor: words drawn in the keyword colour (see keyword())
+  impacts?: string[]; // words that land with a hit (zoom punch, shake, flash) in the render
+  hit_style?: HitStyle | ""; // how its hits look; "" = punch
   cuts?: [number, number][]; // transcript editor: seconds cut out of the voiceover cuts_key
   cuts_key?: string;
   media_start?: number; // timeline: seconds into the clip where the scene's footage starts
@@ -223,6 +250,8 @@ export const ART_STYLES: { value: ArtStyle; label: string; hint: string }[] = [
   { value: "flat", label: "Flat 2D", hint: "Flat motion-graphics illustration, for explainers" },
 ];
 /** Camera moves over a picture (crcontent/fx.py MOTIONS); the _3d ones split it into depth layers. */
+/** How a scene's hits look (crcontent/pacing.py HIT_STYLES). */
+export type HitStyle = "punch" | "soft" | "flash" | "shake" | "glitch" | "shockwave" | "none";
 export type Motion = "push_in" | "pull_out" | "pan_left" | "pan_right" | "tilt_up" | "tilt_down" | "orbit_3d" | "dolly_3d" | "rise_3d" | "still" | "breathe";
 export type Effect = "glow" | "light_leak" | "dust" | "snow" | "embers" | "sparkles" | "petals" | "bokeh" | "rain" | "neon_glow" | "speed_lines" | "chromatic" | "grain" | "vignette" | "flash";
 /** Effects you pick per scene; bloom, grain and vignette come with the art style. */
@@ -245,6 +274,7 @@ export interface ArtStatus {
   >;
   motions: Record<Motion, string>;
   effects: Record<Effect, string>;
+  hit_styles?: Record<HitStyle, string>;
   // the one-time AI add-on (torch, Stable Diffusion, Whisper), installed from Settings
   addon?: AddonStatus;
 }
@@ -299,7 +329,7 @@ export interface CaptionStyle {
   color: string;
   highlight: string; // the spoken word
   keyword: string; // keywords marked in the transcript
-  outline: "outline" | "shadow" | "box" | "glow";
+  outline: "outline" | "shadow" | "box" | "glow" | "soft_box";
   case: "as_is" | "upper" | "lower";
   words: number; // shown together; 0 = the language's default
   headline_font: string; // "" = the caption font
@@ -307,6 +337,9 @@ export interface CaptionStyle {
   headline_color: string;
   headline_background: string; // ~90% opaque behind regular headlines
   hook_fill: string; // the opening hook's card
+  // "box": on a solid box; clean ones sit on a dark fade at the top: "kicker" (small label above a big title, left)
+  // or "rule" (centred title, accent rule, small stamp under it). Write "label | title" in a headline for the label.
+  headline_style?: "box" | "kicker" | "rule";
 }
 
 export const DEFAULT_CAPTIONS: CaptionStyle = {
@@ -356,6 +389,9 @@ export interface VideoScript {
   key_visual?: string;
   key_scene?: number;
   captions?: CaptionStyle;
+  look?: Look | ""; // footage colour grade (set by a channel profile); "" = the clean grade
+  channel?: string; // the channel profile whose style was applied; "" = General
+  motion?: "" | "measured"; // a channel's motion style; "" = the punchy edit
   facts?: string[]; // content plan's Fact Check notes
   sources?: string; // added to the description as "Sources: …"
   pinned_comment?: string; // to paste under the video and pin
@@ -1375,6 +1411,7 @@ export interface QualityCheck {
   // story beats, AI-assisted, or not checked)
   method?: "measured" | "heuristic" | "inferred" | "ai" | "not_checked";
   scene?: number; // preview (Shorts): the scene to open in the editor, 0-based
+  shot?: string; // planned footage findings: the Director Plan shot it's about ("shot-003-1")
   // preview (Shorts): a safe one-click change, applied as one undoable edit: caption-style fields, or fields of the
   // scene's `text`-th non-empty overlay
   fix?: { label: string; captions?: { y?: number; headline_y?: number }; text?: number; set?: { x?: number; y?: number; at?: number } };
@@ -1492,6 +1529,9 @@ export const api = {
   approveResearch: (kind: ResearchKind, ref: string) =>
     request<ResearchBrief>(`/api/research/${kind}/${encodeURIComponent(ref)}/approve`, { method: "POST" }),
   plan: (kind: PlanKind, ref: string) => request<DirectorPlan>(`/api/plans/${kind}/${encodeURIComponent(ref)}`),
+  /** Apply a channel profile to an existing project: its plan records the profile id and version. */
+  planChannel: (kind: PlanKind, ref: string, profile_id: string) =>
+    request<DirectorPlan>(`/api/plans/${kind}/${encodeURIComponent(ref)}/channel`, { method: "POST", json: { profile_id } }),
   savePlan: (kind: PlanKind, ref: string, plan: DirectorPlan) =>
     request<DirectorPlan>(`/api/plans/${kind}/${encodeURIComponent(ref)}`, { method: "PUT", json: plan }),
   /** Ask the AI Director again: the whole video, or only `scenes` (shots the user edited are kept). */
@@ -1516,6 +1556,13 @@ export const api = {
       method: "POST", json: { prompt } }),
   rejectReconstruction: (kind: PlanKind, ref: string, shot: string) =>
     request<DirectorPlan>(`/api/history/${kind}/${encodeURIComponent(ref)}/shots/${encodeURIComponent(shot)}/reconstruction`, { method: "DELETE" }),
+  /** Your own clip or photo for one shot: used now, and the shot is locked. */
+  ownFootage: (kind: PlanKind, ref: string, shot: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<DirectorPlan>(`/api/plans/${kind}/${encodeURIComponent(ref)}/shots/${encodeURIComponent(shot)}/own`, {
+      method: "POST", body: form, timeout: 0 });
+  },
   pickFootage: (kind: PlanKind, ref: string, shot: string, index: number) =>
     request<DirectorPlan>(`/api/plans/${kind}/${encodeURIComponent(ref)}/shots/${encodeURIComponent(shot)}/pick`, {
       method: "POST", json: { index }, timeout: 0 }),
@@ -1858,6 +1905,13 @@ export const api = {
     request<{ plan: SongArtPlan }>(`/api/videos/${encodeURIComponent(name)}/art-plan`, { method: "POST", json: body, timeout: 300_000 }),
   saveSongArtPlan: (name: string, body: { bible?: string; fit?: PictureFit; slots: Pick<SongArtSlot, "prompt" | "motion" | "effects" | "seed">[] }) =>
     request<{ plan: SongArtPlan }>(`/api/videos/${encodeURIComponent(name)}/art-plan`, { method: "PUT", json: body }),
+  /** Each scene's hits and re-framing cuts (seconds into it), worked out as the render does (pacing.py). */
+  pacing: (scenes: { words: { text: string; start: number }[]; impacts: string[]; length: number; calm: string; still: boolean; broll: boolean }[],
+    motion: string) =>
+    request<{ scenes: { impacts: number[]; cuts: number[] }[] }>("/api/pacing", { method: "POST", json: { scenes, motion } }),
+  /** A few seconds of a scene's photo with its camera move and effects, made by the render's own effects code. */
+  previewSceneShot: (body: { media: string; motion: Motion | ""; effects: Effect[]; look?: string; first?: boolean; hit_style?: string }) =>
+    request<MediaInfo>("/api/scene/preview-shot", { method: "POST", json: body, timeout: 300_000 }),
   /** A few seconds of a drawn picture with its camera move and effects. */
   previewShot: (body: { media: string; style: ArtStyle; motion: Motion; effects: Effect[]; aspect: Aspect; look?: string }) =>
     request<MediaInfo>("/api/art/preview-shot", { method: "POST", json: body, timeout: 300_000 }),
@@ -1870,8 +1924,15 @@ export const api = {
   voiceoverUrl: (key: string) => `${API_BASE}/api/voiceover/${key}.mp3`,
   timelineCatalog: () => request<TimelineCatalog>("/api/timeline/catalog"),
   /** Preview frames of graphics (Remotion stills, cached by the engine); one answer per item, in order. */
-  graphicStills: (items: { template: string; props: Record<string, string | number>; seconds: number; version?: number }[], lang: Lang) =>
-    request<{ items: GraphicStill[] }>("/api/graphics/stills", { method: "POST", json: { items, lang }, timeout: 0 }),
+  /** captions: the project's caption style (its fonts and channel look, which the graphics draw with). */
+  graphicStills: (items: { template: string; props: Record<string, string | number>; seconds: number; version?: number }[], lang: Lang,
+    captions: Partial<CaptionStyle> = {}) =>
+    request<{ items: GraphicStill[] }>("/api/graphics/stills", { method: "POST", json: { items, lang, captions }, timeout: 0 }),
+  /** What the preview plays graphics live with: each one's checked props, and the project's look (fonts, channel style). */
+  graphicLive: (items: { template: string; props: Record<string, string | number>; version?: number }[], lang: Lang,
+    captions: Partial<CaptionStyle> = {}) =>
+    request<{ house: Record<string, string>; items: ({ props: Record<string, unknown> } | { errors: string[] })[] }>(
+      "/api/graphics/live", { method: "POST", json: { items, lang, captions } }),
   /** Caption keywords picked from each scene's narration (crcontent/pacing.py auto_keywords), in keyword() form. */
   autoKeywords: (scenes: { narration: string; visual_query: string; impacts?: string[] }[]) =>
     request<{ keywords: string[][] }>("/api/keywords/auto", { method: "POST", json: { scenes } }),

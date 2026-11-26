@@ -39,6 +39,10 @@ DEFAULTS: dict = {
         },
         "alternatives": 4,           # matches kept per scene for the storyboard to swap between
         "check_subject": True,       # Gemini looks at each pick and flags footage that doesn't show the named animal
+        # Director Plan footage (shot_footage.py, visual intelligence plan): measure each download before the paid
+        # check (FFprobe/FFmpeg; broken or very blurry files dropped), and search your footage library first
+        "technical_check": True,
+        "library": True,
     },
     "render": {
         "width": 1920, "height": 1080, "fps": 30,

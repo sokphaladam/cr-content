@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp, Copy, Eye, EyeOff, Lock, LockOpen, Pause, Play,
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { api, fileUrl, type Clip, type TrackName, type TrackState } from "@/lib/api";
 import { duplicateIn, makeClip, moveTo, replace, snap, SNAP_PX, snapTargets, splitAt, trackOf, trimEnd, trimStart } from "@/lib/clips";
-import { templateDefaults } from "@/lib/templates";
+import { houseProps, templateDefaults } from "@/lib/templates";
 import { soundLength, useCatalog } from "./ClipInspector";
 import { isImagePath } from "@/lib/format";
 import { cutBefore, type DraftTimeline, type Segment } from "@/lib/useDraftTimeline";
@@ -177,7 +177,7 @@ export function Timeline({
             template: "KineticTitle",
             template_version: cat?.templates.KineticTitle?.version ?? 0,
             duration: cat?.templates.KineticTitle?.seconds ?? 3,
-            props: templateDefaults(cat?.templates.KineticTitle),
+            props: templateDefaults(cat?.templates.KineticTitle, houseProps(draft)),
           });
     setClips((cs) => [...cs, c]);
     onSelectClip?.(c.id, false);
@@ -299,6 +299,20 @@ export function Timeline({
     setDrag(null);
   }
 
+  // clips that overlap in time stack in their lane instead of hiding each other (first free row, by start)
+  const stacks = Object.fromEntries((["graphics", "sfx"] as const).map((lane) => {
+    const ends: number[] = [];
+    const row = new Map<string, number>();
+    for (const c of clips.filter((x) => x.track === lane).sort((a, b) => a.start - b.start)) {
+      let r = ends.findIndex((end) => end <= c.start + 1e-6);
+      if (r < 0) r = ends.push(0) - 1;
+      ends[r] = c.start + c.duration;
+      row.set(c.id, r);
+    }
+    return [lane, { row, rows: Math.max(1, ends.length) }];
+  }));
+  const ROW_PX = 24;
+
   const laneHead = (name: TrackName, cls: string) => {
     const t = trackOf(tracks, name);
     const audio = name !== "graphics";
@@ -404,8 +418,8 @@ export function Timeline({
             <div className="flex items-center font-semibold text-ink-soft" style={{ height: VIDEO_H }}>Scenes</div>
             <div className="mt-1 flex h-5 items-center font-semibold text-ink-soft">B-roll</div>
             <div className="mt-1 flex h-5 items-center font-semibold text-ink-soft">Text</div>
-            {laneHead("graphics", "mt-1 h-6")}
-            {laneHead("sfx", "mt-1 h-6")}
+            <div style={{ height: stacks.graphics.rows * ROW_PX }} className="mt-1">{laneHead("graphics", "h-6")}</div>
+            <div style={{ height: stacks.sfx.rows * ROW_PX }} className="mt-1">{laneHead("sfx", "h-6")}</div>
             {laneHead("voice", "mt-1 h-[30px]")}
             {laneHead("music", "mt-1 h-5")}
           </div>
@@ -534,12 +548,12 @@ export function Timeline({
               {(["graphics", "sfx"] as const).map((lane) => {
                 const t = trackOf(tracks, lane);
                 return (
-                  <div key={lane} className="relative mt-1 h-6">
+                  <div key={lane} className="relative mt-1" style={{ height: stacks[lane].rows * ROW_PX }}>
                     {clips
                       .filter((c) => c.track === lane)
                       .map((c) => {
                         const selected = c.id === activeClip;
-                        const main = c.props.text ?? c.props.title ?? c.props.label ?? c.props.shown ?? c.props.place ?? c.props.left_label;
+                        const main = c.props.text ?? c.props.title ?? c.props.label ?? c.props.shown ?? c.props.place ?? c.props.left_label ?? ([c.props.kind, c.props.source].filter(Boolean).join(": ") || undefined);
                         const label = lane === "sfx" ? cat?.sounds.find((x) => x.name === c.sound)?.label ?? (c.sound || "No sound") : `${cat?.templates[c.template]?.label ?? (c.template || "Graphic")}${main ? ` · ${main}` : ""}`;
                         const wave = lane === "sfx" ? sfxWaves[c.sound] : null;
                         return (
@@ -549,19 +563,19 @@ export function Timeline({
                             tabIndex={0}
                             aria-pressed={selected}
                             aria-label={`${lane === "sfx" ? "Sound" : "Graphic"} ${label}, from ${c.start.toFixed(1)} s for ${c.duration.toFixed(1)} s${t.locked ? ", locked" : ""}`}
-                            title={t.locked ? "This lane is locked" : "Click to select, drag to move, drag an edge to trim. S splits it at the playhead, Delete removes it."}
+                            title={`${label}\n${t.locked ? "This lane is locked" : "Click to select, drag to move, drag an edge to trim. S splits it at the playhead, Delete removes it."}`}
                             onKeyDown={(e) => {
                               if (e.key !== "Enter" && e.key !== " ") return;
                               e.preventDefault();
                               onSelectClip?.(c.id, true);
                             }}
                             onPointerDown={(e) => beginClip(e, c, "move")}
-                            className={`absolute top-0 h-full overflow-hidden rounded text-2xs leading-6 font-semibold whitespace-nowrap ${
+                            className={`absolute h-6 overflow-hidden rounded text-2xs leading-6 font-semibold whitespace-nowrap ${
                               lane === "sfx" ? "bg-ok/75 text-media" : "bg-[#7c3aed]/85 text-white"
                             } ${t.locked ? "cursor-default" : "cursor-grab"} ${lane === "graphics" && t.hidden ? "opacity-40" : ""} ${
                               selected ? "z-10 outline-2 outline-offset-1 outline-ink" : ""
                             }`}
-                            style={{ left: c.start * pps, width: Math.max(c.duration * pps, 6) }}
+                            style={{ left: c.start * pps, width: Math.max(c.duration * pps, 6), top: (stacks[lane].row.get(c.id) ?? 0) * ROW_PX }}
                           >
                             {wave && <ClipWave c={c} peaks={wave} pps={pps} />}
                             {c.fade_in > 0 && <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 bg-gradient-to-r from-black/45 to-transparent" style={{ width: c.fade_in * pps }} />}

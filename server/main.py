@@ -60,7 +60,8 @@ load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))  # server/.env; rea
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))  # then the project's .env, for local runs
 missing = [k for k in ("DATABASE_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET") if not os.getenv(k)]
 if missing:
-    raise SystemExit(f"Missing settings: {', '.join(missing)}. Put them in server/.env (see server/README.md).")
+    raise SystemExit(f"Missing settings: {', '.join(missing)}. Put them in server/.env, or for the "
+                     "installed app (CLOUD_URL on localhost) in the data folder's .env (see server/README.md).")
 
 
 def _engine():

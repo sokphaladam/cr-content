@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TemplateDef } from "./api.ts";
-import { fieldError, templateDefaults, templateErrors } from "./templates.ts";
+import { fieldError, houseProps, templateDefaults, templateErrors } from "./templates.ts";
 
 const def: TemplateDef = {
   version: 1,
@@ -16,6 +16,13 @@ const def: TemplateDef = {
     { key: "enter", type: "choice", label: "In", default: "pop", group: "motion", options: ["none", "pop"] },
   ],
 };
+
+test("a channel project's graphics start in its accent and entrance", () => {
+  const history = houseProps({ channel: "hidden_history_files", motion: "measured", captions: { highlight: "#B99A60" } });
+  assert.deepEqual(houseProps({ channel: "", motion: "measured", captions: { highlight: "#B99A60" } }), {});
+  assert.deepEqual(templateDefaults(def, { ...history, enter: "wipe" }), { title: "Raven", accent: "#B99A60", scale: 1, enter: "pop" });
+  assert.deepEqual(templateDefaults(def, { enter: "none" }).enter, "none");
+});
 
 test("defaults come from the definition", () => {
   assert.deepEqual(templateDefaults(def), { title: "Raven", accent: "#FACC15", scale: 1, enter: "pop" });

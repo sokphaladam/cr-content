@@ -14,6 +14,24 @@ HOOK_BY = 2.0  # the hook's hit lands within the first 2 seconds
 HOOK_FALLBACK = 0.6  # ...here, when no punchy word is spoken in time
 IMPACT_GAP = 1.2  # seconds between two hits in one scene
 MAX_IMPACTS = 2  # per scene (more is noise)
+
+# how a hit looks (Scene.hit_style): zoom punch, shake (x the base amount), white flash, colour split (px at 1080
+# wide) and shockwave ring strength. fx.render_shot draws them all on photos; render._pace_filter draws the zoom,
+# shake and flash on video clips. lib/pacing.ts mirrors this table for the live preview.
+HIT_STYLES: dict[str, dict] = {
+    "punch": {"label": "Punch", "zoom": 0.07, "shake": 1.0, "flash": 0.92, "split": 14, "ring": 0.7},
+    "soft": {"label": "Soft push", "zoom": 0.04, "shake": 0.0, "flash": 0.0, "split": 0, "ring": 0.0},
+    "flash": {"label": "White flash", "zoom": 0.025, "shake": 0.0, "flash": 0.92, "split": 0, "ring": 0.0},
+    "shake": {"label": "Shake", "zoom": 0.02, "shake": 1.8, "flash": 0.0, "split": 0, "ring": 0.0},
+    "glitch": {"label": "Glitch", "zoom": 0.05, "shake": 1.3, "flash": 0.0, "split": 40, "ring": 0.0},
+    "shockwave": {"label": "Shockwave", "zoom": 0.05, "shake": 0.0, "flash": 0.25, "split": 0, "ring": 1.0},
+    "none": {"label": "No hit", "zoom": 0.0, "shake": 0.0, "flash": 0.0, "split": 0, "ring": 0.0},
+}
+
+
+def hit_style(name: str) -> dict:
+    """A scene's hit look; "" or an unknown name = the punch every video had before styles."""
+    return HIT_STYLES.get(name) or HIT_STYLES["punch"]
 CUT_EVERY = 1.8  # a new framing at least this often on a held picture
 CUT_CLEAR = 0.45  # no cut this close to a hit (the hit is the change)
 SOUND_GAP = 3.0  # hits with a sound effect are at least this far apart (the rest are visual only)

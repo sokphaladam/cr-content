@@ -305,3 +305,66 @@ def test_moved_headline_gets_moved_back_instead(lib):
     s.captions.headline_y = 0.58
     (c,) = by(qp.inspect_short(s, "en", "none", [3], False), "captions.collide")
     assert c["fix"]["captions"] == {"headline_y": 0.13}
+
+
+def _planned(match="subject_only", **footage):
+    """A Director Plan whose first shot must show an action, with `match` footage used in scene 1 of the script."""
+    from crcontent import director_plan
+
+    plan = director_plan.from_scenes("Ravens", "short", "en", "cinematic_wildlife",
+                                     [{"narration": "Ravens bend wire into hooks."}, {"narration": "They live everywhere."}])
+    shot = plan.shots[0]
+    shot.evidence, shot.action, shot.subject = "exact_action", "bending wire", "Common raven"
+    shot.footage = director_plan.Footage(source="pixabay", kind="video", file="E:/cache/stock/pixabay-video-9.mp4",
+                                         match=match, subject_score=9, action_score=2, explanation="a raven perched",
+                                         **footage)
+    scenes = [Scene(narration=s.narration, visual_query="raven", media="cache/stock/pixabay-video-9.mp4") if k == 0
+              else Scene(narration=s.narration, visual_query="raven") for k, s in enumerate(plan.scenes)]
+    return plan, scenes
+
+
+def test_planned_footage_findings_point_at_their_shot():
+    """Visual intelligence Phase 6 (12.1): an exact action the clip doesn't show is a high warning tied to the scene,
+    its time and the shot; never a pass. Footage the creator replaced isn't judged; a clean plan passes."""
+    plan, scenes = _planned()
+    checks = []
+    qp.plan_footage_checks(checks, plan, scenes, [0.0, 3.0], [3.0, 2.0])
+    (item,) = checks
+    assert item["id"] == "footage.action.shot-001-1@0.00" and item["severity"] == "high" and item["status"] == "warning"
+    assert (item["scene"], item["shot"], item["start"], item["end"]) == (0, "shot-001-1", 0.0, 3.0)
+    assert "a raven perched" in item["description"]
+
+    replaced = [scenes[0].model_copy(update={"media": "uploads/mine.mp4"}), scenes[1]]
+    checks = []
+    qp.plan_footage_checks(checks, plan, replaced)
+    assert checks == []  # the creator's own choice
+
+    plan, scenes = _planned(match="exact", confidence=0.3)
+    from crcontent.director_plan import Technical
+
+    plan.shots[0].footage.tech = Technical(notes=["very dark"])
+    plan.shots[0].footage.quality_label = "review"
+    checks = []
+    qp.plan_footage_checks(checks, plan, scenes)
+    assert [c["detector"] for c in checks] == ["footage.unsure.shot-001-1", "footage.quality.shot-001-1"]
+    assert "very dark" in checks[1]["description"]
+
+    plan, scenes = _planned(match="exact", confidence=0.9)
+    checks = []
+    qp.plan_footage_checks(checks, plan, scenes)
+    assert [c["status"] for c in checks] == ["pass"]
+
+
+def test_final_inspector_reports_the_footage_findings_from_the_render(tmp_path):
+    from crcontent import quality
+
+    plan, scenes = _planned()
+    found = []
+    qp.plan_footage_checks(found, plan, scenes)
+    (tmp_path / "meta.json").write_text(json.dumps({"footage_checks": found}), encoding="utf-8")
+    checks = []
+    quality.footage_checks(checks, tmp_path)
+    assert checks[0]["shot"] == "shot-001-1" and checks[0]["severity"] == "high"
+    assert checks[0]["description"].endswith("(recorded when it was rendered)")
+    quality.footage_checks(checks := [], tmp_path / "missing")
+    assert checks == []

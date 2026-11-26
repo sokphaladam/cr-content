@@ -353,7 +353,7 @@ function AccountRows() {
 
   if (!acc.user) {
     return (
-      <SettingRow title="Not signed in" hint={waiting ? "Finish signing in in your browser…" : "Sign in to keep your drafts, uploads and videos on every computer you use."}>
+      <SettingRow title="Not signed in" hint={waiting ? "Finish signing in in your browser…" : "Sign in to keep your drafts on every computer you use. Rendered videos stay on this computer."}>
         <Button
           size="sm"
           variant="primary"

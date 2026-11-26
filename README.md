@@ -455,8 +455,9 @@ API: `POST /api/inspect/preview/short`, `POST|GET /api/inspect/preview/song/<slu
 - *Caption speed* (Shorts pre-render): captions changing more than 3.5 times a second are flagged. The warm-up-opener
   check now uses `packaging.fluff_opening` (English and Khmer).
 - *Story review* (optional, Shorts **Pre-render check → Send to Gemini**): sends the script text only, never media,
-  and returns one advisory item per aspect (hook, promise, early payoff, scene purpose, narration vs footage,
-  structure, ending), labelled AI-assisted. Unanswered aspects are Not checked. It never predicts views.
+  and returns one advisory item per aspect (hook, promise, early payoff, scene purpose, structure, ending), labelled
+  AI-assisted. Footage searches aren't sent: the footage itself is judged by the planned-footage checks (Director Plan
+  shots) and the optional **Check footage with Gemini**. Unanswered aspects are Not checked. It never predicts views.
 - *Retention checks* (Shorts pre-render, no AI key needed, `quality_preview.retention_checks`): the first shot holding
   over 4 s with no cut or cutaway (Not checked until scene 1 is voiced); a sentence sharing 70% of its content words with
   an earlier scene's (a fact said twice); 3 still pictures in a row with no cutaway; captions dragged up into the
@@ -588,20 +589,39 @@ Everything lands in `output/<time>-<lang>-<title>/`: `video.mp4` and the files a
 
 In the app: **Create Video → Script to video**, paste a finished script, pick **Shorts** (9:16) or **Long Video**
 (16:9). Your narration is never rewritten: it is split into scenes, and every scene gets a **Director Plan**
-(`crcontent/director_plan.py`, schema version 1) saved with the project: in the draft (`drafts/<id>/draft.json`) for a
+(`crcontent/director_plan.py`, schema version 3) saved with the project: in the draft (`drafts/<id>/draft.json`) for a
 Short, `output/<job>/plan.json` for a long video or a Shorts Mode job.
 
 1. **Direct** (`ai_director.py`): Gemini reads the whole script once and plans the story, the beats, each scene's
    shots (type, angle, movement, framing, duration, transitions, sound cues), continuity and what footage would
    prove each line. Answers are validated against the schema and cached; re-directing one scene only asks about that
    scene. Without `GEMINI_API_KEY` the plan stays one shot per scene and the app says so.
-2. **Footage per shot** (`shot_footage.py`): your own file first, `media/<script>/shot-003-2.mp4` (or .jpg...), or
-   `scene-03.mp4` for a scene's first shot; then the Script to Video libraries above. Gemini scores each pick for
-   subject, action and quality; a weak match is flagged on the shot instead of passed off as the real thing, and a
-   few alternatives are kept. A shot you edit or pick by hand is locked, so a new search or plan keeps it.
+2. **Footage per shot** (`shot_footage.py`): your own file first (`media/<script>/shot-003-2.mp4` or .jpg..., `scene-03.mp4`
+   for a scene's first shot, or **Use my file** on the shot), then your **footage library** (clips you picked or put
+   in a video before, `footage_library.py`), then the Script to Video libraries above. A library without its API key
+   (Pexels is optional) or one that is rate-limited is skipped and the panel says so; the search goes on.
+   Searches widen from the shot brief: the subject doing the exact action, its period or habitat, its scientific name.
+   Each download is measured first (FFprobe/FFmpeg: does it decode, sharpness, exposure, how much the 9:16 crop
+   enlarges it) and an unusable file is dropped before any AI check. Gemini then looks at six moments of a clip: the
+   right subject and not a look-alike, the stated action (an exact action needs subject 8/10 and action 7/10;
+   quality never makes up for either), the moment it shows best (the clip starts there), whether a vertical crop
+   keeps it, how sure it is and what it saw. Every clip gets a quality label (excellent / good / review / reject);
+   archive material is never rejected for being soft or dark. Each shot shows its searches, scores, the frames
+   checked and a playable preview; you can edit its searches and evidence level, keep a clip, or pick another.
+   A shot you edit or pick by hand is locked, so a new search or plan keeps it. Settings (`longform.json`,
+   `footage`): `technical_check` and `library` (both on) switch the measurement and the library off.
 3. **Assemble** (`plan_render.py`): **Put footage in the video** cuts each scene through its shots, in the Short's
    editor (undoable) or the long video's storyboard. Then render as usual.
-4. **Inspect**: a rendered video opens with the Quality check above (timestamped issues).
+4. **Inspect**: the Preview Inspector lists the planned footage's problems (an exact action the clip doesn't show,
+   a subject it may not show, an unsure check, quality to review), each tied to its scene, time and shot (**open
+   shot-003-1 in the Director Plan**). They're recorded with the render, so the Quality check of the finished video
+   lists them too.
+
+**Channel styles** (`profiles.py`): Wildlife Facts and Hidden History Files each set the captions and fonts, the
+footage colour grade, the motion (History: calm scenes, slow 2D moves, longer dissolves, graphics that fade in) and
+the accent of new graphics. A new project starts in its channel's style; an existing one changes only with
+**Apply channel style** (Captions panel). History scenes get a **source label** suggestion (ARCHIVE with its
+credit, ILLUSTRATIVE for a stand-in, CONTEXT for modern footage) so a picture never passes as evidence it isn't.
 
 **Stopping and recovery**: every render and footage job has a **Stop** button (`POST /api/jobs/<id>/cancel`). A
 queued job never starts; a running one stops at its next step and a running FFmpeg encode is killed. What was made

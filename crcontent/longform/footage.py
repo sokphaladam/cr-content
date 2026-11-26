@@ -267,13 +267,50 @@ def _commons(query: str) -> list[dict]:
             for c in commons.search(query, 6)]
 
 
-def search(query: str, sources: list[str], width: int, length: float, log=print, portrait: bool = False) -> list[dict]:
+KEYS = {"pexels": "pexels_key", "pixabay": "pixabay_key", "unsplash": "unsplash_key"}  # visuals.<fn>: the API key
+COOLDOWN = 600  # seconds a library that refused (rate limit) or couldn't be reached is skipped for
+_down: dict[str, tuple[float, str]] = {}  # source -> (skipped until, why)
+
+
+def status(sources: list[str]) -> list[dict]:
+    """Each library's state for a search: {source, available, reason}. A library without its API key, or cooling
+    down after a rate limit or a connection failure, is skipped; the search goes on with the others."""
+    out = []
+    for s in sources:
+        until, why = _down.get(s, (0.0, ""))
+        if s in KEYS and not getattr(visuals, KEYS[s])():
+            out.append({"source": s, "available": False, "reason": "no API key (add it in Settings)"})
+        elif until > time.time():
+            out.append({"source": s, "available": False, "reason": f"{why}; retried in {int(until - time.time()) // 60 + 1} min"})
+        else:
+            out.append({"source": s, "available": True, "reason": ""})
+    return out
+
+
+def _trip(source: str, e: Exception) -> bool:
+    """A rate limit or an unreachable library: skip it for COOLDOWN instead of failing every search after."""
+    code = getattr(getattr(e, "response", None), "status_code", None)
+    if code == 429 or isinstance(e, (requests.ConnectionError, requests.Timeout)):
+        _down[source] = (time.time() + COOLDOWN, "rate limited" if code == 429 else "couldn't be reached")
+        return True
+    return False
+
+
+def search(query: str, sources: list[str], width: int, length: float, log=print, portrait: bool = False,
+           report: list | None = None) -> list[dict]:
     """Matches for `query` from `sources`, best first: videos long enough for the scene and sharp enough for the
     frame, then shorter ones (they loop), then photos (a slow zoom), Wikimedia photos last unless nothing else.
-    portrait: for a 9:16 frame (Shorts)."""
+    portrait: for a 9:16 frame (Shorts). report: gets {query, source, found, note} per library (what was searched)."""
     tall = "|portrait2" if portrait else ""  # 2: results carry tags and a preview
     found = []
+    ready = {s["source"]: s for s in status(sources)}
     for source in sources:
+        if not ready[source]["available"]:
+            if report is not None:
+                report.append({"query": query, "source": source, "found": 0, "note": ready[source]["reason"]})
+            continue
+        before = len(found)
+        note = ""
         try:
             if source == "pexels" and visuals.pexels_key():
                 for kind in ("video", "photo"):
@@ -297,8 +334,12 @@ def search(query: str, sources: list[str], width: int, length: float, log=print,
                 for kind in ("video", "photo"):
                     found += _cached(f"{source}|{kind}|{query}", lambda: archives.SEARCHES[source](query, kind))
         except (requests.RequestException, ValueError, KeyError) as e:
-            log(f"      ! {source} search for {query!r} failed ({type(e).__name__}: {str(e)[:100]})")
+            note = f"failed ({type(e).__name__})" + (f"; skipped for {COOLDOWN // 60} min" if _trip(source, e) else "")
+            log(f"      ! {source} search for {query!r} {note}: {str(e)[:100]}")
+        if report is not None:
+            report.append({"query": query, "source": source, "found": len(found) - before, "note": note})
 
+    found = list({key(m): m for m in found}.values())  # the same clip twice (a library repeating itself) counts once
     return sorted(found, key=lambda item: rank(item, sources, width, length, portrait))
 
 
@@ -308,7 +349,8 @@ def rank(item: dict, sources: list[str], width: int, length: float, portrait: bo
     video = item["kind"] == "video"
     # the archives' sizes aren't known yet
     soft = usable_width(item, portrait) < width * 0.95 and item["source"] in LICENCES
-    long_enough = item.get("duration", 0) >= length or "duration" not in item  # Archive clips are cut to length
+    # Archive clips are cut to length; a source that gives duration None (unknown) counts as long enough too
+    long_enough = item.get("duration") is None or item["duration"] >= length
     where = sources.index(item["source"]) if item["source"] in sources else len(sources)
     return (0 if video and long_enough else 1 if video else 2, soft, where)
 
