@@ -215,6 +215,7 @@ function toScript(d: Draft): VideoScript {
       impacts: s.impacts, // the preview already hits on these words; the render must too
       sound: s.sound, // the Director Plan's sound on the cut into the scene
       speed: s.speed,
+      transition: s.transition,
     })),
     caption: d.caption.trim(),
     hashtags: d.hashtags.split(/[\s,]+/).map((h) => h.replace(/^#/, "")).filter(Boolean),
@@ -249,6 +250,12 @@ export function voiceName(v: string) {
 }
 
 /** Voices grouped by region, keeping the engine's order (recommended voices first). */
+/** A voice's name in a picker, marked ★ with the channels whose profile recommends it (profiles.ChannelProfile.voice). */
+export function voiceLabel(v: string, profiles: { voice?: string; display_name: string }[]) {
+  const channels = profiles.filter((p) => p.voice === v).map((p) => p.display_name);
+  return channels.length ? `${voiceName(v)}  ★ Recommended for ${channels.join(", ")}` : voiceName(v);
+}
+
 export function groupVoices(voices: string[]) {
   const groups = new Map<string, string[]>();
   for (const v of voices) {
@@ -389,6 +396,10 @@ export function Storyboard({
   const [rightTab, setRightTab] = useState<RightTab>("scene");
   const [planStamp, setPlanStamp] = useState(""); // the Director Plan's story, so the pre-render check follows it
   const [channel, setChannel] = useState(""); // the project's channel profile ("" = General or no plan)
+  const [profiles, setProfiles] = useState<ChannelProfile[]>([]); // for the voice picker's ★ recommended marks
+  useEffect(() => {
+    api.profiles().then(setProfiles, () => setProfiles([]));
+  }, []);
   useEffect(() => {
     if (!draft.id) return;
     api.plan("draft", draft.id).then((p) => setChannel(p.project.channel_profile_id ?? ""), () => setChannel(""));
@@ -677,7 +688,7 @@ export function Storyboard({
               <optgroup key={region} label={REGION[region] ?? region}>
                 {list.map((v) => (
                   <option key={v} value={v}>
-                    {voiceName(v)}
+                    {voiceLabel(v, profiles)}
                   </option>
                 ))}
               </optgroup>
@@ -1207,12 +1218,13 @@ export function Storyboard({
 type LeftTab = "scenes" | "media" | "script" | "research" | "director" | "visuals" | "audio" | "post";
 type RightTab = "scene" | "captions" | "check" | "export";
 
+// in workflow order: write and check the script, plan shots, edit scenes and media, then style, sound and publish
 const LEFT_TABS: { value: LeftTab; label: string; icon: ReactNode }[] = [
-  { value: "scenes", label: "Scenes", icon: <ListVideo className="size-4" /> },
-  { value: "media", label: "Media", icon: <Film className="size-4" /> },
   { value: "script", label: "Script", icon: <ScrollText className="size-4" /> },
   { value: "research", label: "Research", icon: <BookOpenCheck className="size-4" /> },
   { value: "director", label: "Director", icon: <Clapperboard className="size-4" /> },
+  { value: "scenes", label: "Scenes", icon: <ListVideo className="size-4" /> },
+  { value: "media", label: "Media", icon: <Film className="size-4" /> },
   { value: "visuals", label: "Visuals", icon: <Palette className="size-4" /> },
   { value: "audio", label: "Audio", icon: <AudioLines className="size-4" /> },
   { value: "post", label: "Post", icon: <Send className="size-4" /> },

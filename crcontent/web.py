@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import addons, art, campaigns, cloud, director_plan, drafts, fonts, locations, profiles, lyricvideo, music, packaging, publish, quality, quality_preview, rights, schedule, sheet, voiceover
+from . import addons, art, audio8, campaigns, cloud, director_plan, drafts, fonts, locations, profiles, lyricvideo, music, packaging, publish, quality, quality_preview, rights, schedule, sheet, voiceover
 from .history.models import ResearchBrief as ResearchBriefModel
 from .config import ASSETS_DIR, CACHE_DIR, CODE_DIR, DRAFTS_DIR, LANGS, OUTPUT_DIR, ROOT, SCENE_PAD_SEC, frame_size
 from .lyrics import SongScript, generate_song, suggest_video_ideas
@@ -130,20 +130,91 @@ class RenderRequest(BaseModel):
 
 
 @lru_cache
-def _voices(lang: str) -> list[str]:
+def _stock_voices(lang: str) -> tuple[str, ...]:
+    """The language's Edge and Gemini voices (Edge's list is a network call, so asked once)."""
     prefixes = {"en": ("en-US", "en-GB", "en-AU"), "km": ("km-KH",)}[lang]
     try:
         found = [v for p in prefixes for v in list_voices(p)]
     except Exception:
         found = []
     defaults = list(LANGS[lang].voices)
-    return defaults + [v for v in found if v not in defaults]
+    return tuple(defaults + [v for v in found if v not in defaults])
+
+
+def _voices(lang: str) -> list[str]:
+    # your recorded Audio8 voices first (English only, when Audio8 is installed): read each time, so a new one shows
+    mine = [v["id"] for v in audio8.voices()] if lang == "en" and audio8.available() else []
+    return mine + list(_stock_voices(lang))
 
 
 @app.get("/api/profiles")
 def channel_profiles():
-    """The channel profiles a new Script-to-Video project can start from (profiles.py)."""
-    return [p.model_dump() for p in profiles.PROFILES.values()]
+    """The channel profiles a new Script-to-Video project can start from (profiles.py). A channel you recorded an
+    Audio8 voice for recommends (and starts new projects with) that voice."""
+    mine = audio8.channel_voices() if audio8.available() else {}
+    return [{**p.model_dump(), **({"voice": mine[p.id], "voice_rate": "+0%"} if p.id in mine else {})}
+            for p in profiles.PROFILES.values()]
+
+
+@app.get("/api/voices/audio8")
+def audio8_voices():
+    return {"installed": audio8.available(), "voices": audio8.voices()}
+
+
+@app.post("/api/voices/audio8")
+def audio8_add(file: UploadFile = File(...), name: str = Form(...), transcript: str = Form(...),
+               channel: str = Form("")):
+    """A recording of your voice (3-30 s) and exactly what it says: Audio8 reads scripts in that voice. `channel`:
+    the channel profile it's recommended for ("" = none)."""
+    name, transcript = name.strip()[:40], " ".join(transcript.split())[:600]
+    try:
+        vid = audio8.voice_id(name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if len(transcript) < 10:
+        raise HTTPException(400, "Write exactly what the recording says (its transcript).")
+    if channel and channel not in profiles.PROFILES:
+        raise HTTPException(400, "That channel doesn't exist.")
+    if (audio8.VOICES_DIR / f"{vid}.wav").exists():
+        raise HTTPException(409, f"There's already a voice called {name}. Pick another name or delete that one.")
+    audio8.VOICES_DIR.mkdir(parents=True, exist_ok=True)
+    raw = audio8.VOICES_DIR / f"{vid}.upload{Path(file.filename or '').suffix.lower()[:6]}"
+    _save_upload(file, raw)
+    wav = audio8.VOICES_DIR / f"{vid}.wav"
+    try:
+        # mono 24 kHz, loudness-levelled: a clean, even reference clones best
+        run_ffmpeg(["ffmpeg", "-y", "-v", "error", "-i", str(raw), "-ac", "1", "-ar", "24000", "-af",
+                    "loudnorm=I=-18", str(wav)])
+        seconds = duration(wav)
+    except Exception:  # noqa: BLE001 - not audio ffmpeg can read
+        seconds = 0
+    finally:
+        raw.unlink(missing_ok=True)
+    lo, hi = audio8.REF_SECONDS
+    if not lo <= seconds <= hi:
+        wav.unlink(missing_ok=True)
+        raise HTTPException(400, f"Use a recording of {lo:.0f} to {hi:.0f} seconds (an audio file the app can read).")
+    info = {"name": name, "transcript": transcript, "channel": channel, "seconds": round(seconds, 1),
+            "added": datetime.now().isoformat(timespec="seconds")}
+    (audio8.VOICES_DIR / f"{vid}.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"id": vid, **info}
+
+
+@app.delete("/api/voices/audio8/{vid}")
+def audio8_delete(vid: str):
+    if not audio8.is_audio8(vid) or not re.fullmatch(r"en-US-[A-Za-z0-9]+-Audio8", vid):
+        raise HTTPException(400, "Not an Audio8 voice.")
+    for ext in (".wav", ".json"):
+        (audio8.VOICES_DIR / f"{vid}{ext}").unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.get("/api/voices/audio8/{vid}.wav")
+def audio8_sample(vid: str):
+    path = audio8.VOICES_DIR / f"{vid}.wav"
+    if not re.fullmatch(r"en-US-[A-Za-z0-9]+-Audio8", vid) or not path.is_file():
+        raise HTTPException(404, "That recording is gone.")
+    return FileResponse(path, media_type="audio/wav")
 
 
 @app.get("/api/options")
@@ -568,8 +639,8 @@ def make_voiceover(req: VoiceoverRequest):
             scenes = list(pool.map(one, req.scenes))
     except Exception as e:
         traceback.print_exc()
-        raise HTTPException(502, f"Couldn't generate the voiceover ({e.__class__.__name__}). "
-                                 "Check your internet connection and try again.")
+        raise HTTPException(502, f"Couldn't generate the voiceover ({e.__class__.__name__}: {str(e)[:160]}). "
+                                 "Try again in a minute; if it keeps failing, check your internet connection.")
     return {"pad": SCENE_PAD_SEC, "scenes": scenes}
 
 

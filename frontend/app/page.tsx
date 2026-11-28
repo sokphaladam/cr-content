@@ -994,22 +994,6 @@ function Studio() {
                   setPreviewOpen(true);
                   watch(id);
                 }}
-                onShorts={(id, title) => {
-                  setSelectedVideo(null);
-                  setDetail(null);
-                  setJobTitle(title);
-                  setJob({
-                    id,
-                    kind: "short",
-                    status: "queued",
-                    step: 0,
-                    log: [],
-                    title,
-                  });
-                  setLibraryTab("videos");
-                  setPreviewOpen(true);
-                  watch(id);
-                }}
               />
             )}
             {draft && options && (

@@ -2,7 +2,7 @@
 
 import { ArrowDown, ArrowUp, Clapperboard, Film, ImageIcon, Palette, Pause, Play, Search, Sparkles, Trash2, Type, Upload, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { api, fileUrl, type ArtStatus, type ArtStyle, type ArtSubject, type BRoll, type Lang, type Scene, type StockResult, type TextOverlay } from "@/lib/api";
+import { api, fileUrl, TRANSITIONS, type ArtStatus, type ArtStyle, type ArtSubject, type BRoll, type Lang, type Scene, type StockResult, type TextOverlay } from "@/lib/api";
 import { isImagePath } from "@/lib/format";
 import { ScenePicture } from "./ArtControls";
 import { Button, Chip, DropZone, IconButton, Segmented, Spinner } from "./ui";
@@ -473,6 +473,18 @@ export function SceneCard({
           {scene.calm === "auto" && scene.calm_note && <span className="basis-full text-xs text-ink-soft">Edit Director: {scene.calm_note}</span>}
         </label>
 
+        {index > 0 && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className="field-label" title="How the cut from the scene before into this one looks">Cut in</span>
+            <Segmented
+              name={`${layoutName}-cut`}
+              size="sm"
+              value={scene.transition || "cut"}
+              onChange={(v) => onChange({ transition: v === "cut" ? "" : v })}
+              options={TRANSITIONS.map(({ value, label }) => ({ value, label }))}
+            />
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <span className="field-label">Layout</span>
           <Segmented

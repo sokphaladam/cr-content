@@ -137,3 +137,25 @@ export function duplicateIn(clips: Clip[], id: string): Clip[] {
   const c = clips.find((x) => x.id === id);
   return c ? [...clips, touched(duplicate(c, clips))] : clips;
 }
+
+/** `copied` pasted with its own spacing, the earliest one starting at `at`; new ids, and the creator's from now on
+ *  (never "director"). Returns the clips with them added, and their ids. */
+export function pasteAt(clips: Clip[], copied: Clip[], at: number): [Clip[], string[]] {
+  const first = Math.min(...copied.map((c) => c.start));
+  const out = [...clips];
+  const ids: string[] = [];
+  for (const c of copied) {
+    const id = newId(out);
+    out.push({ ...c, id, start: r(Math.max(0, at + c.start - first)), props: { ...c.props }, origin: undefined });
+    ids.push(id);
+  }
+  return [out, ids];
+}
+
+/** The clips `ids` moved by `step` seconds together (none before 0 s: the group stops at the start). */
+export function nudge(clips: Clip[], ids: string[], step: number): Clip[] {
+  const group = clips.filter((c) => ids.includes(c.id));
+  if (!group.length) return clips;
+  const by = Math.max(step, -Math.min(...group.map((c) => c.start)));
+  return clips.map((c) => (ids.includes(c.id) ? touched({ ...c, start: r(c.start + by) }) : c));
+}

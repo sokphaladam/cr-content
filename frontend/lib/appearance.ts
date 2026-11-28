@@ -60,6 +60,13 @@ export function useAppearance() {
   return { theme, setTheme, size, setSize, effects, setEffects };
 }
 
+/** The safe-zone guides on the editor's preview: on or off, remembered. */
+export function useSafeZone() {
+  const on = usePref("shorts-studio.safezone", "0") === "1";
+  const set = useCallback((v: boolean) => write("shorts-studio.safezone", v ? "1" : "0"), []);
+  return [on, set] as const;
+}
+
 /** A pane width the user can drag, remembered between sessions. Mid-drag (done = false) only the live width changes;
  *  letting go saves it. */
 export function usePaneWidth(name: string, initial: number, min: number, max: number) {

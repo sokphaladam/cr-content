@@ -6,7 +6,7 @@ import { useAppearance } from "@/lib/appearance";
 import { loadCaptionFonts } from "@/lib/captionFonts";
 import { checkNow, install, setAutoCheck, startUpdates, useAutoCheck, useUpdates } from "@/lib/updates";
 import { AddonProgress, DownloadProgress, useArtStatus } from "./ArtControls";
-import { api, ART_STYLES, type Account, getAutostart, isMac, pickFolder, setAutostart, type CleanupGroup, type GeminiUsage, type Locations, type Platform, type PublishAccount, type PublishAccounts, type ScheduledUpload, type ServiceKey, type ServiceKeys, type CaptionFont } from "@/lib/api";
+import { api, API_BASE, ART_STYLES, type Account, type Audio8Voice, type ChannelProfile, getAutostart, isMac, pickFolder, setAutostart, type CleanupGroup, type GeminiUsage, type Locations, type Platform, type PublishAccount, type PublishAccounts, type ScheduledUpload, type ServiceKey, type ServiceKeys, type CaptionFont } from "@/lib/api";
 import { Button, IconButton, Segmented, useToast } from "./ui";
 
 export const PLATFORM_NAMES: Record<Platform, string> = { youtube: "YouTube", tiktok: "TikTok", facebook: "Facebook", instagram: "Instagram" };
@@ -268,6 +268,7 @@ const SECTIONS = [
   { id: "scene-art", label: "AI features" },
   { id: "appearance", label: "Appearance" },
   { id: "fonts", label: "Caption fonts" },
+  { id: "voices", label: "Voices" },
   { id: "storage", label: "Storage" },
   { id: "cleanup", label: "Clean up" },
   { id: "about", label: "About & updates" },
@@ -492,6 +493,130 @@ function FontRows() {
           )}
         </SettingRow>
       ))}
+    </>
+  );
+}
+
+/* ---------- Your voices (Audio8: your recordings, cloned) ---------- */
+
+// what to read for a voice recording, in each channel's delivery (profiles.py voice_defaults): ~15 s spoken, with
+// short and long sentences, a question, numbers and a pause, so the clone hears the voice's whole range
+// `en` is what you read and record (Audio8 speaks English only); `km` is its meaning in Khmer, to read it with feeling
+const SAMPLE_SCRIPTS: Record<string, { en: string; km: string }> = {
+  "": {
+    en: "Here's something most people never notice. Every year, about 3,000 new species are discovered. Some are tiny. Some are hiding in plain sight. So why did it take us this long to find them?",
+    km: "នេះជារឿងដែលមនុស្សភាគច្រើនមិនដែលកត់សម្គាល់។ ជារៀងរាល់ឆ្នាំ ប្រភេទសត្វថ្មីប្រមាណ ៣០០០ ត្រូវបានរកឃើញ។ ខ្លះតូចណាស់។ ខ្លះលាក់ខ្លួននៅចំពីមុខភ្នែកយើង។ ដូច្នេះ ហេតុអ្វីបានជាយើងចំណាយពេលយូរម្ល៉េះ ទម្រាំរកពួកវាឃើញ?",
+  },
+  wildlife_facts: {
+    en: "This frog breaks its own bones. On purpose! It grows up to 13 centimetres and looks totally harmless. But grab it, and claws snap out through its skin. Wait, how does that even work?",
+    km: "កង្កែបនេះបំបាក់ឆ្អឹងខ្លួនឯង។ ដោយចេតនា! វាធំបានដល់ ១៣ សង់ទីម៉ែត្រ ហើយមើលទៅគ្មានគ្រោះថ្នាក់អ្វីសោះ។ ប៉ុន្តែបើចាប់វា ក្រចកនឹងផុសចេញទម្លុះស្បែករបស់វា។ ចាំបន្តិច តើវាធ្វើបែបនោះបានយ៉ាងដូចម្តេច?",
+  },
+  hidden_history_files: {
+    en: "In 1932, a small team set out across the desert with one map and a handful of records. What they found didn't match the official story. The dates were wrong. And the question nobody wanted to ask was simple: who changed them?",
+    km: "នៅឆ្នាំ ១៩៣២ ក្រុមតូចមួយបានធ្វើដំណើរឆ្លងកាត់វាលខ្សាច់ ដោយមានផែនទីតែមួយ និងឯកសារកំណត់ត្រាបន្តិចបន្តួច។ អ្វីដែលពួកគេរកឃើញ មិនត្រូវគ្នានឹងរឿងរ៉ាវផ្លូវការទេ។ កាលបរិច្ឆេទខុស។ ហើយសំណួរដែលគ្មាននរណាចង់សួរ គឺសាមញ្ញ៖ តើនរណាជាអ្នកកែប្រែវា?",
+  },
+};
+const sampleOf = (channel: string) => SAMPLE_SCRIPTS[channel] ?? SAMPLE_SCRIPTS[""];
+const sampleScript = (channel: string) => sampleOf(channel).en;
+
+function VoiceRows() {
+  const toast = useToast();
+  const [state, setState] = useState<{ installed: boolean; voices: Audio8Voice[] } | null>(null);
+  const [channels, setChannels] = useState<ChannelProfile[]>([]);
+  const [error, setError] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [name, setName] = useState("");
+  const [transcript, setTranscript] = useState("");
+  const [channel, setChannel] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = () => api.audio8Voices().then(setState).catch((e) => setError((e as Error).message));
+  useEffect(() => {
+    void load();
+    api.profiles().then(setChannels, () => setChannels([]));
+  }, []);
+  if (!state) return <p className={`m-0 p-4 text-base ${error ? "text-danger" : "text-ink-soft"}`}>{error || "Checking voices…"}</p>;
+  if (!state.installed)
+    return <p className="m-0 p-4 text-base text-ink-soft">Audio8 isn&apos;t installed on this computer. Run <code>scripts/install_audio8.ps1</code>, then reopen Settings.</p>;
+  const channelName = (id: string) => channels.find((c) => c.id === id)?.display_name ?? id;
+
+  async function add(e: React.FormEvent) {
+    e.preventDefault();
+    if (!file) return;
+    setBusy(true);
+    try {
+      const v = await api.addAudio8Voice(file, name, transcript, channel);
+      toast(`Added ${v.name}. Pick it as the voice in any English project.`, "success");
+      setFile(null);
+      setName("");
+      setTranscript("");
+      setChannel("");
+      await load();
+    } catch (err) {
+      toast((err as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      {state.voices.map((v) => (
+        <SettingRow key={v.id} title={v.name} hint={`${v.seconds} s recording${v.channel ? ` · ★ recommended for ${channelName(v.channel)}` : ""}`}
+          extra={<span className="text-sm text-ink-soft italic">“{v.transcript}”</span>}>
+          <div className="flex items-center gap-1">
+            <audio controls preload="none" src={`${API_BASE}/api/voices/audio8/${encodeURIComponent(v.id)}.wav`} className="h-8 w-48" />
+            <IconButton label={`Delete ${v.name}`} tone="danger" onClick={async () => {
+              await api.deleteAudio8Voice(v.id).catch((err) => toast((err as Error).message, "error"));
+              await load();
+            }}>
+              <Trash2 className="size-4" />
+            </IconButton>
+          </div>
+        </SettingRow>
+      ))}
+      <form onSubmit={add} className="grid gap-3 px-4 py-3.5">
+        <span className="text-md font-semibold">Add a voice</span>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1 text-sm">
+            Name
+            <input className="field-input" required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. History narrator" />
+          </label>
+          <label className="grid gap-1 text-sm">
+            Recommended for
+            <select className="field-input" value={channel} onChange={(e) => setChannel(e.target.value)}>
+              <option value="">No channel</option>
+              {channels.map((c) => <option key={c.id} value={c.id}>{c.display_name}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="grid gap-1.5 rounded-md border border-line bg-ink/[0.03] p-3 text-sm">
+          <span className="font-semibold">Read this aloud and record it ({channel ? `in ${channelName(channel)}'s style` : "your normal narrating voice"}, about 15 s)</span>
+          <p className="m-0 text-md leading-relaxed">{sampleScript(channel)}</p>
+          <p lang="km" className="m-0 border-l-2 border-line pl-2 text-sm leading-relaxed text-ink-soft">
+            <span className="font-semibold">ន័យជាភាសាខ្មែរ (កុំអានឮៗ៖ ថតតែភាសាអង់គ្លេសខាងលើ)</span>
+            <br />
+            {sampleOf(channel).km}
+          </p>
+          <span className="text-xs text-ink-soft">
+            Mixed sentence lengths, a question, numbers and a pause give Audio8 your whole range. Speak at the pace you want
+            your videos read, a hand&apos;s width from the mic, no music or echo.
+          </span>
+          <div>
+            <Button type="button" size="sm" onClick={() => setTranscript(sampleScript(channel))}>Use this as the transcript</Button>
+          </div>
+        </div>
+        <label className="grid gap-1 text-sm">
+          Recording (3-30 s: one person, a quiet room, the way you want every script read)
+          <input type="file" required accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        </label>
+        <label className="grid gap-1 text-sm">
+          Exactly what you say in it
+          <textarea className="field-input" required minLength={10} rows={2} value={transcript} onChange={(e) => setTranscript(e.target.value)} />
+        </label>
+        <div>
+          <Button type="submit" variant="primary" size="sm" loading={busy} disabled={!file} icon={<Plus className="size-3.5" />}>Add voice</Button>
+        </div>
+      </form>
     </>
   );
 }
@@ -1589,6 +1714,9 @@ export function Settings({ onKeysChanged }: { onKeysChanged: () => void }) {
           </Section>
           <Section id="fonts" title="Caption fonts" intro="The fonts your channels' captions and headlines use. A font this computer doesn't have is replaced by a plain one in your videos until you download it.">
             <FontRows />
+          </Section>
+          <Section id="voices" title="Your voices (Audio8)" intro="Record yourself for 5-15 seconds and Audio8 reads every script in your voice, on this computer's GPU. Mark a voice for a channel and it becomes that channel's ★ recommended voice. English only.">
+            <VoiceRows />
           </Section>
           <Section id="storage" title="Storage" intro="Where your library is kept. Changing a folder moves the files there.">
             <Storage />

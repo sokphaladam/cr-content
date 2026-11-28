@@ -1,9 +1,10 @@
 "use client";
 
-import { Pause, Play, RotateCcw } from "lucide-react";
+import { Pause, Play, RotateCcw, SquareDashed } from "lucide-react";
+import { useSafeZone } from "@/lib/appearance";
 import { LiveGraphic, liveProps, useLiveGraphics } from "./LiveGraphic";
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { API_BASE, api, DEFAULT_CAPTIONS, fileUrl, keyword, type CaptionStyle, type ChannelProfile, type Clip, type Lang, type Look, type Options, type Scene, type TextOverlay, type TrackName, type TrackState } from "@/lib/api";
+import { API_BASE, api, DEFAULT_CAPTIONS, TRANSITIONS, fileUrl, keyword, type CaptionStyle, type ChannelProfile, type Clip, type Lang, type Look, type Options, type Scene, type TextOverlay, type TrackName, type TrackState } from "@/lib/api";
 import { audible, trackOf } from "@/lib/clips";
 import type { GraphicStill } from "@/lib/api";
 import { loadCaptionFonts } from "@/lib/captionFonts";
@@ -272,6 +273,7 @@ function usePacing(segments: Segment[], motion: string): Pace[] {
 /** The frame at the playhead, drawn like the render. With `edit`, captions, headline and text can be dragged. */
 export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; lang: Lang; edit?: FrameEdits }) {
   const frame = useRef<HTMLDivElement>(null);
+  const [safe] = useSafeZone();
   const stills = useGraphicStills(edit?.clips ?? [], lang, { ...DEFAULT_CAPTIONS, ...edit?.captions });
   const live = useLiveGraphics(edit?.clips ?? [], lang, houseOf({ ...DEFAULT_CAPTIONS, ...edit?.captions }));
   const { segments, pos, playing } = timeline;
@@ -292,12 +294,15 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
   const brollK = (scene.broll ?? []).findIndex((b) => offset >= b.at && offset < b.at + b.duration);
   const broll = brollK >= 0 ? scene.broll![brollK] : undefined;
   const sel = edit?.selected?.uid === scene.uid ? edit.selected : null;
+  const cutLook = cutStyle(segments, pos.i, offset, seg.length);
   const texts = (scene.texts ?? []).map((t, k) => ({ t, k })).filter(({ t }) => t.text.trim() && offset >= t.at && offset < t.at + t.duration);
   const moveText = (k: number) => (x: number, y: number) =>
     edit?.patchScene(scene.uid, (s) => ({ texts: (s.texts ?? []).map((t, j) => (j === k ? { ...t, x, y } : t)) }));
 
   return (
     <div ref={frame} className="absolute inset-0">
+      {/* the picture (footage and B-roll) as one layer, so a styled cut can draw over it like the render's */}
+      <div className="absolute inset-0" style={cutLook}>
       {seg.footage || scene.layout === "split" ? (
         <div className="absolute inset-0" style={edit?.look ? { filter: LOOK_CSS[edit.look] } : undefined}>
           <Footage seg={seg} offset={offset} playing={playing} look={edit?.look} pace={pace[seg.index]} measured={edit?.motion === "measured"} />
@@ -319,6 +324,7 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
           )}
         </div>
       )}
+      </div>
       {/* graphics sit on the picture, under the headline, texts and captions: the render burns those in after */}
       {!trackOf(edit?.tracks, "graphics").hidden &&
         (edit?.clips ?? [])
@@ -455,11 +461,54 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
           </p>
         </Draggable>
       )}
+      {edit && safe && <SafeZone />}
       {counted.length > 0 && (
         <span className="pointer-events-none absolute top-[3.5cqw] right-[4cqw] rounded-full bg-black/55 px-[2.2cqw] py-[0.8cqw] text-[3.4cqw] font-semibold">
           {counted.indexOf(seg) + 1 || "–"} / {counted.length}
         </span>
       )}
+    </div>
+  );
+}
+
+/** The picture's look at `offset` into segment `i` if a styled cut is running there (shorts/edit.py _cut): the cut
+ *  into this scene, or, for dip and blur (eased both sides), the next scene's cut just ahead. */
+function cutStyle(segments: Segment[], i: number, offset: number, length: number): CSSProperties | undefined {
+  const at = (k: number) => TRANSITIONS.find((t) => t.value === segments[k]?.scene.transition);
+  const into = i > 0 ? at(i) : undefined;
+  const next = at(i + 1);
+  let kind = "", d = 0; // signed distance from the cut
+  if (into && offset < into.around) [kind, d] = [into.value, offset / into.around];
+  else if (next && (next.value === "dip" || next.value === "blur") && length - offset < next.around) [kind, d] = [next.value, (offset - length) / next.around];
+  const k = 1 - Math.abs(d);
+  if (kind === "flash") return { filter: `brightness(${1 + 0.55 * k})` };
+  if (kind === "dip") return { filter: `brightness(${1 - k})` };
+  if (kind === "blur") return { filter: `blur(${(28 / 1080) * 100 * k}cqw)` };
+  if (kind === "glitch") return { filter: "hue-rotate(40deg) saturate(2) contrast(1.3)" };
+  return undefined;
+}
+
+// the edges a Short's text stays inside (crcontent/highlights/covers.py SAFE): the apps draw over the rest
+const SAFE = { left: 0.055, right: 0.85, top: 0.08, bottom: 0.8 };
+
+/** Guides over the preview: shaded where YouTube / TikTok draw their header, buttons and caption. */
+function SafeZone() {
+  const shade = "absolute bg-danger/25";
+  const pct = (f: number) => `${f * 100}%`;
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0">
+      <div className={`${shade} inset-x-0 top-0`} style={{ height: pct(SAFE.top) }} />
+      <div className={`${shade} inset-x-0 bottom-0`} style={{ height: pct(1 - SAFE.bottom) }} />
+      <div className={`${shade} left-0`} style={{ top: pct(SAFE.top), bottom: pct(1 - SAFE.bottom), width: pct(SAFE.left) }} />
+      <div className={`${shade} right-0`} style={{ top: pct(SAFE.top), bottom: pct(1 - SAFE.bottom), width: pct(1 - SAFE.right) }} />
+      <div className="absolute border-2 border-dashed border-white/80"
+        style={{ left: pct(SAFE.left), right: pct(1 - SAFE.right), top: pct(SAFE.top), bottom: pct(1 - SAFE.bottom) }} />
+      <span className="absolute left-1/2 -translate-x-1/2 text-[2.6cqw] font-semibold text-white/90" style={{ bottom: pct((1 - SAFE.bottom) / 2) }}>
+        Title, caption and music line
+      </span>
+      <span className="absolute right-[1cqw] text-[2.4cqw] font-semibold text-white/90 [writing-mode:vertical-rl]" style={{ top: pct(0.45) }}>
+        Like · comment · share
+      </span>
     </div>
   );
 }
@@ -619,6 +668,7 @@ export function LiveControls({ timeline, music, edit }: { timeline: DraftTimelin
   const { setVoiceVolume } = timeline;
   useEffect(() => setVoiceVolume(voiceLevel), [setVoiceVolume, voiceLevel]);
   const { playing, now, total, loading, pending, error } = timeline;
+  const [safe, setSafe] = useSafeZone();
   return (
     <div className="grid gap-2">
       <div className="flex items-center gap-2">
@@ -644,6 +694,12 @@ export function LiveControls({ timeline, music, edit }: { timeline: DraftTimelin
         <span className="shrink-0 font-mono text-xs text-ink-soft tabular-nums">
           {clock(now)} / {clock(total)}
         </span>
+        {edit && (
+          <IconButton label={safe ? "Hide the safe zone" : "Show the safe zone (where the apps draw over the video)"} aria-pressed={safe} onClick={() => setSafe(!safe)}
+            className={safe ? "text-caption" : ""}>
+            <SquareDashed className="size-4" />
+          </IconButton>
+        )}
       </div>
       {error ? (
         <p role="alert" className="m-0 flex items-center gap-2 text-sm text-danger">

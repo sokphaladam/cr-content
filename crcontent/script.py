@@ -80,6 +80,8 @@ class Scene(BaseModel):
     # the creator's choice (it never does), "" = not calm
     calm: Literal["", "auto", "on", "off"] = ""
     calm_note: str = ""  # why (the Edit Director's reason)
+    # how the cut INTO this scene looks (shorts/edit.py TRANSITIONS); "" = a hard cut. Ignored on the first scene
+    transition: Literal["", "cut", "flash", "dip", "glitch", "blur"] = ""
 
     @model_validator(mode="after")
     def _keywords(self) -> "Scene":

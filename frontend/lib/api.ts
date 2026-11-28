@@ -50,6 +50,15 @@ export interface HistoryGate {
   approved: { key: string; title: string; note: string; at: string }[];
   trace?: HistoryTrace; // claims -> sources, shots -> material
 }
+/** One of your recordings, read in by Audio8 (crcontent/audio8.py). */
+export interface Audio8Voice {
+  id: string; // "en-US-<Name>-Audio8": a voice id like the others
+  name: string;
+  transcript: string;
+  channel: string; // the channel profile it's recommended for ("" = none)
+  seconds: number;
+}
+
 /** A channel's editorial defaults for a new Script-to-Video project (crcontent/profiles.py). */
 export interface ChannelProfile {
   id: string;
@@ -224,6 +233,7 @@ export interface Scene {
   // calm: no automatic hits or flash, slower re-framing ("auto" = the Edit Director's, "on"/"off" = yours)
   calm?: "" | "auto" | "on" | "off";
   calm_note?: string;
+  transition?: SceneTransition; // how the cut into this scene looks; "" = a hard cut (ignored on the first scene)
 }
 
 /** One of the Edit Director's proposals (crcontent/edit_director.py): nothing changes until it's applied. */
@@ -253,6 +263,15 @@ export const ART_STYLES: { value: ArtStyle; label: string; hint: string }[] = [
 /** How a scene's hits look (crcontent/pacing.py HIT_STYLES). */
 export type HitStyle = "punch" | "soft" | "flash" | "shake" | "glitch" | "shockwave" | "none";
 export type Motion = "push_in" | "pull_out" | "pan_left" | "pan_right" | "tilt_up" | "tilt_down" | "orbit_3d" | "dolly_3d" | "rise_3d" | "still" | "breathe";
+// the cut styles a Short can use (crcontent/shorts/edit.py TRANSITIONS), with how long each runs around the cut (s)
+export type SceneTransition = "" | "cut" | "flash" | "dip" | "glitch" | "blur";
+export const TRANSITIONS: { value: Exclude<SceneTransition, "">; label: string; around: number }[] = [
+  { value: "cut", label: "Cut", around: 0 },
+  { value: "flash", label: "Flash", around: 0.09 },
+  { value: "dip", label: "Dip", around: 0.1 },
+  { value: "glitch", label: "Glitch", around: 0.12 },
+  { value: "blur", label: "Blur", around: 0.07 },
+];
 export type Effect = "glow" | "light_leak" | "dust" | "snow" | "embers" | "sparkles" | "petals" | "bokeh" | "rain" | "neon_glow" | "speed_lines" | "chromatic" | "grain" | "vignette" | "flash";
 /** Effects you pick per scene; bloom, grain and vignette come with the art style. */
 export const MOOD_EFFECTS: Effect[] = ["dust", "snow", "embers", "sparkles", "petals", "speed_lines", "light_leak", "flash"];
@@ -1581,6 +1600,16 @@ export const api = {
     form.append("file", file);
     return request<MediaInfo>("/api/upload", { method: "POST", body: form, timeout: 0 });
   },
+  audio8Voices: () => request<{ installed: boolean; voices: Audio8Voice[] }>("/api/voices/audio8"),
+  addAudio8Voice: (file: File, name: string, transcript: string, channel: string) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("name", name);
+    form.append("transcript", transcript);
+    form.append("channel", channel);
+    return request<Audio8Voice>("/api/voices/audio8", { method: "POST", body: form, timeout: 0 });
+  },
+  deleteAudio8Voice: (id: string) => request<{ ok: boolean }>(`/api/voices/audio8/${encodeURIComponent(id)}`, { method: "DELETE" }),
   campaigns: () => request<CampaignSummary[]>("/api/campaigns"),
   campaign: (id: string) => request<Campaign>(`/api/campaigns/${id}`),
   readCampaign: (body: { text: string; url: string }) => request<Campaign>("/api/campaigns", { method: "POST", json: body, timeout: 0 }),
@@ -1923,7 +1952,7 @@ export const api = {
   /** Returns an mp3 blob for the voice preview. */
   /** Each scene's voiceover with word timings (null for silent scenes); `pad` = silence after each scene. */
   voiceover: (scenes: string[], voice: string, rate: string) =>
-    request<{ pad: number; scenes: (SceneVoice | null)[] }>("/api/voiceover", { method: "POST", json: { scenes, voice, rate }, timeout: 120_000 }),
+    request<{ pad: number; scenes: (SceneVoice | null)[] }>("/api/voiceover", { method: "POST", json: { scenes, voice, rate }, timeout: 0 }), // an Audio8 voice takes ~1 min a scene on the GPU; the engine bounds each call
   voiceoverUrl: (key: string) => `${API_BASE}/api/voiceover/${key}.mp3`,
   timelineCatalog: () => request<TimelineCatalog>("/api/timeline/catalog"),
   /** Preview frames of graphics (Remotion stills, cached by the engine); one answer per item, in order. */

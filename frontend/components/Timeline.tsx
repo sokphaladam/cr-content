@@ -1,9 +1,9 @@
 "use client";
 
-import { ChevronDown, ChevronUp, Copy, Eye, EyeOff, Lock, LockOpen, Pause, Play, Plus, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronDown, ChevronUp, Copy, Eye, EyeOff, Keyboard, Lock, LockOpen, Pause, Play, Plus, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { api, fileUrl, type Clip, type TrackName, type TrackState } from "@/lib/api";
-import { duplicateIn, makeClip, moveTo, replace, snap, SNAP_PX, snapTargets, splitAt, trackOf, trimEnd, trimStart } from "@/lib/clips";
+import { duplicateIn, makeClip, moveTo, nudge, pasteAt, replace, snap, SNAP_PX, snapTargets, splitAt, trackOf, trimEnd, trimStart } from "@/lib/clips";
 import { houseProps, templateDefaults } from "@/lib/templates";
 import { soundLength, useCatalog } from "./ClipInspector";
 import { isImagePath } from "@/lib/format";
@@ -24,6 +24,25 @@ type Drag =
   | { kind: "scene"; uid: string; x: number; over: number }
   | { kind: "item"; uid: string; list: "broll" | "texts"; k: number; x: number; at: number; duration: number; edge: boolean; max: number }
   | { kind: "clip"; id: string; mode: "move" | "start" | "end"; x: number; orig: Clip; moved: boolean };
+
+// copied graphics / sounds, kept while the app is open: paste them into this draft or another one
+let clipboard: Clip[] = [];
+
+const SHORTCUTS: [string, string][] = [
+  ["Space or K", "Play / pause"],
+  ["J / L", "Back / forward 1 s"],
+  ["Click", "Select a graphic or sound"],
+  ["Shift or Ctrl + click", "Add or remove it from the selection"],
+  ["Ctrl + A", "Select every graphic and sound"],
+  ["Esc", "Select only the main clip again"],
+  ["Ctrl + C / Ctrl + V", "Copy / paste at the playhead (works across drafts)"],
+  ["Ctrl + D", "Duplicate"],
+  ["S", "Split at the playhead"],
+  ["← / →", "Nudge 0.1 s (Shift: 1 s)"],
+  ["Delete", "Delete the selection"],
+  ["Ctrl + Z / Ctrl + Y", "Undo / redo"],
+  ["?", "Show this list"],
+];
 
 /** Filmstrips and waveforms, fetched once per clip / voiceover. */
 function useCache<T>(keys: string[], load: (key: string) => Promise<T>) {
@@ -155,6 +174,11 @@ export function Timeline({
   ];
   const sel = clips.find((c) => c.id === activeClip) ?? null;
   const selLocked = !sel || trackOf(tracks, sel.track).locked;
+  // more clips selected along with the main one (Shift / Ctrl + click): delete, nudge and copy act on all of them
+  const [picked, setPicked] = useState<string[]>([]);
+  const [showKeys, setShowKeys] = useState(false);
+  const group = clips.filter((c) => c.id === activeClip || picked.includes(c.id));
+  const editable = group.filter((c) => !trackOf(tracks, c.track).locked).map((c) => c.id);
   const doSplit = () => {
     if (sel && !selLocked) setClips((cs) => splitAt(cs, sel.id, now));
   };
@@ -165,7 +189,19 @@ export function Timeline({
     onSelectClip?.(next[next.length - 1].id, false);
   };
   const doDelete = () => {
-    if (sel && !selLocked) setClips((cs) => cs.filter((c) => c.id !== sel.id));
+    if (editable.length) setClips((cs) => cs.filter((c) => !editable.includes(c.id)));
+    setPicked([]);
+  };
+  const doCopy = () => {
+    if (group.length) clipboard = group.map((c) => ({ ...c, props: { ...c.props } }));
+  };
+  const doPaste = () => {
+    const fits = clipboard.filter((c) => !trackOf(tracks, c.track).locked);
+    if (!fits.length) return;
+    const [next, ids] = pasteAt(clips, fits, now);
+    setClips(() => next);
+    onSelectClip?.(ids[0], false);
+    setPicked(ids.slice(1));
   };
   const addClip = (track: Clip["track"]) => {
     if (trackOf(tracks, track).locked) return;
@@ -183,33 +219,53 @@ export function Timeline({
     onSelectClip?.(c.id, false);
   };
   // keys for the selected clip (not while typing): Delete, S splits at the playhead, Ctrl+D duplicates, arrows nudge
-  const keys = useRef({ doSplit, doDuplicate, doDelete, sel, selLocked });
+  const keys = useRef({ doSplit, doDuplicate, doDelete, doCopy, doPaste, sel, selLocked, editable, clips, timeline, open });
   useEffect(() => {
-    keys.current = { doSplit, doDuplicate, doDelete, sel, selLocked };
+    keys.current = { doSplit, doDuplicate, doDelete, doCopy, doPaste, sel, selLocked, editable, clips, timeline, open };
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = keys.current;
       const el = e.target as HTMLElement | null;
-      if (!k.sel || (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)))) return;
-      const c = k.sel;
-      if (e.key === "Delete" || e.key === "Backspace") k.doDelete();
-      else if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey) k.doSplit();
-      else if (e.key.toLowerCase() === "d" && (e.ctrlKey || e.metaKey)) k.doDuplicate();
-      else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !k.selLocked) {
+      if (e.defaultPrevented) return; // the transcript (or another panel) already used this key
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return; // typing
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      // the transport works with nothing selected (not on a focused button, where Space presses it)
+      if ((key === " " && el?.tagName !== "BUTTON" && !el?.getAttribute("role")) || (key === "k" && !mod)) k.timeline.toggle();
+      else if ((key === "j" || key === "l") && !mod) k.timeline.seekTime(Math.max(0, k.timeline.now + (key === "j" ? -1 : 1)));
+      else if (key === "?") setShowKeys((s) => !s);
+      else if (mod && key === "v" && clipboard.length) k.doPaste();
+      else if (mod && key === "a" && k.open && k.clips.length) {
+        onSelectClip?.(k.clips[0].id, false);
+        setPicked(k.clips.slice(1).map((c) => c.id));
+      } else if (!k.sel) return;
+      else if (key === "escape") setPicked([]);
+      else if (e.key === "Delete" || e.key === "Backspace") k.doDelete();
+      else if (key === "s" && !mod) k.doSplit();
+      else if (key === "d" && mod) k.doDuplicate();
+      else if (key === "c" && mod && !window.getSelection()?.toString()) k.doCopy(); // highlighted text copies as usual
+      else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && k.editable.length) {
         const step = (e.shiftKey ? 1 : 0.1) * (e.key === "ArrowLeft" ? -1 : 1);
-        setDraft((d) => ({ ...d, clips: replace(d.clips ?? [], c.id, (x) => [{ ...x, start: Math.max(0, Math.round((x.start + step) * 100) / 100) }]) }));
+        setDraft((d) => ({ ...d, clips: nudge(d.clips ?? [], k.editable, step) }));
       } else return;
       e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setDraft]);
+  }, [setDraft, onSelectClip]);
 
   function beginClip(e: ReactPointerEvent<HTMLElement>, c: Clip, mode: "move" | "start" | "end") {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+      // add to / take out of the selection; no drag
+      if (!activeClip) onSelectClip?.(c.id, false);
+      else if (c.id !== activeClip) setPicked((p) => (p.includes(c.id) ? p.filter((x) => x !== c.id) : [...p, c.id]));
+      return;
+    }
+    if (!picked.includes(c.id)) setPicked([]);
     onSelectClip?.(c.id, false);
     if (trackOf(tracks, c.track).locked) return; // selectable, not editable
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -398,7 +454,27 @@ export function Timeline({
                 </IconButton>
               </div>
             )}
+            {group.length > 1 && <span className="text-sm text-ink-soft">{group.length} clips selected</span>}
             <div className="ml-auto flex items-center gap-1">
+              <div className="relative">
+                <IconButton label="Keyboard shortcuts (?)" aria-expanded={showKeys} onClick={() => setShowKeys((s) => !s)}>
+                  <Keyboard className="size-4" />
+                </IconButton>
+                {showKeys && (
+                  <div role="dialog" aria-label="Keyboard shortcuts" className="absolute right-0 bottom-full z-30 mb-2 w-80 rounded-lg border border-line bg-panel p-3 shadow-lg"
+                    onKeyDown={(e) => e.key === "Escape" && setShowKeys(false)}>
+                    <p className="m-0 mb-2 text-sm font-semibold">Keyboard shortcuts</p>
+                    <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+                      {SHORTCUTS.map(([k, what]) => (
+                        <div key={k} className="contents">
+                          <dt className="font-mono font-semibold whitespace-nowrap">{k}</dt>
+                          <dd className="m-0 text-ink-soft">{what}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                )}
+              </div>
               <IconButton label="Zoom out" onClick={() => setPps((p) => Math.max(10, Math.round(p / 1.5)))}>
                 <ZoomOut className="size-4" />
               </IconButton>
@@ -552,7 +628,7 @@ export function Timeline({
                     {clips
                       .filter((c) => c.track === lane)
                       .map((c) => {
-                        const selected = c.id === activeClip;
+                        const selected = c.id === activeClip || picked.includes(c.id);
                         const main = c.props.text ?? c.props.title ?? c.props.label ?? c.props.shown ?? c.props.place ?? c.props.left_label ?? ([c.props.kind, c.props.source].filter(Boolean).join(": ") || undefined);
                         const label = lane === "sfx" ? cat?.sounds.find((x) => x.name === c.sound)?.label ?? (c.sound || "No sound") : `${cat?.templates[c.template]?.label ?? (c.template || "Graphic")}${main ? ` · ${main}` : ""}`;
                         const wave = lane === "sfx" ? sfxWaves[c.sound] : null;

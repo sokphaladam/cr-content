@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Clip } from "./api.ts";
-import { audible, duplicate, duplicateIn, makeClip, moveTo, newId, replace, snap, snapTargets, split, splitAt, trimEnd, trimStart } from "./clips.ts";
+import { audible, duplicate, duplicateIn, makeClip, moveTo, newId, nudge, pasteAt, replace, snap, snapTargets, split, splitAt, trimEnd, trimStart } from "./clips.ts";
 
 const sound = (over: Partial<Clip> = {}) => makeClip([], "sfx", 2, { sound: "impact", duration: 1, ...over });
 
@@ -81,4 +81,22 @@ test("array-level split and duplicate", () => {
   assert.deepEqual(duplicateIn(halves, "clip-1").map((x) => x.start), [0, 1, 2]);
   const other = makeClip([], "graphics", 2, { id: "g", duration: 5 });
   assert.equal(duplicateIn([c, other], c.id)[2].start, 2); // another lane's clip doesn't count
+});
+
+test("paste keeps the copied spacing at the playhead, with new ids and no director origin", () => {
+  const a = sound({ id: "clip-1", start: 2, origin: "director" });
+  const b = sound({ id: "clip-2", start: 3.5 });
+  const [out, ids] = pasteAt([a, b], [a, b], 10);
+  assert.equal(out.length, 4);
+  assert.deepEqual(ids, ["clip-3", "clip-4"]);
+  assert.deepEqual(out.slice(2).map((c) => c.start), [10, 11.5]);
+  assert.equal(out[2].origin, undefined);
+});
+
+test("nudge moves a group together and stops it at 0 s", () => {
+  const a = sound({ id: "clip-1", start: 0.3 });
+  const b = sound({ id: "clip-2", start: 2 });
+  const c = sound({ id: "clip-3", start: 5 });
+  assert.deepEqual(nudge([a, b, c], ["clip-1", "clip-2"], 1).map((x) => x.start), [1.3, 3, 5]);
+  assert.deepEqual(nudge([a, b, c], ["clip-1", "clip-2"], -1).map((x) => x.start), [0, 1.7, 5]);
 });

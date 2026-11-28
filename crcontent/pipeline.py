@@ -43,6 +43,26 @@ def _existing(media: str) -> Path | None:
     return path if path and path.is_file() else None
 
 
+def _transitions(work: Path, scenes: list, lengths: list[float], log=print) -> None:
+    """The editor's per-scene cut styles (Scene.transition) drawn on work/joined.mp4 around each cut, in place.
+    shorts/edit.cut_filter eases every effect around its cut, so the length and the voice sync don't change."""
+    from .shorts.edit import cut_filter
+
+    cuts, kinds, at = [], [], 0.0
+    for i, (scene, length) in enumerate(zip(scenes, lengths)):
+        if i and scene.transition not in ("", "cut"):
+            cuts.append(at)
+            kinds.append(scene.transition)
+        at += length
+    vf = cut_filter(cuts, kinds)
+    if not vf:
+        return
+    run(["ffmpeg", "-y", "-hide_banner", "-i", "joined.mp4", "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
+         "-crf", "10", "-pix_fmt", "yuv420p", "-c:a", "copy", "joined_cuts.mp4"], cwd=work)
+    (work / "joined_cuts.mp4").replace(work / "joined.mp4")
+    log(f"      {len(cuts)} styled cut{'s' if len(cuts) != 1 else ''}: {', '.join(kinds)}")
+
+
 def pick_music(music: str | None, mood: str = "") -> Path | None:
     """`music`: "none", a file, or None for a random track, preferring those whose file name shares the most words
     with `mood`."""
@@ -2197,6 +2217,7 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
         log(f"      {len(hits)} hits, {len(pacing.sound_times(hits))} with a sound")
     release_gpu()
     concat(clips, work, "joined.mp4")
+    _transitions(work, script.scenes, [length for _, _, length in timed], log)
 
     # 4. Captions (timings are offset by each scene's start in the joined video)
     log("[4/5] Captions")

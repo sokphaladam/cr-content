@@ -23,6 +23,7 @@ SLOW = 0.5  # a slow_motion shot plays at half speed...
 SLOW_MIN_FPS = 48  # ...only from a clip filmed for it: slowed, a 25-30 fps clip stutters
 TAIL = 0.5  # the last cutaway runs past the scene's estimated end, so no gap opens if the voice runs long
 DISSOLVE = 0.4  # seconds a cutaway planned with a cross dissolve fades in over
+PLAN_CUTS = {"dip_to_black": "dip", "whip": "blur"}  # plan transition -> a Short's cut style (Scene.transition)
 SLOW_DISSOLVE = 0.8  # the same for a channel with measured motion (profiles.ChannelProfile.motion)
 # a shot's sound notes -> the sound effects the app can make (sfx.SOUNDS); only clear matches, nothing invented
 SOUND_WORDS = {"impact": ("impact", "hit", "thud", "slam", "boom", "crash", "strike"),
@@ -150,6 +151,10 @@ def short_scenes(plan: DirectorPlan, scenes: list[dict]) -> tuple[list[dict], li
         scene["broll"] = []
         scene["sound"] = _sound_into(plan.shots, first)
         scene["speed"] = speed(first, footage, notes)
+        # the cut into this scene, as the scene before it in the plan leaves (never over the creator's own choice)
+        k = next(j for j, p in enumerate(plan.scenes) if p.id == sid)
+        if k and not scene.get("transition") and plan.scenes[k - 1].transition_out in PLAN_CUTS:
+            scene["transition"] = PLAN_CUTS[plan.scenes[k - 1].transition_out]
         planned = [s for s in plan.shots if s.scene_id == sid]
         basis = round(sum(s.duration_seconds for s in planned), 2)
         for k, (shot, f, at) in enumerate(cut[1:], 1):

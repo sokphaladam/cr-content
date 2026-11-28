@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { api, type ChannelProfile, type Lang, type Options, type VisualStyle } from "@/lib/api";
 import { USE_LABEL, useMonetizableOnly, type MusicUse } from "@/lib/musicLicence";
 import { ResearchPanel } from "./ResearchPanel";
-import { groupVoices, RATES, REGION, trackName, voiceName } from "./Storyboard";
+import { groupVoices, RATES, REGION, trackName, voiceLabel, voiceName } from "./Storyboard";
 import { Button, DropZone, Field, Message, Segmented } from "./ui";
 
 const STYLES: { value: VisualStyle; label: string }[] = [
@@ -20,6 +20,16 @@ const KHMER = /[ក-៿]/g;
 const OFF_BY = 0.25; // the estimate this far from the target gets a note
 
 /** Rough voiceover length (s), the same rule as the engine's director_plan.spoken_seconds. */
+/** A numbered step heading so the form reads top to bottom in the order you fill it. */
+function Step({ n, title }: { n: number; title: string }) {
+  return (
+    <h2 className="m-0 flex items-center gap-2 text-base font-semibold">
+      <span aria-hidden className="grid size-6 place-items-center rounded-full bg-caption text-xs font-bold text-black">{n}</span>
+      {title}
+    </h2>
+  );
+}
+
 function spokenSeconds(text: string) {
   const km = text.match(KHMER)?.length ?? 0;
   return km ? km / 12 : text.split(/\s+/).filter(Boolean).length / 2.6;
@@ -153,6 +163,36 @@ export function ScriptVideoForm({
 
   return (
     <form onSubmit={submit} className="grid gap-5 card p-5 sm:p-6">
+      <Step n={1} title="What you're making" />
+      <div className="grid items-end gap-5 sm:grid-cols-2">
+        <div className="grid gap-1.5">
+          <span className="field-label">Format</span>
+          <Segmented
+            name="script-video-format"
+            value={format}
+            onChange={setFormat}
+            options={[
+              { value: "short", label: "YouTube Short 9:16" },
+              { value: "long", label: "Long video 16:9" },
+            ]}
+          />
+        </div>
+        <div className="grid gap-1.5">
+          <span className="field-label">Language</span>
+          <Segmented
+            name="script-video-lang"
+            value={lang}
+            onChange={setLang}
+            options={[
+              { value: "auto", label: "Auto" },
+              { value: "en", label: "English" },
+              { value: "km", label: "ខ្មែរ", lang: "km" },
+            ]}
+          />
+        </div>
+      </div>
+
+      {profiles.length > 0 && <Step n={2} title="Channel look" />}
       {profiles.length > 0 && (
         <Field label="Channel profile" htmlFor="script-video-profile">
           <select id="script-video-profile" className="field-input" value={profileId} onChange={(e) => pickProfile(e.target.value)}>
@@ -211,6 +251,7 @@ export function ScriptVideoForm({
         </details>
       )}
 
+      <Step n={profiles.length > 0 ? 3 : 2} title="Script" />
       <Field label="Finished script" htmlFor="script-video-text">
         <DropZone
           accept=".txt,.md,.markdown,text/plain,text/markdown"
@@ -237,34 +278,7 @@ export function ScriptVideoForm({
         </p>
       </Field>
 
-      <div className="grid items-end gap-5 sm:grid-cols-2">
-        <div className="grid gap-1.5">
-          <span className="field-label">Format</span>
-          <Segmented
-            name="script-video-format"
-            value={format}
-            onChange={setFormat}
-            options={[
-              { value: "short", label: "YouTube Short 9:16" },
-              { value: "long", label: "Long video 16:9" },
-            ]}
-          />
-        </div>
-        <div className="grid gap-1.5">
-          <span className="field-label">Language</span>
-          <Segmented
-            name="script-video-lang"
-            value={lang}
-            onChange={setLang}
-            options={[
-              { value: "auto", label: "Auto" },
-              { value: "en", label: "English" },
-              { value: "km", label: "ខ្មែរ", lang: "km" },
-            ]}
-          />
-        </div>
-      </div>
-
+      <Step n={profiles.length > 0 ? 4 : 3} title="Voice and music" />
       <div className="grid items-start gap-5 sm:grid-cols-2">
           <Field label="Narration voice" htmlFor="script-video-voice">
             <select id="script-video-voice" className="field-input" value={voices.includes(voice) ? voice : ""} onChange={(e) => setVoice(e.target.value)}>
@@ -273,7 +287,7 @@ export function ScriptVideoForm({
                 <optgroup key={region} label={REGION[region] ?? region}>
                   {list.map((v) => (
                     <option key={v} value={v}>
-                      {voiceName(v)}
+                      {voiceLabel(v, profiles)}
                     </option>
                   ))}
                 </optgroup>
