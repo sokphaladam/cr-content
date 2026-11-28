@@ -16,7 +16,7 @@ from .visuals import IMAGE_EXTS, VIDEO_EXTS
 CACHE = CACHE_DIR / "references"
 _LOCKS: dict[str, threading.Lock] = {}  # one per link: two cuts of a scene fetch the same link at once
 PER_SHOT = 3   # references tried per shot (each one is a download and a Gemini look)
-URL = re.compile(r"https?://[^\s<>\"')\]]+")
+URL = re.compile(r"https?://(?:[^\s<>\"'()\]]|\([^\s<>\"'()\]]*\))+")  # balanced (...) kept: Commons names use them
 NAMED = re.compile(r"^\W*(?:ref(?:erence)?s?|sources?|footage|inspired by|b-?roll)\s*[:\-–]\s*(.+)$", re.I)
 # a heading alone on its line. shortcut: the block runs to the end of the script; if scripts put one mid-way, end it
 # at the next scene label instead
@@ -105,7 +105,12 @@ def record(ref: str, path: Path, log=print) -> None:
     host = urlparse(ref).netloc.lower()
     site = next((s for s in STOCK if host == f"{s}.com" or host.endswith(f".{s}.com")), None)
     try:
-        item = {"source": site, "licence": STOCK[site][1], "page": ref} if site else commons.file_record(ref)
+        if site:
+            item = {"source": site, "licence": STOCK[site][1], "page": ref}
+        elif "noaa.gov" in ref.lower():  # noaa.gov, or its S3 bucket (s3.amazonaws.com/...noaa.gov/...)
+            item = {"source": "noaa", "licence": "Public domain (US government work)", "author": "NOAA", "page": ref}
+        else:
+            item = commons.file_record(ref)
     except (requests.RequestException, ValueError) as e:
         log(f"      ! reference {ref[:60]}: couldn't look up its licence ({type(e).__name__})")
         return

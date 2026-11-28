@@ -178,3 +178,28 @@ def test_a_commons_or_stock_file_link_keeps_its_licence(monkeypatch, tmp_path):
     assert shot_footage.LICENSED.search(rights.STOCK["pexels"][1])
     references.record("https://upload.wikimedia.org/wikipedia/commons/a/ab/A.jpg", pic)
     assert len(asked) == 1  # recorded once, never looked up again
+
+
+def test_links_keep_balanced_brackets_and_filepath_links_get_a_licence(monkeypatch):
+    from crcontent import commons
+
+    link = "https://commons.wikimedia.org/wiki/Special:FilePath/Chopa_(Spondyliosoma_cantharus).jpg"
+    assert [r for _, r in references.extract(f"See ({link}).")] == [link]
+    asked = []
+
+    class R:
+        def json(self):
+            return {"query": {"pages": {"1": {"imageinfo": [{"extmetadata": {"LicenseShortName": {"value": "CC BY 4.0"}}}]}}}}
+
+    monkeypatch.setattr(commons.requests, "get", lambda *a, params, **k: asked.append(params["titles"]) or R())
+    assert commons.file_record(link)["licence"] == "CC BY 4.0"
+    assert asked == ["File:Chopa_(Spondyliosoma_cantharus).jpg"]
+
+
+def test_noaa_links_are_recorded_as_public_domain(tmp_path):
+    import json
+
+    clip = tmp_path / "a.jpg"
+    clip.write_bytes(b"x")
+    references.record("https://s3.amazonaws.com/s3-east-testmedia-noaa.woc.noaa.gov/dam/Photos/legacy/pl23_fish9172.jpg", clip)
+    assert json.loads(clip.with_suffix(".json").read_text())["licence"].startswith("Public domain")

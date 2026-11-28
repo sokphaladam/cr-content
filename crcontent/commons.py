@@ -60,7 +60,9 @@ def file_record(url: str) -> dict | None:
 
     u = urlparse(url)
     parts = u.path.split("/")
-    if u.netloc == "commons.wikimedia.org" and u.path.startswith("/wiki/File:"):  # the file's own page
+    if u.netloc == "commons.wikimedia.org" and u.path.startswith("/wiki/Special:FilePath/"):  # redirect to the file
+        name = u.path.removeprefix("/wiki/Special:FilePath/")
+    elif u.netloc == "commons.wikimedia.org" and u.path.startswith("/wiki/File:"):  # the file's own page
         name = u.path.removeprefix("/wiki/File:")
     elif u.netloc == "upload.wikimedia.org" and parts[1:3] == ["wikipedia", "commons"]:
         rest = parts[3:]
@@ -123,7 +125,7 @@ def download(item: dict) -> Path:
 
 
 SITES = {"commons": "Wikimedia Commons", "pexels": "Pexels", "pixabay": "Pixabay", "mixkit": "Mixkit", "unsplash": "Unsplash", "inaturalist": "iNaturalist", "archive": "the Internet Archive", "nasa": "NASA",
-         "met": "The Metropolitan Museum of Art"}
+         "met": "The Metropolitan Museum of Art", "noaa": "NOAA", "marked": "your own record"}
 
 
 def credit(path: Path) -> str:

@@ -436,11 +436,17 @@ def finalize(workdir: Path, video_name: str, ass_name: str, out: Path,
                 "-aq-mode", "3", "-g", str(FPS * 2), "-bf", "2", "-maxrate", MAX_RATE, "-bufsize", BUF_SIZE]
     cmd += ["-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
             "-color_range", "tv",
-            "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-shortest", str(out.resolve())]
-    if progress:
-        run_progress(cmd, duration(workdir / video_name), progress, cwd=workdir)
-    else:
-        run(cmd, cwd=workdir)
+            "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-shortest"]
+    # encode beside the video and swap it in only when done: a failed encode never destroys the last good video
+    tmp = out.resolve().with_name(f"{out.stem}.part{out.suffix}")
+    try:
+        if progress:
+            run_progress([*cmd, str(tmp)], duration(workdir / video_name), progress, cwd=workdir)
+        else:
+            run([*cmd, str(tmp)], cwd=workdir)
+        tmp.replace(out)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def thumbnail(video: Path, at: float, out: Path, workdir: Path, ass_name: str | None = None,

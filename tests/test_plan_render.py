@@ -282,3 +282,26 @@ def test_slow_motion_only_from_a_clip_filmed_for_it(plan, monkeypatch, tmp_path)
     monkeypatch.setattr(video, "duration", lambda p: 10.0)
     video.scene_clip(long[0]["chosen"], 4.0, tmp_path / "o.mp4", (1920, 1080))
     assert calls[0]["speed"] == plan_render.SLOW and calls[0]["broll"][0][4] == 1.0
+
+
+def test_a_failed_final_encode_keeps_the_last_good_video(monkeypatch, tmp_path):
+    from crcontent import render
+
+    monkeypatch.setattr(render, "_with_emoji", lambda workdir, ass: ass)
+    monkeypatch.setattr(render, "_mix_audio", lambda *a: "mix.wav")
+    out = tmp_path / "video.mp4"
+    out.write_bytes(b"good")
+
+    def broken(cmd, cwd=None):
+        Path(cmd[-1]).write_bytes(b"half")
+        raise RuntimeError("encoder died")
+    monkeypatch.setattr(render, "run", broken)
+    try:
+        render.finalize(tmp_path, "picture.mkv", "text.ass", out, None)
+    except RuntimeError:
+        pass
+    assert out.read_bytes() == b"good" and list(tmp_path.glob("*.part.mp4")) == []
+
+    monkeypatch.setattr(render, "run", lambda cmd, cwd=None: Path(cmd[-1]).write_bytes(b"new"))
+    render.finalize(tmp_path, "picture.mkv", "text.ass", out, None)
+    assert out.read_bytes() == b"new" and list(tmp_path.glob("*.part.mp4")) == []

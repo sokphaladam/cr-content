@@ -162,7 +162,9 @@ export function QualityReportView({ report, total, onSelect, onReview, onApply, 
           {onApply && pick.fix && !report.outdated && pick.disposition !== "dismissed" && (
             <div className="flex flex-wrap items-center gap-1.5">
               <Button size="sm" variant="secondary" onClick={() => onApply(pick)}>Apply: {pick.fix.label}</Button>
-              <span className="text-2xs text-ink-soft">Undo (Ctrl+Z) reverts it.</span>
+              <span className="text-2xs text-ink-soft">
+                {pick.fix.licence ? "Only if you know it is: this is saved as the file's licence." : "Undo (Ctrl+Z) reverts it."}
+              </span>
             </div>
           )}
           {fixIn && !pick.fix && (pick.status === "warning" || pick.status === "fail") && (() => {

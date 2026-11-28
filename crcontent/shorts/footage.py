@@ -290,6 +290,7 @@ def _finish(p: Picker, entry: dict, scene, best: dict | None, length: float) -> 
     if best and best["score"] >= match.GENERIC_MAX:
         entry["chosen"] = full(best["_pick"])
         entry["match"] = best["score"]
+        entry["flags"] += quality_flags(entry["chosen"])
         if best["score"] < match.PASS:
             missing = f" (no {', '.join(best['missing'])})" if best["missing"] else ""
             entry["flags"].append(f"needs your own clip: the best stock match is {best['score']}/10{missing} for "
@@ -314,6 +315,18 @@ def full(pick: dict) -> dict:
         return {**pick, "file": str(lf.fetch(pick))}
     except (requests.RequestException, OSError, ValueError, RuntimeError):
         return pick  # the preview stays: a softer picture beats none
+
+
+def quality_flags(chosen: dict) -> list[str]:
+    """A warning when the chosen stock clip, at full quality, is soft, very dark or bright, enlarged a lot, or broken
+    (the Script-to-Video check's FFmpeg measurements). Never on a preview: its size would make every clip look
+    enlarged."""
+    if chosen.get("source") in ("own", *PLACEHOLDERS) or chosen["file"].endswith("-preview.mp4"):
+        return []
+    from ..shot_footage import quality_label, technical
+
+    label, why = quality_label(technical(Path(chosen["file"]), "short"), None, archival=False)
+    return [f"footage quality to review: {'; '.join(why)}"] if label in ("review", "reject") else []
 
 
 def _clean_log(entry: dict) -> None:

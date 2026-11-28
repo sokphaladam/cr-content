@@ -368,3 +368,22 @@ def test_final_inspector_reports_the_footage_findings_from_the_render(tmp_path):
     assert checks[0]["description"].endswith("(recorded when it was rendered)")
     quality.footage_checks(checks := [], tmp_path / "missing")
     assert checks == []
+
+
+def test_mark_public_domain_records_a_licence_and_keeps_an_existing_one(tmp_path, monkeypatch):
+    import json
+
+    import pytest
+    from fastapi import HTTPException
+
+    from crcontent import commons
+    monkeypatch.setattr(qp, "ROOT", tmp_path)
+    (tmp_path / "cache").mkdir()
+    f = tmp_path / "cache" / "x.jpg"
+    f.write_bytes(b"x")
+    qp.mark_public_domain(qp.LicenceRequest(rel="cache/x.jpg"))
+    assert commons.credit(f) == "Photo: unknown author, Public domain, via your own record"
+    f.with_suffix(".json").write_text(json.dumps({"source": "noaa", "licence": "CC BY"}))
+    assert qp.mark_public_domain(qp.LicenceRequest(rel="cache/x.jpg")) == {"licence": "CC BY"}
+    with pytest.raises(HTTPException):
+        qp.mark_public_domain(qp.LicenceRequest(rel="../outside.jpg"))

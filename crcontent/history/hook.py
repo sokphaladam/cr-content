@@ -29,12 +29,13 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z]{4,}", text.lower()) if w not in STOP}
 
 
-def judge(plan, brief=None) -> list[dict]:
-    """[{key, status: pass|warning|fail|not_checked, title, fix}] for the plan's first scene."""
+def judge(plan, brief=None, hook: str | None = None) -> list[dict]:
+    """[{key, status: pass|warning|fail|not_checked, title, fix}] for the plan's first scene. `hook`: its narration as
+    edited now (the editor's script), when it differs from the plan's."""
     if not plan.scenes:
         return []
     scene = plan.scenes[0]
-    hook = scene.narration.strip()
+    hook = (scene.narration if hook is None else hook).strip()
     first = re.split(r"(?<=[.!?])\s+", hook)[0] if hook else ""
     opening = " ".join(hook.split()[:FIRST_WORDS])
     out = []
@@ -49,8 +50,10 @@ def judge(plan, brief=None) -> list[dict]:
     concrete = bool(names(first) or NUMBER.search(first))
     add("concrete", concrete, "The hook names a concrete place, object, person or date",
         "The hook names nothing concrete", "Name the site, artifact, person or year in the first sentence.")
-    add("curiosity", bool(CUES.search(first)), "The hook raises a specific question",
-        "The hook states a fact without raising a question", "Turn it into a gap: what was found, what was missing, why.")
+    # the whole hook: the gap often comes in its second sentence ("...They thought it hid old graves. They were wrong.")
+    add("curiosity", bool(CUES.search(hook)), "The hook raises a specific question",
+        "The hook states a fact without raising a question",
+        "Turn scene 1's line into a gap: a question mark, or what was found, hidden, lost, missing or never explained.")
     add("clarity", bool(names(opening) or NUMBER.search(opening) or CUES.search(opening)),
         "The subject or the question comes in the first two seconds",
         f"The first {FIRST_WORDS} words don't say what this is about", "Move the subject or the question to the very start.")

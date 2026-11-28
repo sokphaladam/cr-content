@@ -280,3 +280,11 @@ def test_script_infers_missing_claim_ids_and_flags_a_flat_hook():
     out = hscript.write(brief, 40, fake)
     assert [s["claim_ids"] for s in out["scenes"]] == [[], ["c1"], ["c2"]]  # matched by repeated words and numbers
     assert any("without raising a question" in w for w in out["warnings"])
+
+
+def test_the_hook_is_judged_on_the_edited_line_and_its_whole_text():
+    plan = directed("In 1963, researchers walked past this hill.")
+    assert status(hook.judge(plan))["curiosity"] == "warning"
+    # an edit in the editor (not yet in the plan) counts, and the gap may come in the second sentence
+    edited = "In 1963, researchers walked past this hill. They never looked under it."
+    assert status(hook.judge(plan, None, edited))["curiosity"] == "pass"

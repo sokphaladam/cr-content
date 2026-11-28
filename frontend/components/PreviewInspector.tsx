@@ -96,7 +96,16 @@ export function ShortsPreviewCheck({ script, draftId, planStamp = "", lang, musi
               return next;
             })
           }
-          onApply={onApply}
+          onApply={async (c) => {
+            if (!c.fix?.licence) return onApply?.(c);
+            try {
+              await api.markPublicDomain(c.fix.licence);
+              toast("Marked as public domain.", "success");
+              await run(fullShown, key); // the warning goes once the check sees the new record
+            } catch (e) {
+              toast((e as Error).message, "error");
+            }
+          }}
           fixIn={fixIn}
           suggest={(c) => api.suggestFix({ script, lang, issue: c })}
           onUseSuggestion={onUseSuggestion}

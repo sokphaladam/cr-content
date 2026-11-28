@@ -867,7 +867,7 @@ In `shot_footage.py` (the Script-to-Video shot matcher, history included):
 - **Test set:** `footage_cases.json` now pins these rules (borderline subject 7 → subject only; a blurry clip stays "good" with quality "review").
 
 Not done:
-- Shorts Mode (`shorts/match.py`, animal-specific) still uses its own three-frame check.
+- Shorts Mode (`shorts/match.py`, animal-specific) still uses its own three-frame check, on purpose: it judges the exact window shown and answers the hook rules (motion, logo, intro, head position). Since 2026-11-28 the chosen stock clip, once downloaded at full quality, gets the FFmpeg technical check (`shorts/footage.quality_flags`): soft, very dark/bright, enlarged over 1.5x or broken adds a "footage quality to review" flag. It never changes which clip is picked.
 - Freeze/black-frame and watermark detection (`Technical.frozen_seconds`, `black_seconds`, `watermark` stay empty).
 - Calibrating thresholds against real hand-reviewed clips (needs the creator's reviewed footage).
 - The whole-frame/blurred-fill alternative for crop-damaged clips is only suggested in the warning; the "fit" layout already exists in the editor.

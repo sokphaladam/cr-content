@@ -1413,8 +1413,8 @@ export interface QualityCheck {
   scene?: number; // preview (Shorts): the scene to open in the editor, 0-based
   shot?: string; // planned footage findings: the Director Plan shot it's about ("shot-003-1")
   // preview (Shorts): a safe one-click change, applied as one undoable edit: caption-style fields, or fields of the
-  // scene's `text`-th non-empty overlay
-  fix?: { label: string; captions?: { y?: number; headline_y?: number }; text?: number; set?: { x?: number; y?: number; at?: number } };
+  // scene's `text`-th non-empty overlay; or `licence`: a media file to record as public domain (saved at once, no undo)
+  fix?: { label: string; captions?: { y?: number; headline_y?: number }; text?: number; set?: { x?: number; y?: number; at?: number }; licence?: string };
   disposition?: Disposition; // render: what you decided about it (kept across re-checks by id)
   reopened?: boolean; // marked fixed, but a later check still found it
 }
@@ -1688,6 +1688,9 @@ export const api = {
   /** AI-written fixes for one pre-render issue: each replaces one field of one kept scene (`scene` is 0-based). */
   suggestFix: (body: { script: VideoScript; lang: Lang; issue: QualityCheck }) =>
     request<FixSuggestion[]>("/api/inspect/preview/short/suggest", { method: "POST", json: body, timeout: 0 }),
+  /** Records a library media file as public domain (its source record), so it has a licence on record. */
+  markPublicDomain: (rel: string) =>
+    request<{ licence: string }>("/api/inspect/preview/public-domain", { method: "POST", json: { rel } }),
   /** Optional AI check: three frames of each scene's footage against its narration (Gemini). */
   footageReview: (body: { script: VideoScript; lengths: number[] }) =>
     request<QualityReport>("/api/inspect/preview/short/footage", { method: "POST", json: body, timeout: 0 }),

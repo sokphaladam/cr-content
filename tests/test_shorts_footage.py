@@ -162,3 +162,19 @@ def test_an_applied_loop_fix_stays_passed(tmp_path, monkeypatch):
     assert preflight._loop(tmp_path, ep, print)["natural"] is True
     (tmp_path / "preflight.json").write_text('{"loop": {"fix": "Something else."}}', encoding="utf-8")
     assert preflight._loop(tmp_path, ep, print)["natural"] is False
+
+
+def test_a_chosen_clip_enlarged_a_lot_is_flagged_for_review(tmp_path):
+    import subprocess
+
+    def clip(name, size):
+        path = tmp_path / name
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=30:duration=1",
+                        "-pix_fmt", "yuv420p", str(path)], check=True)
+        return {"source": "pexels", "kind": "video", "file": str(path)}
+
+    assert footage.quality_flags(clip("sharp.mp4", "1080x1920")) == []
+    small = footage.quality_flags(clip("small.mp4", "270x480"))
+    assert len(small) == 1 and "enlarges it 4.0x" in small[0]
+    assert footage.quality_flags({**clip("x-preview.mp4", "270x480")}) == []  # judged on a preview: no verdict
+    assert footage.quality_flags({"source": "card", "kind": "image", "file": "card.png"}) == []

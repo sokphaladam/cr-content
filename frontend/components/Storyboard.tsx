@@ -212,6 +212,8 @@ function toScript(d: Draft): VideoScript {
       calm: s.calm, // the render paces calm scenes; the Edit Director leaves "on"/"off" alone
       calm_note: s.calm_note,
       hit_style: s.hit_style, // the effect picker's choices
+      impacts: s.impacts, // the preview already hits on these words; the render must too
+      sound: s.sound, // the Director Plan's sound on the cut into the scene
       speed: s.speed,
     })),
     caption: d.caption.trim(),

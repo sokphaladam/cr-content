@@ -147,9 +147,11 @@ def rights_checks(checks: list, script: VideoScript, music: str) -> None:
                 own += 1
             elif not (a.source and a.license):
                 unknown.append(n)
-                _scene(_check(checks, f"rights.media.{rel}", "rights", "warning", f"Scene {n}: no licence on record for {Path(rel).name}",
-                              "The app doesn't know where this file came from.", "medium",
-                              "Use footage from the app's search or your uploads, or note its source in the rights checklist after rendering."), n - 1)
+                _fix(_scene(_check(checks, f"rights.media.{rel}", "rights", "warning", f"Scene {n}: no licence on record for {Path(rel).name}",
+                                   "The app doesn't know where this file came from.", "medium",
+                                   "Use footage from the app's search or your uploads, mark it public domain if you know it is, "
+                                   "or note its source in the rights checklist after rendering."), n - 1),
+                     "Mark as public domain", licence=rel)
     if seen and not unknown:
         stock = len(seen) - own
         _check(checks, "rights.media", "rights", "pass", "Every media file's source is known",
@@ -361,16 +363,19 @@ def label_methods(checks: list) -> None:
                        else "inferred" if d.startswith("plan.") else "heuristic" if d.startswith(rules) else "measured")
 
 
-def history_hook_checks(checks: list, plan, research=None) -> None:
-    """A history project's hook, judged by history rules (history/hook.py), never by the wildlife hook judge."""
+def history_hook_checks(checks: list, plan, research=None, first: str | None = None) -> None:
+    """A history project's hook, judged by history rules (history/hook.py), never by the wildlife hook judge.
+    `first`: scene 1's narration as edited now, so an edit clears the finding without re-planning."""
     from .ai_director import is_history
     from .history import hook
 
     if not is_history(plan):
         return
-    for f in hook.judge(plan, research):
-        _check(checks, f"history.hook.{f['key']}", "storytelling", f["status"], f["title"], "",
-               "medium" if f["status"] == "fail" else "low", f["fix"])
+    for f in hook.judge(plan, research, first):
+        item = _check(checks, f"history.hook.{f['key']}", "storytelling", f["status"], f["title"], "",
+                      "medium" if f["status"] == "fail" else "low", f["fix"])
+        if f["status"] in ("warning", "fail"):
+            _scene(item, 0)
     history_footage_checks(checks, plan)
 
 
@@ -423,7 +428,7 @@ def plan_footage_checks(checks: list, plan, scenes: list, starts: list[float] = 
 
         scores = f"subject {f.subject_score}/10, action {f.action_score}/10" if f.action_score is not None else ""
         if shot.evidence == "exact_action" and shot.action and f.match in ("subject_only", "weak", "unchecked"):
-            flag("action", f"Scene {i + 1}: the footage doesn't show that {shot.action}",
+            flag("action", f"Scene {i + 1}: the footage doesn't show that {shot.action[:1].lower() + shot.action[1:]}",
                  f"{shot.id} must show the action the narration states; its clip is {f.match.replace('_', ' ')}"
                  + (f" ({scores})" if scores else "") + (f". Seen: {f.explanation}" if f.explanation else "."), "high",
                  "Find a clip of the action, mark the shot as supporting footage, or reword the line.")
@@ -621,7 +626,7 @@ def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[floa
     elif first:
         _check(checks, "story.hook", "storytelling", "pass", "Opens without a warm-up phrase")
     if plan is not None:
-        history_hook_checks(checks, plan, research)
+        history_hook_checks(checks, plan, research, first)
     last = scenes[-1].narration.strip()
     if last and TERMINAL.search(last):
         _check(checks, "story.loop", "storytelling", "pass", "Ends on a complete sentence",
@@ -864,6 +869,35 @@ Reels, TikTok) before it is rendered. Give exactly one item per aspect:
 ok = true when it works. title: one short line. note: one or two sentences, specific to this script, phrased as advice
 ("consider...", "possible pacing issue..."). Never predict views, retention or virality, and never promise an edit will
 improve them. Write in English; quote the script in its own language."""
+
+
+class LicenceRequest(BaseModel):
+    rel: str
+
+
+@router.post("/api/inspect/preview/public-domain")
+def mark_public_domain(req: LicenceRequest):
+    """You say a media file is public domain: its source record (the .json beside it, read by commons.credit and the
+    rights checks) gets that licence. A record that already names a licence is left alone."""
+    from fastapi import HTTPException
+
+    from .visuals import VIDEO_EXTS
+
+    f = _library_file(req.rel)
+    if not f or not f.is_file():
+        raise HTTPException(404, "That file isn't in the library.")
+    meta = f.with_suffix(".json")
+    try:
+        item = json.loads(meta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        item = {}
+    if not isinstance(item, dict):
+        item = {}
+    if not item.get("licence"):
+        item.update(source=item.get("source") or "marked", licence="Public domain",
+                    kind="video" if f.suffix.lower() in VIDEO_EXTS else "photo")
+        meta.write_text(json.dumps(item, ensure_ascii=False), encoding="utf-8")
+    return {"licence": item["licence"]}
 
 
 class StoryRequest(BaseModel):
