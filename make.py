@@ -22,6 +22,7 @@ Examples:
   python make.py --shorts plan.xlsx --eps 1                  (Shorts Mode: stops at the pre-flight report)
   python make.py --approve output/<short job>                (render an approved Short)
   python make.py --shorts-analytics "Table data.csv" --plan plan.xlsx   (which hooks keep viewers)
+  python make.py --doc-shorts scripts/ocean.md --link https://youtu.be/...   (one Short draft per chapter -> .xlsx)
 """
 import argparse
 import sys
@@ -84,7 +85,18 @@ def main() -> int:
     p.add_argument("--shorts-analytics", type=Path, metavar="CSV",
                    help="import a YouTube Studio 'Content' export and summarise which hook styles keep viewers")
     p.add_argument("--plan", type=Path, metavar="XLSX", help="with --shorts-analytics: the plan to match videos to")
+    p.add_argument("--doc-shorts", type=Path, metavar="MD",
+                   help="write a Shorts Mode plan (<script>-shorts.xlsx) with one Short draft per chapter of a Script "
+                        "to Video script, each with its own hook and loop (see crcontent/longform/to_shorts.py)")
+    p.add_argument("--link", default="", help="with --doc-shorts: the documentary's URL for the pinned comment")
     args = p.parse_args()
+
+    if args.doc_shorts:
+        from crcontent.config import ROOT
+        load_dotenv(ROOT / ".env")  # the app's keys live in the data folder
+        from crcontent.longform.to_shorts import write_shorts
+        write_shorts(args.doc_shorts, link=args.link)
+        return 0
 
     if args.shorts or args.shorts_analytics or (args.approve and _is_short(args.approve)):
         from crcontent.config import ROOT

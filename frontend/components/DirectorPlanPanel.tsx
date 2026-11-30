@@ -897,8 +897,9 @@ function FootageView({ shot, onPick, onSearch }: { shot: PlanShot; onPick: (i: n
   );
 }
 
-const DIMS: { key: "hook_style" | "length" | "animal"; label: string }[] = [
+const DIMS: { key: "hook_style" | "theme" | "length" | "animal"; label: string }[] = [
   { key: "hook_style", label: "Hook style" },
+  { key: "theme", label: "Theme" },
   { key: "length", label: "Length" },
   { key: "animal", label: "Subject" },
 ];
@@ -943,7 +944,7 @@ function ChannelNumbers() {
       </p>
       {data?.summary &&
         DIMS.map(({ key, label }) =>
-          data.summary![key].length ? (
+          data.summary![key]?.length ? (
             <table key={key} className="w-full text-xs tabular-nums">
               <thead>
                 <tr className="text-left text-ink-soft">

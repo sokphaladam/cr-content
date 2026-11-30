@@ -46,9 +46,70 @@ def loop_line(ep, loop: dict) -> dict:
     return {"check": "loop line", "ok": loop["natural"], "detail": detail}
 
 
-def checks(ep, tl, voices, entries: list[dict], cfg: dict, loop: dict) -> list[dict]:
+WORD = re.compile(r"[\w']+")
+
+
+def echoed_beats(scenes) -> list[int]:
+    """Beats whose on-screen text only repeats words the voiceover already says (no number, twist or question added)."""
+    def words(s: str) -> set[str]:
+        return {w for w in WORD.findall(s.lower()) if len(w) > 2 or w.isdigit()}
+    out = []
+    for s in scenes:
+        shown = words(s.text)
+        if shown and "?" not in s.text and shown <= words(s.voiceover):
+            out.append(s.n)
+    return out
+
+
+def text_adds(ep) -> dict:
+    """On-screen text has to add something the voiceover doesn't say, or it's just a subtitle."""
+    echo = echoed_beats(ep.script.scenes)
+    return {"check": "on-screen text", "ok": not echo,
+            "detail": (f"beat(s) {', '.join(map(str, echo))}: the on-screen text only repeats the voiceover; show a "
+                       "number, a twist or a question instead" if echo else
+                       "every on-screen text adds something the voiceover doesn't say")}
+
+
+SIMILAR = 0.5  # word overlap (Jaccard) of two Shorts' voiceovers that reads as the same script reworded
+
+
+def _vo_words(scenes) -> set[str]:
+    return {w for s in scenes for w in WORD.findall(str(s.get("voiceover", "")).lower()) if len(w) > 3}
+
+
+def similar_scripts(ep, output: Path) -> list[tuple[str, float]]:
+    """Other Shorts in `output` whose voiceover reuses most of this one's words (YouTube's repetitive-content risk)."""
+    mine = _vo_words([{"voiceover": s.voiceover} for s in ep.script.scenes])
+    out = []
+    for f in output.glob("*/episode.json") if mine and output.is_dir() else []:
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            other = data["script"]
+        except (OSError, ValueError, KeyError):
+            continue
+        if other.get("slug") == ep.script.slug:
+            continue  # another version of this same episode
+        theirs = _vo_words(other.get("scenes", []))
+        score = len(mine & theirs) / len(mine | theirs) if theirs else 0.0
+        if score >= SIMILAR:
+            out.append((data.get("title") or f.parent.name, round(score, 2)))
+    return sorted(out, key=lambda x: -x[1])
+
+
+def fresh_script(ep, output: Path) -> dict:
+    hits = similar_scripts(ep, output)
+    return {"check": "fresh script", "ok": not hits,
+            "detail": ("reads like " + "; ".join(f"\"{t}\" ({s:.0%} same words)" for t, s in hits[:3]) +
+                       ": rewrite the angle, or it may count as repetitive content" if hits else
+                       "no other Short's voiceover is close to this one")}
+
+
+def checks(ep, tl, voices, entries: list[dict], cfg: dict, loop: dict, output: Path | None = None) -> list[dict]:
     out = timing.checks(ep.script, tl, voices, cfg)
     out.append(loop_line(ep, loop))
+    out.append(text_adds(ep))
+    if output is not None:
+        out.append(fresh_script(ep, output))
     hook = entries[0]
     looped = hook["chosen"]["source"] not in PLACEHOLDERS
     out.append({"check": "loop shot", "ok": looped,
@@ -815,7 +876,7 @@ def write(job: Path, ep, tl, voices, entries: list[dict], cfg: dict, media: Path
     if report["loop"].get("fix"):
         report["loop"]["fix_seconds"] = judge.measure([{"text": report["loop"]["fix"]}], ep.script.lang, cfg,
                                                       hook_max)[0]["seconds"]
-    report["checks"] = checks(ep, tl, voices, entries, cfg, report["loop"])
+    report["checks"] = checks(ep, tl, voices, entries, cfg, report["loop"], job.parent)
     j = judge.judge(ep, entries, tl, log)
     if j:
         judge.measure(j["first_lines"], ep.script.lang, cfg, hook_max)

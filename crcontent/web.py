@@ -902,6 +902,38 @@ def music_pick(req: MusicPick):
     return {"file": name, "credit": music.credit(name)}
 
 
+@app.post("/api/music/import")
+def music_import(file: UploadFile = File(...), title: str = Form(...), moods: str = Form(...), licence: str = Form(...),
+                 artist: str = Form(""), credit: str = Form(""), source: str = Form("")):
+    """Add your own music file (e.g. from YouTube Studio's Audio Library, downloaded by hand) to the music library,
+    with its licence and credit; the mood words go into its name so a mood finds it. No known licence, not taken."""
+    title, moods, artist = title.strip()[:80], moods.strip()[:80], artist.strip()[:80]
+    credit, source = credit.strip()[:200], source.strip()[:300]
+    if Path(file.filename or "").suffix.lower() != ".mp3":
+        raise HTTPException(400, "Use an .mp3 file (YouTube's Audio Library downloads are .mp3).")
+    if not title or not moods:
+        raise HTTPException(400, "Give the track a name and a few mood words (e.g. suspense dark ocean).")
+    if licence not in music.LICENCES:
+        raise HTTPException(400, "Pick the licence it comes under. Music with no known licence can't be used.")
+    if licence in music.NEEDS_CREDIT and not credit:
+        raise HTTPException(400, f"{licence} asks for a credit: paste the attribution text it gives.")
+    if source and not re.match(r"https?://", source):
+        raise HTTPException(400, "The source should be a web address (https://...), or left empty.")
+    music.MUSIC_DIR.mkdir(parents=True, exist_ok=True)
+    name = music.local_name(title, moods)
+    dest = music.MUSIC_DIR / name
+    _save_upload(file, dest)
+    try:
+        seconds = duration(dest)
+    except Exception:  # noqa: BLE001 - not audio ffmpeg can read
+        seconds = 0
+    if seconds < 1:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(400, "That isn't a music file the app can read.")
+    music.save_meta(name, title, artist, licence, credit, source)
+    return {"file": name, "credit": music.credit(name)}
+
+
 class AutoFootageRequest(BaseModel):
     queries: list[str]  # search words of the scenes with automatic footage, in the order the render picks them
     hook: bool = False  # the first query is the video's opening scene (picked for its bright, lively opening)

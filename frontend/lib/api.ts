@@ -665,7 +665,7 @@ export interface AnalyticsRow {
 export interface ChannelAnalytics {
   imported: string | null; // null = never imported
   videos?: number;
-  summary?: Record<"hook_style" | "length" | "animal", AnalyticsRow[]>;
+  summary?: Record<"hook_style" | "theme" | "length" | "animal", AnalyticsRow[]>;
   evidence?: string; // "" when no tag has enough videos to count
   min_videos?: number;
 }
@@ -1991,6 +1991,13 @@ export const api = {
     request<{ media: (string | null)[] }>("/api/footage/auto", { method: "POST", json: { queries, hook }, timeout: 180_000 }),
   musicSearch: (q: string) => request<{ results: MusicResult[] }>(`/api/music/search?q=${encodeURIComponent(q)}`),
   /** Download a Jamendo track into the music library; returns its file name (as listed in options.music). */
+  /** Add your own music file (e.g. from YouTube's Audio Library) with its licence; returns its library file name. */
+  importMusic: (file: File, info: { title: string; moods: string; licence: string; artist: string; credit: string; source: string }) => {
+    const form = new FormData();
+    form.append("file", file);
+    for (const [k, v] of Object.entries(info)) form.append(k, v);
+    return request<{ file: string; credit: string }>("/api/music/import", { method: "POST", body: form, timeout: 0 });
+  },
   musicPick: (id: string) => request<{ file: string; credit: string }>("/api/music/pick", { method: "POST", json: { id }, timeout: 120_000 }),
   speak: async (text: string, voice: string, rate: string): Promise<Blob> => {
     let res: Response;

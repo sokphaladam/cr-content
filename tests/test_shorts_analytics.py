@@ -101,3 +101,10 @@ def test_import_endpoint_takes_the_studio_zip(tmp_path, monkeypatch):
     assert analytics.load()["source"] == "Content 2026.zip"
     bad = client.post("/api/analytics", files={"file": ("notes.txt", b"hi", "text/plain")})
     assert bad.status_code == 400
+
+
+def test_theme_rules_split_the_channel_winners():
+    assert analytics.rule_theme("What This Fish Does When A Shark Bites") == "deadly interaction"
+    assert analytics.rule_theme("18 Minutes Without Air Should Be Impossible") == "survival"
+    assert analytics.rule_theme("Why This Fish Crawls Inside Other Animals") == "weird behavior"
+    assert analytics.rule_theme("Cute otters") == "other"

@@ -90,16 +90,20 @@ def suggestions_video(folder: Path) -> list[Asset]:
     if script.get("art_style"):
         out.append(Asset(id="art", name="AI scene pictures (drawn on this computer)", type="image",
                          source="Stable Diffusion XL, generated locally", auto=True,
-                         notes="Check the model licence's terms for commercial use."))
+                         notes="Check the model licence's terms for commercial use. Don't present AI pictures as "
+                               "real footage of animal behavior: label them, or use real footage for those claims."))
     if track := meta.get("music"):
         use = music.track_use(track)
         credit = music.credit(track)
         licence_file = ASSETS_DIR / "music" / f"{Path(track).stem}.json"
         try:
-            lic = json.loads(licence_file.read_text(encoding="utf-8")).get("license", "")
+            saved = json.loads(licence_file.read_text(encoding="utf-8"))
+            lic = saved.get("license", "")
+            src = "Jamendo" if "jamendo" in saved.get("source", "") or track.startswith("jamendo-") else \
+                (saved.get("source") or ("Imported by you" if lic else ""))
         except (OSError, ValueError):
-            lic = ""
-        out.append(Asset(id=f"music:{track}", name=f"Music: {track}", type="music", source="Jamendo" if lic else "",
+            lic = src = ""
+        out.append(Asset(id=f"music:{track}", name=f"Music: {track}", type="music", source=src,
                          license=lic, attribution_required="yes" if credit else "unknown", attribution_text=credit,
                          commercial={"ok": "yes", "nc": "no"}.get(use, "unknown"),
                          derivatives={"ok": "yes", "nd": "no"}.get(use, "unknown"), auto=True))

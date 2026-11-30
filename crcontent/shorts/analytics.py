@@ -27,6 +27,8 @@ from ..importer import strip_emoji
 PATH = ROOT / "shorts-analytics.json"
 HOOK_STYLES = ("your cat + hidden meaning", "shock fact", "science explainer", "question", "myth bust",
                "pov / situation", "list / ranking", "other")
+THEMES = ("survival", "weird behavior", "deadly interaction", "other")  # what the story is about, beside how it hooks
+DIMS = (("hook_style", "Hook style"), ("theme", "Theme"), ("length", "Length"), ("animal", "Animal / topic"))
 LENGTHS = ((20, "under 20s"), (30, "20-30s"), (45, "30-45s"), (60, "45-60s"), (10 ** 9, "over 60s"))
 MATCH_MIN = 0.72  # title similarity (0-1) needed to call a video an episode
 
@@ -35,8 +37,8 @@ TAG_SCHEMA = {
     "properties": {"videos": {"type": "array", "items": {
         "type": "object",
         "properties": {"n": {"type": "integer"}, "hook_style": {"type": "string", "enum": list(HOOK_STYLES)},
-                       "animal": {"type": "string"}},
-        "required": ["n", "hook_style", "animal"],
+                       "theme": {"type": "string", "enum": list(THEMES)}, "animal": {"type": "string"}},
+        "required": ["n", "hook_style", "theme", "animal"],
         "additionalProperties": False,
     }}},
     "required": ["videos"],
@@ -54,6 +56,7 @@ class Video:
     ep: int | None = None
     match: float = 0.0
     hook_style: str = ""
+    theme: str = ""
     length: str = ""
     animal: str = ""
     first_line: str = ""      # the matched episode's first voiceover line (helps tag the hook)
@@ -154,6 +157,18 @@ def rule_style(title: str, first_line: str = "") -> str:
     return "question" if "?" in title else "other"
 
 
+def rule_theme(title: str, first_line: str = "") -> str:
+    """The theme from keywords alone (no AI)."""
+    t = f"{title} {first_line}".lower()
+    if re.search(r"\b(bites?|venom\w*|poison\w*|paraly\w+|kills?|deadly|attacks?|predators?|prey|hunts?|enemy|sting\w*)\b", t):
+        return "deadly interaction"
+    if re.search(r"\b(surviv\w+|without (air|water|food)|impossible|freez\w+|regrow\w*|escapes?|dies|alive)\b", t):
+        return "survival"
+    if re.search(r"\b(why|weird|strange\w*|crawls?|inside|copies|copy|mimic\w*|secretly|does)\b", t):
+        return "weird behavior"
+    return "other"
+
+
 class _NoAI(Exception):
     """Keyword rules were asked for: skip the Gemini call."""
 
@@ -186,12 +201,15 @@ def tag(videos: list[Video], log=print, ai: bool | None = None) -> None:
                 "one surprising claim up front (\"This bird almost dies every night\")\n- science explainer: explains "
                 "how or why something works (\"Why cats purr, explained\")\n- question: a plain question\n- myth "
                 "bust: corrects a common belief\n- pov / situation: puts the viewer in a scene\n- list / ranking: "
-                "a numbered list\n- other\n\n" + listing)}],
+                "a numbered list\n- other\nThemes (what the story is about): survival (lives through the impossible), "
+                "weird behavior (a strange habit or ability), deadly interaction (predator, prey, venom, attack), "
+                "other.\n\n" + listing)}],
         )
         got = {t["n"]: t for t in json.loads(next(b.text for b in response.content if b.type == "text"))["videos"]}
         for k, v in enumerate(videos, 1):
             if k in got:
                 v.hook_style = got[k]["hook_style"]
+                v.theme = got[k]["theme"]
                 v.animal = v.animal or got[k]["animal"].strip().lower()
     except _NoAI:
         pass
@@ -199,6 +217,7 @@ def tag(videos: list[Video], log=print, ai: bool | None = None) -> None:
         log(f"  ! couldn't tag with Gemini ({type(e).__name__}); hook styles from keywords")
     for v in videos:
         v.hook_style = v.hook_style or rule_style(v.title, v.first_line)
+        v.theme = v.theme or rule_theme(v.title, v.first_line)
         v.animal = (v.animal or "").split(":")[0].strip().lower()
 
 
@@ -212,10 +231,9 @@ def _avg(vals: list[tuple[float | None, int]]) -> float | None:
 
 
 def summary(videos: list[Video]) -> dict:
-    """{dimension: [{tag, videos, views, stayed, viewed}] best Stayed to watch first} for hook_style, length,
-    animal."""
+    """{dimension: [{tag, videos, views, stayed, viewed}] best Stayed to watch first} for each of DIMS."""
     out = {}
-    for dim in ("hook_style", "length", "animal"):
+    for dim, _ in DIMS:
         groups: dict[str, list[Video]] = {}
         for v in videos:
             if getattr(v, dim):
@@ -266,7 +284,7 @@ def director_brief(data: dict | None = None) -> tuple[str, str]:
         return "", ""
     f = lambda x: "-" if x is None else f"{x:.0f}%"  # noqa: E731
     parts = []
-    for dim, label in (("hook_style", "Hook styles"), ("length", "Lengths"), ("animal", "Subjects")):
+    for dim, label in (("hook_style", "Hook styles"), ("theme", "Themes"), ("length", "Lengths"), ("animal", "Subjects")):
         rows = [r for r in data.get("summary", {}).get(dim, []) if r["videos"] >= EVIDENCE_MIN and r["stayed"] is not None]
         if len(rows) >= 2:  # a single tag compares with nothing
             parts.append(f"{label} (best first): " + "; ".join(
@@ -287,9 +305,9 @@ def report(data: dict) -> str:
     lines = []
     matched = sum(1 for v in data["videos"] if v["ep"] is not None)
     lines.append(f"{len(data['videos'])} videos, {matched} matched to an episode")
-    for dim, label in (("hook_style", "Hook style"), ("length", "Length"), ("animal", "Animal / topic")):
+    for dim, label in DIMS:
         lines.append(f"\n{label:<28} {'videos':>6} {'views':>8} {'stayed %':>9} {'viewed %':>9}")
-        for r in data["summary"][dim]:
+        for r in data["summary"].get(dim, []):  # imports from before themes have none
             f = lambda x: "-" if x is None else f"{x:.1f}"
             lines.append(f"{r['tag'][:28]:<28} {r['videos']:>6} {r['views']:>8} {f(r['stayed']):>9} "
                          f"{f(r['viewed']):>9}")
