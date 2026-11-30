@@ -14,6 +14,7 @@ from .parse import Scene, Script, parse
 from .timing import _scene_for
 
 MAX_SHORTS = 7
+FRAMING = {"intro", "introduction", "outro", "ending", "conclusion"}  # chapters that frame the doc, not a story of their own
 
 SCHEMA = {
     "type": "object",
@@ -108,7 +109,9 @@ def workbook(shorts: list[dict], pinned: str) -> openpyxl.Workbook:
 def write_shorts(script_md: Path, out: Path | None = None, link: str = "", client=None, log=print) -> Path:
     """<script>-shorts.xlsx beside the script (or `out`): one Short draft per chapter. Returns its path."""
     script = parse(Path(script_md))
-    parts = chapter_parts(script)[:MAX_SHORTS]
+    parts = chapter_parts(script)
+    stories = [p for p in parts if p[0].strip().lower() not in FRAMING]
+    parts = (stories or parts)[:MAX_SHORTS]
     if not parts:
         raise ValueError(f"{Path(script_md).name}: no chapter with a voiceover to make a Short from")
     if client is None:

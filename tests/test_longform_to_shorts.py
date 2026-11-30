@@ -50,11 +50,11 @@ def test_chapters_skip_silent_parts(tmp_path):
 def test_writes_a_plan_shorts_mode_reads(tmp_path):
     md = tmp_path / "ocean.md"
     md.write_text(SCRIPT, encoding="utf-8")
-    client = FakeClient({"shorts": [short(2, "The Fish Sharks Can't Swallow #shorts")]})
+    client = FakeClient({"shorts": [short(1, "The Fish Sharks Can't Swallow #shorts")]})
     out = to_shorts.write_shorts(md, link="https://youtu.be/x", client=client, log=lambda *_: None)
     assert out == tmp_path / "ocean-shorts.xlsx"
     prompt = client.calls[0]["messages"][0]["content"]
-    assert "Chapter 2: Hagfish" in prompt and "Reef" not in prompt
+    assert "Chapter 1: Hagfish" in prompt and "Reef" not in prompt and "Intro" not in prompt
     [ep] = plan.read(out)
     assert ep.title == "The Fish Sharks Can't Swallow" and "shorts" in ep.hashtags
     assert ep.loop_marked and ep.hook_idea == "shark lets go"
