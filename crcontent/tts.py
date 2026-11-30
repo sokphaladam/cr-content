@@ -15,7 +15,7 @@ import edge_tts
 TICKS_PER_SEC = 10_000_000  # Edge TTS offsets are in 100ns units
 # Edge TTS is a free service that throttles bursts: a request now and then comes back empty (NoAudioReceived) or
 # stalls mid-stream, mostly when several scenes are voiced at once. Such failures pass on a retry.
-ATTEMPTS = 4
+ATTEMPTS = 6  # a long script (50+ lines) hit 4 failures in a row on one line with the multilingual voices
 ATTEMPT_TIMEOUT_SEC = 45
 
 
@@ -121,7 +121,7 @@ def synthesize(text: str, voice: str, out_path: Path, rate: str = "+0%") -> list
         except (edge_tts.exceptions.EdgeTTSException, aiohttp.ClientError, RuntimeError, OSError, asyncio.TimeoutError):
             if attempt == ATTEMPTS:
                 raise
-            time.sleep(attempt * (8 if gemini else 1.5))  # Gemini's free tier limits requests per minute
+            time.sleep(attempt * (8 if gemini else 3))  # Gemini's free tier limits requests per minute
 
 
 def list_voices(prefix: str = "") -> list[str]:
