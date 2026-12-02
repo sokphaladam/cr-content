@@ -67,6 +67,12 @@ def test_too_long_for_a_short_and_long_shot(lib):
     assert by(rep, "timing.total")[0]["status"] == "fail" and by(rep, "pacing.long")
 
 
+def test_a_long_video_has_no_shorts_length_limit(lib):
+    rep = qp.inspect_short(script(), "en", "none", [481.8], False, aspect="16:9")
+    assert by(rep, "timing.total")[0]["status"] == "pass" and rep["profile_label"] == "Long video"
+    assert "1920" in by(rep, "project.size")[0]["title"]
+
+
 def test_missing_music_and_warmup_opener(lib):
     rep = qp.inspect_short(script(Scene(narration="Hey guys, today...", visual_query="q")), "en", "gone.mp3", [3], False)
     assert by(rep, "audio.music")[0]["status"] == "fail"

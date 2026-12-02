@@ -37,11 +37,26 @@ const rendered = (s: DraftScene) => !!s.narration.trim() || !!s.seconds;
  * voiceover (made by the engine and cached, the render reuses it), the footage the render will show, and one player
  * with its playhead. Nothing is fetched until activate() (opening the transcript, or pressing play in the preview).
  */
-export function useDraftTimeline(scenes: DraftScene[] | null, voice: string, rate: string) {
+export function useDraftTimeline(
+  scenes: DraftScene[] | null,
+  voice: string,
+  rate: string,
+  // voiceovers made elsewhere (a long video job's), by scene uid, and the pause after each scene: used as they are
+  // wait: scenes whose voiceover is still being made elsewhere (not voiced here)
+  preset: { voices: Record<string, Omit<Voiced, "sig">>; pad: number; wait?: string[] } | null = null,
+) {
   const sig = `${voice}|${rate}`;
   const [active, setActive] = useState(false);
   const [voices, setVoices] = useState<Record<string, Voiced>>({});
   const [pad, setPad] = useState(0.25);
+  const [seeded, setSeeded] = useState(preset);
+  if (seeded !== preset) {
+    setSeeded(preset);
+    if (preset) {
+      setVoices((all) => ({ ...all, ...Object.fromEntries(Object.entries(preset.voices).map(([uid, v]) => [uid, { ...v, sig }])) }));
+      setPad(preset.pad);
+    }
+  }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
@@ -82,7 +97,7 @@ export function useDraftTimeline(scenes: DraftScene[] | null, voice: string, rat
   const stale = list
     .filter((s) => {
       const v = voices[s.uid];
-      return s.narration.trim() && !(v && v.narration === s.narration && v.sig === sig);
+      return s.narration.trim() && !(v && v.narration === s.narration && v.sig === sig) && !preset?.wait?.includes(s.uid);
     })
     .map((s) => ({ uid: s.uid, narration: s.narration }));
   const staleKey = stale.map((s) => `${s.uid}:${s.narration}`).join("\n");
@@ -124,7 +139,8 @@ export function useDraftTimeline(scenes: DraftScene[] | null, voice: string, rat
     ...kept.filter((s) => !s.media).map((s) => ({ key: s.uid, query: s.visual_query })),
     ...kept.filter((s) => s.layout === "split" && !s.media2).map((s) => ({ key: `${s.uid}:2`, query: s.visual_query })),
   ];
-  const autoKey = autoScenes.map((s) => `${s.key}:${s.query}`).join("\n");
+  // a long video's footage comes from its own job (its footage step), never this search
+  const autoKey = preset ? "" : autoScenes.map((s) => `${s.key}:${s.query}`).join("\n");
   const [findingFootage, setFindingFootage] = useState(false);
   useEffect(() => {
     if (!active || !autoKey || auto.key === autoKey) return;

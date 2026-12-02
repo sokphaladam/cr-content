@@ -133,3 +133,32 @@ def test_a_channel_projects_graphics_take_its_look():
         h = gt.house(style, "en")
         assert (h["look"], h["ink"], h["tag_color"]) == (look, style.color, style.keyword)
         assert gt.still_key("LowerThird", {"title": "Raven"}, 3, h) != gt.still_key("LowerThird", {"title": "Raven"}, 3)
+
+
+def test_checked_props_carry_the_templates_default_place():
+    """A long video's 16:9 design (remotion Wide.tsx) sits at its natural place when Across / Down are these."""
+    from crcontent import graphic_templates as gt
+
+    props, errors = gt.validate("LowerThird", {"title": "Clownfish", "at_y": 0.7})
+    assert not errors and props["home"] == [0.5, 0.61] and props["at_y"] == 0.7
+    assert "home" not in gt.validate("Spotlight", {})[0]  # no Across / Down: nothing to move from
+
+
+def test_a_long_videos_graphics_take_its_package_look():
+    from crcontent.longform import package as p
+
+    house = p.graphics_house(p.PACKAGES["hidden_history_files"])
+    assert house["look"] == "square" and house["tag_color"] == "#B99A60"
+    assert (house["ground"], house["headline"]) == ("#101419", "#F0E8D8") and house["title_font"].startswith("data:font")
+
+
+def test_live_props_for_a_whole_long_video_at_once():
+    """A documentary's timeline has more graphics than one batch of preview frames; checking them all must not fail
+    (it did at 20: the preview then showed every graphic as a still 9:16 frame)."""
+    from fastapi.testclient import TestClient
+
+    from crcontent import web
+
+    items = [{"template": "LowerThird", "props": {"title": f"Fish {k}"}} for k in range(33)]
+    r = TestClient(web.app).post("/api/graphics/live", json={"items": items, "lang": "en", "package": "wildlife_facts"})
+    assert r.status_code == 200 and len(r.json()["items"]) == 33 and r.json()["house"]["look"] == "round"

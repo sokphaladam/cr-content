@@ -867,7 +867,7 @@ export function PreviewPane({
   variant = "full",
 }: {
   variant?: "full" | "stage"; // stage: only the player, filling the space it gets (the editor's centre)
-  live: { timeline: DraftTimeline; music: string; edit: FrameEdits; options: Options | null } | null; // the open draft
+  live: { timeline: DraftTimeline; music: string; edit: FrameEdits; options: Options | null; landscape?: boolean } | null; // the open draft (landscape: a long 16:9 video)
   scene: Scene | null;
   sceneIndex: number;
   sceneCount: number;
@@ -892,7 +892,7 @@ export function PreviewPane({
   const showVideo = !showProgress && !!detail?.video && (view === "video" || !scene);
   const isSong = !showProgress && !scene && detail?.kind === "song" && detail.audio;
   const showSong = isSong && !showVideo;
-  const landscape = !showProgress && !scene && detail?.aspect === "16:9";
+  const landscape = !showProgress && (scene ? !!live?.landscape && !showVideo : detail?.aspect === "16:9");
   const title = showProgress
     ? job?.kind === "song" ? "Composing" : job?.kind === "lyrics_sync" ? "Syncing lyrics" : "Rendering"
     : showVideo ? (detail?.kind === "music_video" ? "Music video" : "Video") : showSong ? "Song" : "Preview";

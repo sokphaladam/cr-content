@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Clip } from "./api.ts";
-import { audible, duplicate, duplicateIn, makeClip, moveTo, newId, nudge, pasteAt, replace, snap, snapTargets, split, splitAt, trimEnd, trimStart } from "./clips.ts";
+import { audible, duplicate, duplicateIn, makeClip, moveTo, newId, nudge, pasteAt, replace, rippleDelete, snap, snapTargets, split, splitAt, trimEnd, trimStart } from "./clips.ts";
 
 const sound = (over: Partial<Clip> = {}) => makeClip([], "sfx", 2, { sound: "impact", duration: 1, ...over });
 
@@ -99,4 +99,14 @@ test("nudge moves a group together and stops it at 0 s", () => {
   const c = sound({ id: "clip-3", start: 5 });
   assert.deepEqual(nudge([a, b, c], ["clip-1", "clip-2"], 1).map((x) => x.start), [1.3, 3, 5]);
   assert.deepEqual(nudge([a, b, c], ["clip-1", "clip-2"], -1).map((x) => x.start), [0, 1.7, 5]);
+});
+
+test("ripple delete closes the gap on the deleted clips' lane only", () => {
+  const a = sound({ id: "a", start: 0, duration: 2 });
+  const b = sound({ id: "b", start: 1, duration: 2 }); // overlaps a: 0-3 is gone, counted once
+  const c = sound({ id: "c", start: 5, duration: 1 });
+  const g = makeClip([], "graphics", 5, { id: "g" });
+  const out = rippleDelete([a, b, c, g], ["a", "b"]);
+  assert.deepEqual(out.map((x) => [x.id, x.start]), [["c", 2], ["g", 5]]);
+  assert.deepEqual(rippleDelete([a, c], ["c"]).map((x) => [x.id, x.start]), [["a", 0]]);
 });

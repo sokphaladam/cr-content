@@ -13,7 +13,7 @@ from ..longform.parse import Script
 from ..longform.timing import Timeline
 from ..longform.video import _fonts, encoder, music_bed, playlist, voice_track
 from ..pipeline import _install_font, progress_reporter
-from ..render import duration, finalize, render_scene, run
+from ..render import duration, finalize, intermediate, render_scene, run
 from ..tts import Word
 from ..visuals import IMAGE_EXTS
 from . import captions, edit as editor
@@ -57,7 +57,7 @@ def join(clips: list[Path], work: Path, out_name: str, cuts: str = "") -> Path:
     streams = "".join(f"[{k}:v]" for k in range(len(clips)))
     run(["ffmpeg", "-y", "-hide_banner", *inputs, "-filter_complex",
          f"{streams}concat=n={len(clips)}:v=1:a=0,fps={FPS}{',' + cuts if cuts else ''}[v]", "-map", "[v]",
-         "-c:v", "libx264", "-preset", "veryfast", "-crf", "10", "-pix_fmt", "yuv420p", out_name], cwd=work)
+         *intermediate(), "-pix_fmt", "yuv420p", out_name], cwd=work)
     return work / out_name
 
 

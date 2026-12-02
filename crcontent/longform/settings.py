@@ -54,6 +54,9 @@ DEFAULTS: dict = {
         "captions": False,           # burn the voiceover in as captions (captions.srt is always written)
         "title_card_seconds": 2.5,   # how long a "#N BIRD NAME" card stays up
         "lower_third_seconds": 4.0,  # how long other on-screen text stays up
+        # the end card's layout per channel (package.py): what the last 15 s leave room for in YouTube's end screen,
+        # {"wildlife_facts": "two" | "one" | "subscribe", ...}; unset = two videos and a subscribe button
+        "end_cards": {},
     },
     "music": {
         "dir": "assets/music/own",   # tracks you own the rights to (mp3 / wav / m4a / flac); empty folder = no music
@@ -79,6 +82,14 @@ def load() -> dict:
     except (ValueError, OSError) as e:
         print(f"  ! {PATH.name} couldn't be read ({e}); using the defaults")
         return copy.deepcopy(DEFAULTS)
+
+
+def save_end_card(channel: str, layout: str) -> None:
+    """Set one channel's end card layout (render.end_cards) in longform.json, keeping everything else in the file."""
+    load()  # creates the file with the defaults if it's missing
+    data = json.loads(PATH.read_text(encoding="utf-8"))
+    data.setdefault("render", {}).setdefault("end_cards", {})[channel] = layout
+    PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 CHOICE = "choice.json"  # in a long video's folder: its own {voice, rate, music}, over these settings

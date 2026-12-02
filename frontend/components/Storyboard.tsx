@@ -59,7 +59,7 @@ import { ClipInspector, GraphicsBin, useCatalog } from "./ClipInspector";
 import { SoundPanel } from "./SoundPanel";
 import { EditDirectorPanel } from "./EditDirectorPanel";
 import { applyEdits } from "@/lib/editDirector";
-import { duplicateIn, makeClip, splitAt, touched, trackOf } from "@/lib/clips";
+import { duplicateIn, isDirectors, makeClip, splitAt, touched, trackOf } from "@/lib/clips";
 import { houseProps, templateDefaults } from "@/lib/templates";
 import { Transcript, clock } from "./Transcript";
 import { Button, Chip, Field, IconButton, ResizeHandle, Segmented, Spinner, useToast } from "./ui";
@@ -387,6 +387,7 @@ export function Storyboard({
   exportKey: string | null; // which rendered video exportPanel is about: a new one opens the Export tab
 }) {
   const toast = useToast();
+  const long = draft.scenes.some((s) => s.source_n !== undefined); // a long video open in the editor
   const voices = options.langs[draft.lang].voices;
   const { voice, rate } = draftVoice(draft, options);
   const music = draft.music || (options.music.length ? "" : "none");
@@ -923,14 +924,15 @@ export function Storyboard({
         <Transcript draft={draft} setDraft={setDraft} timeline={timeline} onActive={(uid) => onActive(uid, false)} />
       </div>
     ),
+    // a long video (its scenes carry their job scene numbers) keeps its Director Plan in its output folder
     director: draft.id ? (
       <>
       <DirectorPlanPanel
         key={draft.id}
-        kind="draft"
+        kind={long ? "long" : "draft"}
         refId={draft.id}
         onPlan={(p) => setPlanStamp(JSON.stringify([p.planned_by, p.story, p.scenes]))}
-        onAssemble={async () => {
+        onAssemble={long ? undefined : async () => {
           const r = await api.assemblePlan("draft", draft.id!, draft.scenes.map(({ uid: _, ...s }) => s)); // eslint-disable-line @typescript-eslint/no-unused-vars
           // an ordinary edit: it can be undone, and autosave keeps it
           setDraft((d) => ({
@@ -945,7 +947,7 @@ export function Storyboard({
         script={toScript(draft)}
         lengths={soundLengths}
         draftId={draft.id}
-        hasDirectorEdits={draft.clips.some((c) => c.origin === "director") || draft.scenes.some((sc) => sc.calm === "auto")}
+        hasDirectorEdits={draft.clips.some(isDirectors) || draft.scenes.some((sc) => sc.calm === "auto")}
         onApply={(plan, picked) => {
           const kept = draft.scenes.filter((sc) => sc.narration.trim() || sc.seconds).map((sc) => sc.uid);
           setDraft((d) => applyEdits(d, plan, picked, kept).draft); // one edit: Ctrl+Z undoes it all
@@ -1023,6 +1025,7 @@ export function Storyboard({
           script={toScript(draft)}
           draftId={draft.id ?? undefined}
           planStamp={planStamp}
+          aspect={long ? "16:9" : "9:16"}
           lang={draft.lang}
           music={music}
           lengths={keptScenes.map((s) => timeline.segments.find((g) => g.scene.uid === s.uid)?.length ?? 0)}

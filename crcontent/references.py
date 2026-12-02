@@ -128,6 +128,11 @@ def _fetch(ref: str, key: str, log) -> Path | None:
     ext = Path(ref.split("?")[0]).suffix.lower()
     try:
         if ext in (*VIDEO_EXTS, *IMAGE_EXTS):
+            for small in commons_transcodes(url) if ext in VIDEO_EXTS else []:
+                try:  # Wikimedia's own 720p / 480p copy: the original can be hundreds of MB
+                    return _save(small, CACHE / f"{key}.webm")
+                except (requests.RequestException, NotMedia):
+                    continue  # not made for this file (an original smaller than that size): try the next
             try:
                 return _save(url, CACHE / f"{key}{ext}")
             except NotMedia:  # a page whose address ends in .jpg (a wiki "File:" page): use its main picture
@@ -142,6 +147,19 @@ def _fetch(ref: str, key: str, log) -> Path | None:
     except (requests.RequestException, OSError, NotMedia) as e:
         log(f"      ! reference {ref[:60]}: couldn't download it ({type(e).__name__}: {str(e)[:80]})")
     return None
+
+
+COMMONS_FILE = re.compile(r"https://upload\.wikimedia\.org/wikipedia/commons/([0-9a-f])/([0-9a-f]{2})/([^/?#]+)")
+
+
+def commons_transcodes(url: str) -> list[str]:
+    """A Wikimedia Commons video's smaller copies, 720p then 480p (Commons makes them for its videos); [] otherwise."""
+    m = COMMONS_FILE.fullmatch(url.split("?")[0])
+    if not m:
+        return []
+    a, ab, name = m.groups()
+    base = f"https://upload.wikimedia.org/wikipedia/commons/transcoded/{a}/{ab}/{name}/{name}"
+    return [f"{base}.720p.vp9.webm", f"{base}.480p.vp9.webm"]
 
 
 def _headers(url: str) -> dict:

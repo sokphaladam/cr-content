@@ -154,7 +154,14 @@ def validate(template: str, props: dict, version: int = 0) -> tuple[dict, list[s
     if template == "HistoryMap" and not errors:
         derived, errors = history_map(out)
         return {**out, **derived}, errors
-    return {**out, **t["fixed"], **_derived(template, out)}, errors
+    return {**out, **t["fixed"], **_derived(template, out), **_home(t)}, errors
+
+
+def _home(t: dict) -> dict:
+    """The template's default Across / Down: a long video's 16:9 design (remotion Wide.tsx) sits at its natural place
+    there and moves by how far the graphic's own are from them."""
+    d = {f["key"]: f["default"] for f in t["fields"] if f["key"] in ("at_x", "at_y")}
+    return {"home": [d["at_x"], d["at_y"]]} if len(d) == 2 else {}
 
 
 MARKER = re.compile(r"^(.+?)@\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$")

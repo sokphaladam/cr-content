@@ -123,7 +123,10 @@ export function replace(clips: Clip[], id: string, make: (c: Clip) => Clip[]): C
 }
 
 /** An Edit Director clip the creator changed is theirs from then on: re-planning keeps it. */
-export const touched = (c: Clip): Clip => (c.origin === "director" ? { ...c, origin: "edited" } : c);
+/** Made by the Edit Director, so Remove / Direct again replace it: its own clips, and a long video's graphics taken
+ *  from the script's Graphic: lines (made "director" since; older ones have no origin, only their id). */
+export const isDirectors = (c: Clip): boolean => c.origin === "director" || (!c.origin && c.id.startsWith("script-gfx-"));
+export const touched = (c: Clip): Clip => (isDirectors(c) ? { ...c, origin: "edited" } : c);
 
 /** The clip `id` split at `at` (unchanged when `at` isn't inside it). */
 export function splitAt(clips: Clip[], id: string, at: number): Clip[] {
@@ -158,4 +161,22 @@ export function nudge(clips: Clip[], ids: string[], step: number): Clip[] {
   if (!group.length) return clips;
   const by = Math.max(step, -Math.min(...group.map((c) => c.start)));
   return clips.map((c) => (ids.includes(c.id) ? touched({ ...c, start: r(c.start + by) }) : c));
+}
+
+/** CapCut's ripple delete: the clips `ids` removed, and every later clip on their lane slides left to close the gap
+ *  (by the deleted time before it; overlapping deleted clips count their shared time once). */
+export function rippleDelete(clips: Clip[], ids: string[]): Clip[] {
+  const gone = clips.filter((c) => ids.includes(c.id));
+  return clips
+    .filter((c) => !ids.includes(c.id))
+    .map((c) => {
+      const spans = gone.filter((g) => g.track === c.track && g.start + g.duration <= c.start + 1e-6).map((g) => [g.start, g.start + g.duration]).sort((a, b) => a[0] - b[0]);
+      let shift = 0;
+      let reach = -Infinity;
+      for (const [a, b] of spans) {
+        shift += Math.max(0, b - Math.max(a, reach));
+        reach = Math.max(reach, b);
+      }
+      return shift ? touched({ ...c, start: r(Math.max(0, c.start - shift)) }) : c;
+    });
 }

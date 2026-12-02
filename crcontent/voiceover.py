@@ -79,6 +79,11 @@ def transcript(text: str, voice: str, rate: str) -> dict:
     """What the editor shows for one scene: the audio's key and length, and each word with its time and where it
     sits in `text` (character offsets, so deleting a word can edit the narration)."""
     mp3, words = scene_voice(text, voice, rate)
+    return {"key": voice_key(text, voice, rate), "duration": round(duration(mp3), 3), "words": word_spans(text, words)}
+
+
+def word_spans(text: str, words: list[Word]) -> list[dict]:
+    """Each word with its time and where it sits in `text` (character offsets; None when it isn't found)."""
     out, cursor = [], 0
     for w, shown in zip(words, with_emoji(text, words)):
         at = text.find(w.text, cursor)
@@ -87,7 +92,7 @@ def transcript(text: str, voice: str, rate: str) -> dict:
             cursor = span[1]
         out.append({"text": w.text, "start": round(w.start, 3), "end": round(w.end, 3), "at": span,
                     "caption": shown.text})
-    return {"key": voice_key(text, voice, rate), "duration": round(duration(mp3), 3), "words": out}
+    return out
 
 
 def _merged(cuts: list[tuple[float, float]], length: float) -> list[tuple[float, float]]:

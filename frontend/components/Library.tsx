@@ -25,7 +25,7 @@ interface Item {
   musicVideo?: boolean;
   onClick: () => void;
   current: boolean;
-  download?: { href: string; label: string };
+  downloads?: { href: string; label: string }[];
   onDuplicate?: () => void;
   onDelete: () => void;
   deleteHint?: string; // what deleting leaves behind, shown on the confirm step
@@ -33,7 +33,7 @@ interface Item {
 
 /** "⋯" button on a row: open, duplicate, download, delete (delete asks once more). The menu is position:fixed
  * so the scrolling list never clips it. */
-export function RowMenu({ item }: { item: Pick<Item, "title" | "current" | "onClick" | "onDelete" | "deleteHint" | "onDuplicate" | "download"> }) {
+export function RowMenu({ item }: { item: Pick<Item, "title" | "current" | "onClick" | "onDelete" | "deleteHint" | "onDuplicate" | "downloads"> }) {
   const [at, setAt] = useState<{ top: number; right: number; up: boolean } | null>(null);
   const [confirm, setConfirm] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -115,11 +115,11 @@ export function RowMenu({ item }: { item: Pick<Item, "title" | "current" | "onCl
               <Copy className="size-3.5 text-ink-soft" /> Duplicate
             </button>
           )}
-          {item.download && (
-            <a role="menuitem" href={item.download.href} className={`${entry} text-ink hover:bg-ink/[0.05] focus-visible:bg-ink/[0.05]`} onClick={() => close()}>
-              <Download className="size-3.5 text-ink-soft" /> {item.download.label}
+          {item.downloads?.map((d) => (
+            <a key={d.href} role="menuitem" href={d.href} className={`${entry} text-ink hover:bg-ink/[0.05] focus-visible:bg-ink/[0.05]`} onClick={() => close()}>
+              <Download className="size-3.5 text-ink-soft" /> {d.label}
             </a>
-          )}
+          ))}
           <div aria-hidden className="mx-1 my-0.5 h-px bg-line" />
           <button
             type="button"
@@ -224,6 +224,7 @@ export function Library({
   onDuplicateDraft,
   onDeleteDraft,
   onDeleteVideo,
+  onOpenLong,
   onNew,
 }: {
   tab: LibraryTab;
@@ -238,15 +239,34 @@ export function Library({
   onDuplicateDraft: (id: string) => void;
   onDeleteDraft: (id: string) => void;
   onDeleteVideo: (name: string, isSong: boolean) => void;
+  onOpenLong?: (name: string) => void; // a long video not rendered yet: it's a draft, edited in the editor
   onNew: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
 
+  // long videos made with Create Video and not rendered yet are drafts too (they open in the editor)
+  const longDrafts = useMemo(() => (videos ?? []).filter((v) => v.kind === "long_video" && !v.video), [videos]);
+
   const items: Item[] | null = useMemo(() => {
     if (tab === "drafts") {
-      return (
-        drafts?.map((d): Item =>
+      const long = onOpenLong
+        ? longDrafts.map((v): Item => ({
+            key: v.name,
+            type: "video",
+            title: v.title,
+            lang: v.lang,
+            when: v.created,
+            detail: "long video",
+            thumb: v.thumb ? `${outputUrl(v.name, "thumbnail.jpg")}?v=${v.thumb_v}` : undefined,
+            onClick: () => onOpenLong(v.name),
+            current: v.name === selectedDraft,
+            onDelete: () => onDeleteVideo(v.name, false),
+            deleteHint: "Deletes this long video's folder: its script, voiceover and footage picks.",
+          }))
+        : [];
+      return drafts === null ? null : [...long, ...(
+        drafts.map((d): Item =>
           d.kind === "song"
             ? {
                 key: d.id,
@@ -258,7 +278,7 @@ export function Library({
                 thumb: d.thumb ? `${outputUrl(d.thumb, "thumbnail.jpg")}?v=${d.thumb_v ?? 0}` : undefined,
                 onClick: () => onSelectSong(d.id),
                 current: d.id === selectedDraft,
-                download: { href: `${API_BASE}/api/videos/${encodeURIComponent(d.id)}/song`, label: "Download song" },
+                downloads: [{ href: `${API_BASE}/api/videos/${encodeURIComponent(d.id)}/song`, label: "Download song" }],
                 onDelete: () => onDeleteVideo(d.id, true),
                 deleteHint: d.versions ? "Deletes the song and its timing. Its music videos stay in Videos." : undefined,
               }
@@ -275,8 +295,8 @@ export function Library({
                 onDuplicate: () => onDuplicateDraft(d.id),
                 onDelete: () => onDeleteDraft(d.id),
               },
-        ) ?? null
-      );
+        )
+      )];
     }
     return (
       videos?.map((v): Item => ({
@@ -290,12 +310,15 @@ export function Library({
         thumb: v.thumb ? `${outputUrl(v.name, "thumbnail.jpg")}?v=${v.thumb_v}` : undefined,
         onClick: () => onSelectVideo(v.name),
         current: v.name === selectedVideo,
-        download: v.video ? { href: `${API_BASE}/api/videos/${encodeURIComponent(v.name)}/download`, label: "Download video" } : undefined,
+        downloads: [
+          ...(v.video ? [{ href: `${API_BASE}/api/videos/${encodeURIComponent(v.name)}/download`, label: "Download video" }] : []),
+          ...(v.captions ? [{ href: `${API_BASE}/api/videos/${encodeURIComponent(v.name)}/captions`, label: "Download subtitles (.srt)" }] : []),
+        ],
         onDelete: () => onDeleteVideo(v.name, v.kind === "song"),
         deleteHint: v.kind === "song" ? "Its music videos stay in Videos." : "Removes the video file and its thumbnail.",
       })) ?? null
     );
-  }, [tab, drafts, videos, selectedDraft, selectedVideo, onSelectDraft, onSelectSong, onSelectVideo, onDuplicateDraft, onDeleteDraft, onDeleteVideo]);
+  }, [tab, drafts, videos, longDrafts, selectedDraft, selectedVideo, onSelectDraft, onSelectSong, onSelectVideo, onDuplicateDraft, onDeleteDraft, onDeleteVideo, onOpenLong]);
 
   // only offer the types this list actually has
   const types = useMemo(() => (["short", "video", "song"] as ItemType[]).filter((t) => items?.some((i) => i.type === t)), [items]);
@@ -352,7 +375,7 @@ export function Library({
           value={tab}
           onChange={onTab}
           items={[
-            { value: "drafts", label: "Drafts", count: drafts?.length },
+            { value: "drafts", label: "Drafts", count: drafts ? drafts.length + (onOpenLong ? longDrafts.length : 0) : undefined },
             { value: "videos", label: "Videos", count: videos?.length },
           ]}
         />

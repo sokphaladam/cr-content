@@ -19,6 +19,8 @@ for (const clip of jobs.clips) {
   await renderMedia({
     serveUrl, port, composition, inputProps: clip.props, outputLocation: clip.out,
     codec: "vp8", imageFormat: "png", pixelFormat: "yuva420p",  // keeps the alpha channel
+    // libvpx's default (one thread, best quality) took ~30 s per 3 s graphic at 1080p; realtime: 8x faster, ~42 dB
+    ffmpegOverride: ({ args }) => [...args.slice(0, -1), "-deadline", "realtime", "-cpu-used", "8", "-threads", "8", args.at(-1)],
     chromiumOptions: { gl: "angle" },
   });
   console.log(`rendered ${clip.out}`);

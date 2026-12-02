@@ -10,6 +10,7 @@ make_storyboard() runs everything up to the storyboard and stops; render_video()
 """
 import json
 import shutil
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -22,9 +23,15 @@ def media_folder(slug: str, cfg: dict) -> Path:
     return folder(cfg["footage"]["media_dir"]) / slug
 
 
-def make_storyboard(script_md: Path, log=print, job: Path | None = None, choice: dict | None = None) -> Path:
+VOICE_PARTIAL, FOOTAGE_PARTIAL = "voice.partial.json", "footage.partial.json"  # progress while steps 2 and 4 run
+
+
+def make_storyboard(script_md: Path, log=print, job: Path | None = None, choice: dict | None = None,
+                    started=None) -> Path:
     """Steps 1-5 for `script_md`, in a new output folder (or again in `job`). Returns the job folder.
-    choice: this video's own {voice, rate, music} (settings.save_choice); a remade one keeps what it had."""
+    choice: this video's own {voice, rate, music} (settings.save_choice); a remade one keeps what it had.
+    started(job folder): called once the script is read, so the editor can open it while the voiceover and footage
+    are made (they land in voice.partial.json / footage.partial.json scene by scene, editor.draft reads them)."""
     from ..config import OUTPUT_DIR
     from ..pipeline import slugify
     from . import footage, settings, storyboard, timing, voice
@@ -60,11 +67,19 @@ def make_storyboard(script_md: Path, log=print, job: Path | None = None, choice:
     (job / storyboard.APPROVAL).unlink(missing_ok=True)  # a new storyboard needs approving again
     shutil.copy(script_md, job / "script.md")
     script.save(job / "scenes.json")
+    for name in (VOICE_PARTIAL, FOOTAGE_PARTIAL):
+        (job / name).unlink(missing_ok=True)  # a remake keeps its old results until the new ones replace them
     media = media_folder(script.slug, cfg)
+    if started:
+        started(job)
 
     log(f"[2/{STEPS}] Voiceover ({cfg['voice']['engine']})")
-    voices = voice.make_voices(script, media, job / "voice", cfg, log=log)
+    def voiced(so_far):
+        _write(job / VOICE_PARTIAL, [v.to_json() for v in so_far])
+
+    voices = voice.make_voices(script, media, job / "voice", cfg, log=log, on_voice=voiced)
     (job / "voice.json").write_text(json.dumps([v.to_json() for v in voices], ensure_ascii=False), encoding="utf-8")
+    (job / VOICE_PARTIAL).unlink(missing_ok=True)
 
     log(f"[3/{STEPS}] Timing")
     tl = timing.build(script, voices, cfg)
@@ -76,8 +91,16 @@ def make_storyboard(script_md: Path, log=print, job: Path | None = None, choice:
 
     log(f"[4/{STEPS}] Footage ({', '.join(cfg['footage']['sources'])}; your files in {media})")
     plans = footage.plan_queries(script, log=log)
-    entries = footage.choose(script, plans, tl.slots, media, job / "storyboard", cfg, log=log)
+    found, lock = {}, threading.Lock()
+
+    def chosen(entry):
+        with lock:
+            found[entry["scene"]] = entry
+            _write(job / FOOTAGE_PARTIAL, list(found.values()))
+
+    entries = footage.choose(script, plans, tl.slots, media, job / "storyboard", cfg, log=log, on_scene=chosen)
     (job / "footage.json").write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
+    (job / FOOTAGE_PARTIAL).unlink(missing_ok=True)
     flagged = sum(1 for e in entries if e["flags"])
     log(f"      {sum(1 for e in entries if e['chosen']['source'] == 'own')} of yours, "
         f"{sum(1 for e in entries if e['chosen']['source'] not in ('own', 'placeholder', 'card', 'montage'))} "
@@ -91,6 +114,35 @@ def make_storyboard(script_md: Path, log=print, job: Path | None = None, choice:
     return job
 
 
+def finish_interrupted(job: Path) -> bool:
+    """A make that stopped (the engine closed) after every scene had its footage: footage.json and the storyboard
+    from the progress it saved, as make_storyboard would have. False when a step is missing: it has to be made again.
+    shortcut: a montage scene is never in the progress file (made last), so a video with one can't be finished here;
+    make the montage from the saved picks if that turns out to be common."""
+    from . import settings, storyboard
+    from .parse import Script
+
+    job = Path(job)
+    partial = job / FOOTAGE_PARTIAL
+    if not all((job / f).exists() for f in ("scenes.json", "voice.json", "timeline.json", FOOTAGE_PARTIAL)):
+        return False
+    script = Script.load(job / "scenes.json")
+    found = {e["scene"]: e for e in json.loads(partial.read_text(encoding="utf-8"))}
+    if any(s.n not in found for s in script.scenes):
+        return False
+    _write(job / "footage.json", [found[s.n] for s in script.scenes])
+    partial.unlink(missing_ok=True)
+    storyboard.write(job, media_folder(script.slug, settings.for_job(job)))
+    return True
+
+
+def _write(path: Path, data) -> None:
+    """Write JSON whole or not at all (the editor may be reading it at the same moment)."""
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
 def render_video(job: Path, log=print) -> Path:
     """Steps 6-7 for an approved storyboard. Returns video.mp4."""
     from ..tts import Word
@@ -101,6 +153,10 @@ def render_video(job: Path, log=print) -> Path:
     if not storyboard.approved(job):
         raise RuntimeError("The storyboard isn't approved (or changed since it was): check it and approve it first "
                            f"(python make.py --storyboard \"{job}\").")
+    from .editor import revoice
+
+    if revoice(job, log=log):  # narration edited in the editor: the approval was for that text
+        storyboard.approve(job)
     cfg, script, tl, entries = _load(job)
     voices = {v["scene"]: [Word(**w) for w in v["words"]]
               for v in json.loads((job / "voice.json").read_text(encoding="utf-8"))}

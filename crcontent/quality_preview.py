@@ -130,6 +130,60 @@ def look_checks(checks: list, looks: list[tuple[int, str, dict]]) -> None:
                f"{len(looks)} media files, up to {LOOK_FRAMES} frames each: no strong blur, exposure or colour problem.")
 
 
+def continuity_checks(checks: list, shots: list[dict], starts: list[float]) -> None:
+    """Where the story's picture switches species, place or look unexpectedly (continuity.py: a local vision model, no
+    AI credit). Hints to review, never failures: look-alike animals fool it, and a change of place can be the story."""
+    if not shots:
+        return
+    from . import continuity
+    try:
+        found = continuity.find(shots)
+    except Exception as e:  # noqa: BLE001 - no model, no GPU memory, download failed: the rest of the report stands
+        _check(checks, "continuity", "visual", "not_checked", "Visual continuity (species, setting, look)",
+               f"The local vision model couldn't run: {str(e)[:160]}")
+        return
+    for f in found:
+        i = f["scene"]
+        if f["kind"] == "species":
+            item = _check(checks, f"continuity.species.{i}", "visual", "warning",
+                          f"Scene {i + 1} may show a {f['seen']}, not the {f['expected']}",
+                          f"The vision model is {f['sure']:.0%} sure this picture is the {f['seen']} from elsewhere in the "
+                          f"story, while the scene is about the {f['expected']}. Look-alike animals can fool it.",
+                          "medium", f"Check the clip; pick footage of the {f['expected']} if it's wrong.", starts[i])
+        elif f["kind"] == "setting":
+            item = _check(checks, f"continuity.setting.{i}", "visual", "warning",
+                          f"Scene {i + 1} jumps from {f['before']} to {f['after']}",
+                          f"Still on the {f['subject']}, but scene {f['other'] + 1} looks like {f['before']}: an unexplained "
+                          "change of place breaks continuity.", "low",
+                          "Fine if the story moves there; otherwise pick a clip from the same kind of place.", starts[i])
+        elif f["kind"] == "repeat":
+            item = _check(checks, f"variety.repeat.{i}", "visual", "warning",
+                          f"Scene {i + 1} looks almost the same as scene {f['other'] + 1}",
+                          f"Two different clips, but the pictures match {f['sim']:.0%}: viewers see the same shot twice.",
+                          "low", f"Swap one for another angle of the {f['subject']} (a close-up, a wide shot or a "
+                          "behaviour not shown yet).", starts[i])
+        elif f["kind"] == "variety":
+            n = f["last"] - i + 1
+            item = _check(checks, f"variety.size.{i}", "visual", "warning",
+                          f"Scenes {i + 1}–{f['last'] + 1}: {n} {f['size']}s in a row",
+                          f"The {f['subject']} is framed the same way for {n} scenes; a stretch with no change of shot "
+                          "size feels static.", "low",
+                          f"Put a {f['suggest']} cutaway in the middle of the run.", starts[i])
+        else:
+            item = _check(checks, f"continuity.look.{i}", "visual", "warning",
+                          f"Scene {i + 1}'s {f['subject']} looks unlike the scenes around it",
+                          f"Similarity to the rest of the {f['subject']} scenes: {f['sim']:.2f}. It may be another "
+                          "animal or a very different-looking individual.", "low",
+                          "Check it's the same subject; swap the clip if it isn't.", starts[i])
+        _scene(item, i)
+    if not any(f["kind"] in ("species", "setting", "look") for f in found):
+        _check(checks, "continuity", "visual", "pass", "Story stays visually consistent",
+               f"{len(shots)} scenes compared by a local vision model: no unexpected species, setting or look change.")
+    if not any(f["kind"] in ("repeat", "variety") for f in found):
+        _check(checks, "variety", "visual", "pass", "Shots vary",
+               f"{len(shots)} scenes compared: no near-identical shots, no long run at one shot size.")
+
+
 def rights_checks(checks: list, script: VideoScript, music: str) -> None:
     """What the app knows about each file's licence (rights.py) and the music's, before rendering. Your own record:
     YouTube's copyright checks only run after upload."""
@@ -398,6 +452,83 @@ def history_footage_checks(checks: list, plan) -> None:
         _check(checks, "history.visual", "visual", "pass", "No evidence shot uses a stand-in picture")
 
 
+CLAIMS_LISTED = 12  # claims spelled out in the "no fact-check notes" item; the rest are counted
+
+
+def evidence_checks(checks: list, script: VideoScript, plan, starts: list[float], lengths: list[float]) -> None:
+    """Evidence-aware storytelling (evidence.py, text only): claims a fact-check note doesn't back, a line naming one
+    animal over footage of another, and AI or stand-in pictures under a claim with no "illustrative" label."""
+    from . import continuity, evidence
+
+    scenes = script.scenes
+    span = lambda i: (starts[i], starts[i] + lengths[i]) if i < len(lengths) and lengths[i] else ()  # noqa: E731
+    said = [evidence.claims(sc.narration) for sc in scenes]
+
+    # claims and their fact-check notes
+    notes = [f for f in script.facts if f.strip()]  # a "Sources:" line names works, it can't back one number
+    found = [(i, c) for i, cs in enumerate(said) for c in cs]
+    if found and not notes:
+        listed = "\n".join(f"Scene {i + 1}: “{c[:90]}”" for i, c in found[:CLAIMS_LISTED])
+        more = len(found) - CLAIMS_LISTED
+        _scene(_check(checks, "evidence.claims", "storytelling", "warning",
+                      f"{len(found)} factual claim{'s' if len(found) != 1 else ''} with no fact-check notes",
+                      listed + (f"\n…and {more} more." if more > 0 else ""), "low",
+                      "Check each against a reliable source, then write one note per claim in Post → Fact check → "
+                      "Notes, with its number and source (\"Octopus: three hearts (Smithsonian)\"). Each claim a note "
+                      "covers drops off this list."), found[0][0])
+    elif found:
+        loose = [(i, c) for i, c in found if not evidence.covered(c, notes)]
+        for i, c in loose:
+            _scene(_check(checks, f"evidence.claim.{i}.{evidence.sentences(scenes[i].narration).index(c)}", "storytelling",
+                          "warning", f"Scene {i + 1}: no fact-check note backs this claim", f"“{c[:140]}”", "low",
+                          "Check it against a source and add a note in Post → Fact check → Notes, or soften the wording.", *span(i)), i)
+        if not loose:
+            _check(checks, "evidence.claims", "storytelling", "pass", "Every factual claim has a fact-check note",
+                   f"{len(found)} claim(s) matched to your notes by their numbers and key words.")
+
+    # the line names one subject, the footage is another (subjects from the footage queries)
+    queried = [i for i, sc in enumerate(scenes) if sc.visual_query.strip() and (sc.media or not script.art_style)]
+    subs = continuity.subjects([scenes[i].visual_query for i in queried])
+    heads = {continuity.head(s) for s in subs}
+    for i, sub in zip(queried, subs):
+        names = evidence.named(scenes[i].narration, heads)
+        # fine when the footage description mentions any animal the line names ("..., then an octopus")
+        if len(heads) > 1 and names and not evidence.named(scenes[i].visual_query, names):
+            what = " and the ".join(sorted(names))
+            _scene(_check(checks, f"evidence.subject.{i}", "storytelling", "warning",
+                          f"Scene {i + 1}: the line is about the {what}, the footage is the {sub}",
+                          f"“{scenes[i].narration.strip()[:120]}”", "medium",
+                          f"Show the {what} here, or reword the line to match the footage.", *span(i)), i)
+
+    # pictures that aren't the real thing, under a claim, with nothing on screen saying so
+    where = {sc.narration.strip(): i for i, sc in reversed(list(enumerate(scenes)))}
+    stand_in: dict[int, str] = {}
+    for shot in (plan.shots if plan is not None else []):
+        i, f = where.get(next((s.narration.strip() for s in plan.scenes if s.id == shot.scene_id), "")), shot.footage
+        if i is not None and f and f.depicts == "illustrative" and f.file and Path(f.file).name in {
+                Path(m).name for m in (scenes[i].media, *(b.media for b in scenes[i].broll)) if m}:
+            stand_in[i] = "stand-in footage"
+    if script.art_style:
+        stand_in |= {i: "an AI picture" for i, sc in enumerate(scenes) if not sc.media}
+    flagged = 0
+    for i, what in sorted(stand_in.items()):
+        if not said[i]:
+            continue
+        lo, hi = span(i) or (starts[i] if i < len(starts) else 0.0, float("inf"))
+        on_screen = [scenes[i].on_screen_text, *(t.text for t in scenes[i].texts)]
+        on_screen += [str(v) for c in script.clips if c.track == "graphics" and lo <= c.start < hi
+                      for v in c.props.values() if isinstance(v, str) and len(v) < 200]
+        if not evidence.labelled(on_screen):
+            flagged += 1
+            _scene(_check(checks, f"evidence.label.{i}", "storytelling", "warning",
+                          f"Scene {i + 1}: {what} under a factual claim, not labelled",
+                          f"“{said[i][0][:120]}” plays over {what}: viewers may take it as the real thing.", "medium",
+                          "Add a Source label graphic (ILLUSTRATIVE) or a text saying it's an illustration.", *span(i)), i)
+    if stand_in and not flagged:
+        _check(checks, "evidence.labels", "storytelling", "pass", "Illustrative pictures are labelled or carry no claim",
+               f"{len(stand_in)} scene(s) with AI or stand-in pictures checked.")
+
+
 def plan_footage_checks(checks: list, plan, scenes: list, starts: list[float] = (), lengths: list[float] = ()) -> None:
     """Each planned shot's footage that is in the video (visual intelligence plan 12.1): an exact action it doesn't
     show, a subject it may not show, a check that wasn't sure, and quality to review, tied to the scene, its time and
@@ -449,22 +580,23 @@ def plan_footage_checks(checks: list, plan, scenes: list, starts: list[float] = 
 
 
 def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[float], full: bool, plan=None,
-                  research=None) -> dict:
+                  research=None, aspect: str = "9:16") -> dict:
     """lengths: each scene's length in seconds as the editor's timeline has it (0 = not voiced yet).
     plan: the draft's Director Plan (None: the story-beat checks say not checked)."""
     rules, checks = rules_for("short_preview"), []
-    W, H = frame_size("9:16")
+    long = aspect == "16:9"  # a long video: the same checks, but no Shorts length limit
+    W, H = frame_size(aspect if long else "9:16")
     from .profiles import stamp
 
-    result = {"stage": "preview", "profile": "short", "profile_label": "Shorts", "mode": "full" if full else "quick",
-              "channel_profile": stamp({}, plan).get("channel_profile_name", ""),
+    result = {"stage": "preview", "profile": "short", "profile_label": "Long video" if long else "Shorts",
+              "mode": "full" if full else "quick", "channel_profile": stamp({}, plan).get("channel_profile_name", ""),
               "created": datetime.now().isoformat(timespec="seconds"), "checks": checks, "cancelled": False,
               "sampled": "project data" + (" and a probe and a few frames of every media file" if full else " only (no media decoded)")}
     profile = LANGS.get(lang, LANGS["en"])
     scenes = script.scenes
     lengths = [*lengths, *[0.0] * len(scenes)][: len(scenes)]
 
-    _check(checks, "project.size", "technical", "pass", f"Renders at {W}×{H} (9:16)")
+    _check(checks, "project.size", "technical", "pass", f"Renders at {W}×{H} ({'16:9' if long else '9:16'})")
     if not scenes:
         _check(checks, "structure.scenes", "storytelling", "fail", "No scenes", "", "critical", "Add a scene.")
         return _finish(result, SHORT_NOT_YET)
@@ -485,7 +617,7 @@ def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[floa
                f"Scenes {', '.join(str(i + 1) for i in unvoiced)} have no voiceover generated yet.")
     else:
         total = sum(lengths)
-        status = "fail" if total > rules["max_sec"] else "pass"
+        status = "fail" if total > rules["max_sec"] and not long else "pass"
         _check(checks, "timing.total", "technical", status, f"Length about {int(total // 60)}:{total % 60:04.1f}",
                f"Over {rules['max_sec'] // 60} min it won't be a Short." if status == "fail" else "From the voiceover timeline.",
                "high" if status == "fail" else "info", "Shorten the script." if status == "fail" else "")
@@ -495,6 +627,7 @@ def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[floa
     probes: dict[Path, dict | None] = {}
     looks: list[tuple[int, str, dict]] = []
     looked: set[Path] = set()
+    shots: list[dict] = []  # each scene's main footage, for the continuity check
     for i, sc in enumerate(scenes):
         refs = [("media", sc.media), ("second clip", sc.media2 if sc.layout == "split" else "")]
         refs += [(f"cutaway {k + 1}", b.media) for k, b in enumerate(sc.broll)]
@@ -529,7 +662,11 @@ def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[floa
                 _scene(_check(checks, f"media.start.{i}", "technical", "fail",
                               f"Scene {i + 1}: footage starts at {sc.media_start:.1f} s, past the clip's end ({p['dur']:.1f} s)",
                               "", "high", "Move the start point back in the timeline."), i)
-            elif f not in looked:  # each file once: from where this scene starts it
+                continue
+            if label == "media" and lengths[i]:
+                shots.append({"scene": i, "file": str(f), "start": max(sc.media_start, 0.0), "length": lengths[i],
+                              "still": p["still"], "query": sc.visual_query})
+            if f not in looked:  # each file once: from where this scene starts it
                 looked.add(f)
                 start = max(sc.media_start, 0.0) if label == "media" else 0.0
                 if m := _media_look(f, start, p["still"]):
@@ -541,6 +678,7 @@ def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[floa
 
     if full:
         look_checks(checks, looks)
+        continuity_checks(checks, shots, starts)
     else:
         _check(checks, "visual.footage", "visual", "not_checked", "Footage quality (blur, exposure, colour)",
                "Run a Full check: it samples frames from every media file.")
@@ -615,6 +753,7 @@ def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[floa
     timeline_checks(checks, script, sum(lengths) if not unvoiced else 0)
     plan_story_checks(checks, plan, scenes, starts, lengths)
     plan_footage_checks(checks, plan, scenes, starts, lengths)
+    evidence_checks(checks, script, plan, starts, lengths)
 
     # --- storytelling (advice, never a verdict) ---
     first = scenes[0].narration.strip()
@@ -845,6 +984,7 @@ class ShortPreviewRequest(BaseModel):
     lengths: list[float] = []
     full: bool = False
     draft: str = ""  # its Director Plan feeds the story-beat checks
+    aspect: str = "9:16"  # "16:9": a long video (no Shorts length limit)
 
 
 STORY_ASPECTS = ("hook", "promise", "early_payoff", "purpose", "structure", "ending")
@@ -1122,7 +1262,7 @@ def preview_short(req: ShortPreviewRequest):
             research = hr.load(drafts.DRAFTS_DIR / req.draft / "research.json")
         except (ValueError, OSError):
             pass  # an unreadable brief: the hook is judged without it
-    return inspect_short(req.script, req.lang, req.music, req.lengths, req.full, plan, research)
+    return inspect_short(req.script, req.lang, req.music, req.lengths, req.full, plan, research, req.aspect)
 
 
 def _song_report(folder: Path) -> Path:

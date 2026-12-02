@@ -32,6 +32,8 @@ class Voice:
     seconds: float      # the audio's length
     words: list[Word] = field(default_factory=list)
     timing: str = ""    # where the word times come from: engine | aligned | estimated
+    text: str = ""      # the narration it was made from ("" in voice.json files from before it was kept)
+    stale: bool = False  # the narrator or speed changed in the editor since: voiced again at render (editor.choose)
 
     def to_json(self) -> dict:
         return {**self.__dict__, "words": [w.__dict__ for w in self.words]}
@@ -138,8 +140,9 @@ def _recorded(path: Path, text: str, lang: str, seconds: float, log) -> tuple[li
     return _weighted(tokens, min(0.15, seconds * 0.05), max(seconds - 0.15, 0.1)), "estimated"
 
 
-def make_voices(script: Script, media: Path, out: Path, cfg: dict, log=print) -> list[Voice]:
-    """One Voice per scene, its audio copied into `out` (the job's voice/ folder)."""
+def make_voices(script: Script, media: Path, out: Path, cfg: dict, log=print, on_voice=None) -> list[Voice]:
+    """One Voice per scene, its audio copied into `out` (the job's voice/ folder). `on_voice(voices so far)` after
+    each scene, so the editor can play the ones that are ready while the rest are made."""
     engine = cfg["voice"]["engine"]
     if engine not in ("edge", "elevenlabs", "files"):
         raise ValueError(f"Unknown voice engine {engine!r} in longform.json (edge, elevenlabs or files).")
@@ -153,6 +156,8 @@ def make_voices(script: Script, media: Path, out: Path, cfg: dict, log=print) ->
             continue
         if not text and not own:
             voices.append(Voice(scene.n, "", 0.0))
+            if on_voice:
+                on_voice(voices)
             continue
         if own:  # your recording always wins, whatever the engine
             name = f"scene-{scene.n:02d}{own.suffix.lower()}"
@@ -165,8 +170,10 @@ def make_voices(script: Script, media: Path, out: Path, cfg: dict, log=print) ->
             shutil.copy(src, out / name)
             seconds, timing = duration(out / name), "engine"
             words = punctuated(text, voiceover.with_emoji(text, words))
-        voices.append(Voice(scene.n, name, seconds, words, timing))
+        voices.append(Voice(scene.n, name, seconds, words, timing, text))
         log(f"      scene {scene.n:02d}: {seconds:5.1f}s {'(your recording)' if own else ''}".rstrip())
+        if on_voice:
+            on_voice(voices)
     if missing:
         raise RuntimeError(f"The voice engine is files, but there's no recording for scene(s) "
                            f"{', '.join(map(str, missing))} in {media} (scene-XX.wav).")

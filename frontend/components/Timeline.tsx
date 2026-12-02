@@ -1,9 +1,9 @@
 "use client";
 
-import { ChevronDown, ChevronUp, Copy, Eye, EyeOff, Keyboard, Lock, LockOpen, Pause, Play, Plus, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowLeftToLine, ChevronDown, Maximize2, ChevronUp, Copy, Eye, EyeOff, Keyboard, Lock, LockOpen, Pause, Play, Plus, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { api, fileUrl, type Clip, type TrackName, type TrackState } from "@/lib/api";
-import { duplicateIn, makeClip, moveTo, nudge, pasteAt, replace, snap, SNAP_PX, snapTargets, splitAt, trackOf, trimEnd, trimStart } from "@/lib/clips";
+import { duplicateIn, makeClip, moveTo, nudge, pasteAt, replace, rippleDelete, snap, SNAP_PX, snapTargets, splitAt, trackOf, trimEnd, trimStart } from "@/lib/clips";
 import { houseProps, templateDefaults } from "@/lib/templates";
 import { soundLength, useCatalog } from "./ClipInspector";
 import { isImagePath } from "@/lib/format";
@@ -17,9 +17,11 @@ import { Button, IconButton } from "./ui";
 type Strip = { duration: number; frames: number; sprite: string };
 type Peaks = { rate: number; peaks: number[] };
 const VIDEO_H = 52;
+const MIN_PPS = 2; // low enough to fit an 8-minute documentary on screen
 
 /** What a pointer drag on the timeline is doing. */
 type Drag =
+  | { kind: "scrub" }
   | { kind: "slip"; uid: string; x: number; from: number; max: number }
   | { kind: "scene"; uid: string; x: number; over: number }
   | { kind: "item"; uid: string; list: "broll" | "texts"; k: number; x: number; at: number; duration: number; edge: boolean; max: number }
@@ -38,8 +40,11 @@ const SHORTCUTS: [string, string][] = [
   ["Ctrl + C / Ctrl + V", "Copy / paste at the playhead (works across drafts)"],
   ["Ctrl + D", "Duplicate"],
   ["S", "Split at the playhead"],
+  ["Q / W", "Trim the start / end to the playhead"],
+  ["Ctrl + scroll", "Zoom the timeline"],
   ["← / →", "Nudge 0.1 s (Shift: 1 s)"],
   ["Delete", "Delete the selection"],
+  ["Shift + Delete", "Ripple delete: later clips on the lane slide left to close the gap"],
   ["Ctrl + Z / Ctrl + Y", "Undo / redo"],
   ["?", "Show this list"],
 ];
@@ -182,14 +187,20 @@ export function Timeline({
   const doSplit = () => {
     if (sel && !selLocked) setClips((cs) => splitAt(cs, sel.id, now));
   };
+  // CapCut's Q / W: cut away the part of the selected clip before / after the playhead
+  const doTrim = (side: "start" | "end") => {
+    if (!sel || selLocked || now <= sel.start || now >= sel.start + sel.duration) return;
+    const next = side === "start" ? trimStart(sel, now) : trimEnd(sel, now);
+    setClips((cs) => replace(cs, sel.id, () => [next]));
+  };
   const doDuplicate = () => {
     if (!sel || selLocked) return;
     const next = duplicateIn(clips, sel.id);
     setClips(() => next);
     onSelectClip?.(next[next.length - 1].id, false);
   };
-  const doDelete = () => {
-    if (editable.length) setClips((cs) => cs.filter((c) => !editable.includes(c.id)));
+  const doDelete = (ripple = false) => {
+    if (editable.length) setClips((cs) => (ripple ? rippleDelete(cs, editable) : cs.filter((c) => !editable.includes(c.id))));
     setPicked([]);
   };
   const doCopy = () => {
@@ -219,9 +230,9 @@ export function Timeline({
     onSelectClip?.(c.id, false);
   };
   // keys for the selected clip (not while typing): Delete, S splits at the playhead, Ctrl+D duplicates, arrows nudge
-  const keys = useRef({ doSplit, doDuplicate, doDelete, doCopy, doPaste, sel, selLocked, editable, clips, timeline, open });
+  const keys = useRef({ doTrim, doSplit, doDuplicate, doDelete, doCopy, doPaste, sel, selLocked, editable, clips, timeline, open });
   useEffect(() => {
-    keys.current = { doSplit, doDuplicate, doDelete, doCopy, doPaste, sel, selLocked, editable, clips, timeline, open };
+    keys.current = { doTrim, doSplit, doDuplicate, doDelete, doCopy, doPaste, sel, selLocked, editable, clips, timeline, open };
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -241,8 +252,9 @@ export function Timeline({
         setPicked(k.clips.slice(1).map((c) => c.id));
       } else if (!k.sel) return;
       else if (key === "escape") setPicked([]);
-      else if (e.key === "Delete" || e.key === "Backspace") k.doDelete();
+      else if (e.key === "Delete" || e.key === "Backspace") k.doDelete(e.shiftKey);
       else if (key === "s" && !mod) k.doSplit();
+      else if ((key === "q" || key === "w") && !mod) k.doTrim(key === "q" ? "start" : "end");
       else if (key === "d" && mod) k.doDuplicate();
       else if (key === "c" && mod && !window.getSelection()?.toString()) k.doCopy(); // highlighted text copies as usual
       else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && k.editable.length) {
@@ -272,6 +284,32 @@ export function Timeline({
     setDrag({ kind: "clip", id: c.id, mode, x: e.clientX, orig: c, moved: false });
   }
 
+  // Ctrl + wheel zooms around the pointer (native listener: React's wheel handler is passive, so it can't stop page zoom)
+  const ppsRef = useRef(pps);
+  useEffect(() => {
+    ppsRef.current = pps;
+  }, [pps]);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const x = e.clientX - el.getBoundingClientRect().left;
+      const t = (x + el.scrollLeft) / ppsRef.current;
+      const next = Math.min(200, Math.max(MIN_PPS, ppsRef.current * (e.deltaY < 0 ? 1.2 : 1 / 1.2)));
+      setPps(next);
+      requestAnimationFrame(() => (el.scrollLeft = Math.max(0, t * next - x)));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [open]);
+  const fit = () => {
+    const el = scroller.current;
+    if (el) setPps(Math.min(200, Math.max(MIN_PPS, (el.clientWidth - 40) / Math.max(total, 1))));
+    if (el) el.scrollLeft = 0;
+  };
+
   // keep the playhead in view while playing
   useEffect(() => {
     const el = scroller.current;
@@ -298,6 +336,7 @@ export function Timeline({
 
   function move(e: ReactPointerEvent<HTMLElement>) {
     if (!drag) return;
+    if (drag.kind === "scrub") return timeline.seekTime(Math.min(timeAt(e.clientX), total));
     const dt = (e.clientX - drag.x) / pps;
     if (drag.kind === "clip") {
       if (!drag.moved && Math.abs(e.clientX - drag.x) < 4) return; // still a click
@@ -419,8 +458,9 @@ export function Timeline({
     );
   };
   const width = Math.max(total, 1) * pps + 120;
-  const ticks = Array.from({ length: Math.ceil(total) + 1 }, (_, s) => s);
-  const labelEvery = pps >= 60 ? 1 : pps >= 25 ? 5 : 10;
+  const labelEvery = pps >= 60 ? 1 : pps >= 25 ? 5 : pps >= 8 ? 10 : 60;
+  const tickEvery = labelEvery === 60 ? 10 : 1; // zoomed far out, a tick a second is just a grey smear
+  const ticks = Array.from({ length: Math.floor(total / tickEvery) + 1 }, (_, i) => i * tickEvery);
 
   return (
     <section aria-label="Timeline" className="shrink-0 border-t border-line bg-panel">
@@ -449,8 +489,11 @@ export function Timeline({
                 <IconButton label="Duplicate (Ctrl+D)" disabled={selLocked} onClick={doDuplicate}>
                   <Copy className="size-4" />
                 </IconButton>
-                <IconButton label="Delete (Delete key)" tone="danger" disabled={selLocked} onClick={doDelete}>
+                <IconButton label="Delete (Delete key)" tone="danger" disabled={selLocked} onClick={() => doDelete()}>
                   <Trash2 className="size-4" />
+                </IconButton>
+                <IconButton label="Ripple delete: close the gap (Shift+Delete)" tone="danger" disabled={selLocked} onClick={() => doDelete(true)}>
+                  <ArrowLeftToLine className="size-4" />
                 </IconButton>
               </div>
             )}
@@ -475,11 +518,14 @@ export function Timeline({
                   </div>
                 )}
               </div>
-              <IconButton label="Zoom out" onClick={() => setPps((p) => Math.max(10, Math.round(p / 1.5)))}>
+              <IconButton label="Fit the whole video" onClick={fit}>
+                <Maximize2 className="size-4" />
+              </IconButton>
+              <IconButton label="Zoom out" onClick={() => setPps((p) => Math.max(MIN_PPS, p / 1.5))}>
                 <ZoomOut className="size-4" />
               </IconButton>
-              <input type="range" aria-label="Zoom" min={10} max={200} value={pps} onChange={(e) => setPps(Number(e.target.value))} className="w-24 accent-cobalt" />
-              <IconButton label="Zoom in" onClick={() => setPps((p) => Math.min(200, Math.round(p * 1.5)))}>
+              <input type="range" aria-label="Zoom" min={MIN_PPS} max={200} value={pps} onChange={(e) => setPps(Number(e.target.value))} className="w-24 accent-cobalt" />
+              <IconButton label="Zoom in" onClick={() => setPps((p) => Math.min(200, p * 1.5))}>
                 <ZoomIn className="size-4" />
               </IconButton>
             </div>
@@ -518,7 +564,14 @@ export function Timeline({
               onPointerDown={(e) => e.button === 0 && e.target === e.currentTarget && timeline.seekTime(timeAt(e.clientX))}
             >
               {/* ruler */}
-              <div className="relative h-5 cursor-pointer" onPointerDown={(e) => timeline.seekTime(timeAt(e.clientX))}>
+              <div
+                className="relative h-5 cursor-ew-resize"
+                title="Click or drag to move the playhead"
+                onPointerDown={(e) => {
+                  timeline.seekTime(timeAt(e.clientX));
+                  begin(e, { kind: "scrub" });
+                }}
+              >
                 {ticks.map((s) => (
                   <span key={s} className="absolute top-0 h-full border-l border-line" style={{ left: s * pps, height: s % labelEvery ? 6 : 12 }}>
                     {s % labelEvery === 0 && <span className="absolute top-0 left-1 font-mono text-2xs text-ink-soft">{s}</span>}
@@ -532,7 +585,8 @@ export function Timeline({
                   const s = seg.scene;
                   const strip = seg.footage ? strips[seg.footage] : null;
                   const photo = seg.footage && isImagePath(seg.footage);
-                  const frameW = strip && strip.duration ? (pps * strip.duration) / strip.frames : 0;
+                  const speed = s.layout === "split" ? 1 : s.speed || 1;
+                  const frameW = strip && strip.duration ? (pps * strip.duration) / strip.frames / speed : 0; // faster footage packs more frames in
                   const dragged = drag?.kind === "scene" && drag.uid === s.uid;
                   return (
                     <div
@@ -551,12 +605,13 @@ export function Timeline({
                         backgroundImage: strip ? `url('${fileUrl(strip.sprite)}')` : undefined,
                         backgroundSize: photo ? "auto 100%" : frameW ? `${frameW * strip!.frames}px 100%` : undefined,
                         backgroundRepeat: "repeat-x",
-                        backgroundPositionX: frameW ? -(s.media_start ?? 0) * pps : 0,
+                        backgroundPositionX: frameW ? -((s.media_start ?? 0) * pps) / speed : 0,
                       }}
                     >
                       <span className="pointer-events-none absolute top-1 left-2 rounded bg-black/60 px-1 text-2xs font-semibold text-white">
                         {seg.index + 1}
                         {s.layout && s.layout !== "fill" ? ` · ${s.layout === "fit" ? "Fit" : "Split"}` : ""}
+                        {speed !== 1 ? ` · ${speed}x` : ""}
                       </span>
                       {seg.footage && !photo && (
                         <span
@@ -699,7 +754,9 @@ export function Timeline({
               </div>
 
               {/* playhead */}
-              <span className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-danger" style={{ left: now * pps }} />
+              <span className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-danger" style={{ left: now * pps }}>
+                <span aria-hidden className="absolute -top-0.5 -left-[5px] size-3 rotate-45 rounded-sm bg-danger" />
+              </span>
             </div>
           )}
         </div>

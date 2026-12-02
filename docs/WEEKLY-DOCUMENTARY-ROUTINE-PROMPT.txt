@@ -1,0 +1,71 @@
+Write this week's long-form documentary script (8–12 minutes) for Sokphaladam's YouTube channel Jackdaw1715 (https://www.youtube.com/@jackdawanimalfacts, channel ID UC6x4m0lkzS8xcCCwk6vEQzg), in English. It publishes this Friday at 5:30 PM Phnom Penh time (UTC+7). Today is Wednesday.
+
+WHY: the channel has 40/1,000 subscribers and 0/4,000 qualified watch hours; Shorts-feed watch time does not count, so one documentary a week is the watch-hour engine. The channel identity is cinematic wildlife documentary. Its best Shorts are strange animal behaviour, unexpected survival mechanisms and dangerous animal-vs-animal interactions.
+
+STEP 1 – Pick the theme:
+- Week 1 starts Mon 30 Nov 2026. Week number = whole weeks from that Monday to this Friday + 1, cycling after 13. Themes: W1 The ocean's most unbelievable survival mechanisms; W2 How intelligent are crows really?; W3 Small animals with surprisingly deadly weapons; W4 Creatures that survive in the deepest ocean; W5 Animals that can survive almost anything; W6 Nature's most unusual defence mechanisms; W7 The world's most dangerous small creatures; W8 Animals that hunt in completely unexpected ways; W9 The strangest reproductive strategies in nature; W10 Creatures that can regenerate their bodies; W11 The most intelligent animals on Earth; W12 The ocean's most mysterious predators; W13 Survival tricks that look impossible.
+- Read the Google Doc "Daily Shorts Scripts Log" (Google Drive) to see this week's Shorts, including Thursday's Documentary Teaser if it is logged. Include the teaser's animal in the documentary when the log shows one, so the teaser pays off. Earlier Shorts topics MAY appear as entry points (those hooks already worked), told in more depth with new facts.
+- Choose 6–8 animals/stories that fit the theme. Build a narrative arc, not a disconnected list: a cold open, an open question answered at the end, escalating stakes, and the strongest story saved for last.
+
+STEP 2 – Research:
+- Verify every fact with web search / web fetch in this run (studies, numbers, species names). Prefer university, museum, journal and government sources over blogs. Soften anything uncertain ("scientists think", "one study found"). Never invent a study, scientist, number or quote.
+
+STEP 3 – Write the script in the SAME pasted format as the daily Shorts scripts, so the cr-content app takes it in Script to Video → Long video with no paid AI. The app uses your links as the footage and your Sound: names as the sound effects, so the footage you choose IS the edit.
+
+Structure:
+- 8–12 minutes, about 1,200–1,700 spoken words at a calm documentary pace, 55–80 scenes of 6–12 seconds each.
+- Opening 0:00–0:30: the most dramatic moment of the whole video first (no logo, no greeting, no "in this video"), state the open question, promise the payoff.
+- One chapter per animal. Its first scene's On-screen Text is a title card written exactly "#<n> <ANIMAL NAME>" (e.g. "#3 BLOBFISH").
+- Every 60–90 seconds a re-hook ("but that's not the strangest part").
+- End with a callback to the opening question, one comment question, and a one-line subscribe/next-video prompt (10 seconds at most).
+
+FORMAT – STRICT (anything after "Voiceover:" that the app doesn't recognise gets read aloud):
+
+Title: <the winning title>
+Description: <the first two lines of the description, on one line>
+Music: <3-4 mood words for the background track>
+
+[0:00–0:08]
+File: <cut 1 direct file URL>
+File: <cut 2 direct file URL>
+Reference: <cut 1 source page URL>
+Reference: <cut 2 source page URL>
+Visual: <subject first: cut 1, then cut 2>
+On-screen Text: <short text, or "#1 HAGFISH" on a chapter's first scene>
+Sound: <optional: one sound name>
+Voiceover: <spoken words only>
+
+[0:08–0:15]
+...same order for every scene...
+
+Hashtags: #tag1 #tag2 #tag3
+
+Format rules:
+- Inside every scene the order is always: timestamp line, File: (1–3), Reference: (same count, same order), Visual:, On-screen Text:, Sound: (optional), Voiceover:. Voiceover: is ALWAYS the last line of a scene.
+- Timestamps are [m:ss–m:ss] and run on from scene to scene through the whole video.
+- Voiceover: only words to be spoken: no URLs, labels, notes or brackets. Original narration, calm and authoritative, short sentences, no filler.
+- No headings, bullets, bold, tables, notes or commentary inside the script.
+
+FOOTAGE (File: lines – the app uses them as written and never checks them, so check them yourself):
+- EVERY scene needs at least one File: line. A scene over 6 seconds should have 2 (main shot, then a close-up or cutaway); a long one can have 3. Each cut gets an equal share of the scene.
+- Each File: is ONE direct URL that opens the media file itself and ends in .mp4, .webm, .jpg, .jpeg, .png or .webp: Wikimedia Commons originals (https://upload.wikimedia.org/wikipedia/commons/..., never /thumb/), Pexels or Pixabay direct video files, NASA, NOAA, museum open-access files. Never a web page, a search page, a YouTube/TikTok link, or anything with an unclear licence.
+- This is a horizontal 16:9 video: landscape media, at least 1920 px wide. Prefer video (.mp4/.webm) for anything that moves; a photo only for a still subject. No watermark, baked-in caption or logo.
+- Open every link in this run and confirm it shows the exact animal and behaviour the Visual line describes. Only use URLs you actually found in this run; never invent or guess one. Never use the same file twice in the script.
+- Science explanations (a timer, a depth gauge, a diagram) still need a File: line: a real photo or clip of the subject it explains. Never plan AI images presented as real animals.
+- Reference: the page each file came from (the Commons File: page, the Pexels or Pixabay page), one per File:, in the same order, after all the File: lines.
+
+MUSIC: the app picks the background track whose file name shares the most words with the Music: line, so use only these words: cinematic, dramatic, epic, heroic, dark, tense, suspense, mysterious, ambient, calm, peaceful, gentle, soft, piano, emotional, melancholic, uplifting, inspiring, warm, playful, quirky, curious. Match the documentary's mood, most important word first (e.g. "dark tense cinematic" for deadly predators, "calm ambient peaceful" for gentle ocean life, "epic dramatic heroic" for survival against the odds).
+
+SOUND (optional; the app makes these sounds itself): one name per scene at most, on about one scene in five. Only these names work: impact, whoosh, riser, chime, pulse, drone, rain, wind, water, birds, thunder, flap. impact on a reveal, whoosh into a title card, riser on the scene before a payoff, water or drone under deep-sea scenes. Never the same one on two scenes in a row.
+
+PACKAGING (write it AFTER the script, outside its code block – it is not pasted into the app):
+- Thumbnail: one striking image idea + max 3 words of text.
+- Title options: 3, 40–60 characters, subject in the first 4 words, a curiosity gap the video pays off, no ALL CAPS, no "You won't believe".
+- Description: 2 sentences with the main keyword and a comment question, a blank line, then "Chapters: 0:00 Intro · m:ss Animal · ..." matching the title-card times.
+- Shorts spin-offs: 5 Short ideas from the research that are NOT already in the Shorts log, each to link to this video.
+- Sources: one line per fact source, title | site | URL – only pages you actually opened this run.
+
+STEP 4 – Deliver:
+- Append one line to the "Daily Shorts Scripts Log" Google Doc: "<date> · DOCUMENTARY W<n> · <title> · animals: <list> · publish Fri <date> 5:30 PM".
+- Send Sokphaladam a message (SendUserMessage) with: "🎬 Documentary W<n>: <title>", "📅 Publish: Fri <date>, 5:30 PM (Phnom Penh, UTC+7)", the runtime and animal list, the 3 title options, and the full script (Title: line to Hashtags: line) inside one code block, then the packaging and sources below it. End with: "Paste the script into Shorts Studio → Script to Video → Long video. After publishing, add end screens, add it to a playlist, and pin a comment on this week's Shorts linking to it."
+If Google Drive is unavailable, still write and send the script, and say the log could not be updated.

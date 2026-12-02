@@ -9,6 +9,8 @@ The script:
   "Chapters: 0:00 Intro · 0:45 Green heron" line) and **Shorts ...** (a list)
 
 On-screen Text is shown without its quotes. A line like "#10 GREEN HERON" makes that scene a title card.
+Optional columns Footage (direct file links, one per cut), Source (each link's credit page, same order) and Sound
+(sfx names): a script that brings its own footage needs no Gemini to plan or check it (footage.py).
 """
 import json
 import re
@@ -18,6 +20,9 @@ from pathlib import Path
 from ..importer import detect_lang
 
 COLUMNS = ("time", "visual", "onscreentext", "voiceover")
+EXTRA = {"footage": ("footage", "file", "files", "media"), "source": ("source", "sources", "reference", "references",
+                                                                    "credit"), "sound": ("sound", "sounds", "sfx")}
+LINK = re.compile(r"https?://[^\s<>|]+")
 CLOCK = re.compile(r"(?<![\d:])(\d{1,2}(?::\d{2}){1,2})(?![\d:])")
 RANK = re.compile(r"^#\s*(\d{1,3})\s*[:.\-–—]?\s+(.+)$")
 QUOTES = "\"'“”‘’«»„"
@@ -33,6 +38,9 @@ class Scene:
     part: str = ""      # the "## ..." heading the scene's table sits under
     rank: int | None = None   # "#10 GREEN HERON": a title card
     name: str = ""            # ... and its name ("GREEN HERON")
+    files: list[str] = field(default_factory=list)    # Footage column: direct file links, one per cut
+    sources: list[str] = field(default_factory=list)  # Source column: each file's credit page, same order
+    sounds: list[str] = field(default_factory=list)   # Sound column: sfx names, one per cut
 
 
 @dataclass
@@ -139,6 +147,8 @@ def _script_columns(head: list[str]) -> dict[str, int] | None:
         if not hits:
             return None
         found[col] = hits[0]
+    for col, names_ok in EXTRA.items():
+        found[col] = next((k for k, n in enumerate(names) if n in names_ok), None)
     return found
 
 
@@ -184,7 +194,7 @@ def parse(path: Path) -> Script:
             notes.append(f"skipped the table under \"{heading}\" (columns: {', '.join(head)})")
             continue
         for row in rows:
-            cell = lambda c: row[cols[c]] if cols[c] < len(row) else ""
+            cell = lambda c: row[cols[c]] if cols[c] is not None and cols[c] < len(row) else ""
             planned = clock(cell("time"))
             vo, visual, text = _plain(cell("voiceover")), _plain(cell("visual")), unquote(_plain(cell("onscreentext")))
             if not (vo or visual or text):
@@ -192,7 +202,8 @@ def parse(path: Path) -> Script:
             if planned is None:
                 planned = scenes[-1].planned if scenes else 0.0
                 notes.append(f"scene {len(scenes) + 1}: no time in \"{cell('time')}\"; placed after the one before")
-            scene = Scene(len(scenes) + 1, planned, visual, text, vo, heading)
+            scene = Scene(len(scenes) + 1, planned, visual, text, vo, heading, files=LINK.findall(cell("footage")),
+                          sources=LINK.findall(cell("source")), sounds=re.findall(r"[a-z]+", cell("sound").lower()))
             if m := RANK.match(text):
                 scene.rank, scene.name = int(m.group(1)), m.group(2).strip()
             scenes.append(scene)

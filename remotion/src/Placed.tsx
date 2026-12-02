@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import { createElement, type ComponentType, type ReactNode } from "react";
 import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 
 /** What every graphic shares (attention roadmap M5): where it sits, how big, turned, see-through, and how it comes
@@ -32,25 +32,45 @@ function look(preset: string, t: number) {
   }
 }
 
-export function placed<P extends object>(Inner: ComponentType<P>) {
-  const Placed = (props: P & Placement) => {
+/** A wide (16:9, a long video's) frame holds the 1080 x 1920 design centred, at full size so text reads as in a Short
+ *  (what reaches past the top and bottom is off frame: templates draw around the centre); `fit` templates, drawn over
+ *  the whole 9:16 frame (a spotlight's photo, maps, size comparison), are scaled to the frame's height instead. */
+function Design({ fit, children }: { fit: boolean; children: ReactNode }) {
+  const { width, height } = useVideoConfig();
+  if (width <= height) return <>{children}</>;
+  return (
+    <AbsoluteFill>
+      <div style={{ position: "absolute", left: (width - 1080) / 2, top: (height - 1920) / 2, width: 1080, height: 1920,
+        transform: fit ? `scale(${height / 1920})` : undefined }}>{children}</div>
+    </AbsoluteFill>
+  );
+}
+
+/** `Wide`: the template's own 16:9 design (Wide.tsx), drawn instead in a wide frame. It sits at its natural place
+ *  when Across / Down are the template's defaults (props.home, from graphic_templates.validate) and moves by how far
+ *  they are from them; a 9:16 design moves from the frame's centre, as always. */
+export function placed<P extends object>(Inner: ComponentType<P>, fit = false, Wide?: ComponentType<P>) {
+  const Placed = (props: P & Placement & { home?: [number, number] }) => {
     const frame = useCurrentFrame();
     const { durationInFrames, width, height } = useVideoConfig();
-    const { at_x: x = 0.5, at_y: y = 0.5, scale = 1, rotation = 0, opacity = 1, enter = "none", exit = "none" } = props;
+    const own = Wide && width > height ? Wide : null;
+    const [hx, hy] = own && props.home ? props.home : [0.5, 0.5];
+    const { at_x: x = hx, at_y: y = hy, scale = 1, rotation = 0, opacity = 1, enter = "none", exit = "none" } = props;
     const a = look(enter, interpolate(frame, [0, IN], [0, 1], ease));
     const b = look(exit, interpolate(frame, [durationInFrames - OUT, durationInFrames], [1, 0], ease));
-    const identity = x === 0.5 && y === 0.5 && scale === 1 && !rotation && opacity === 1 && enter === "none" && exit === "none";
-    if (identity) return <Inner {...props} />;
+    const body = own ? <AbsoluteFill>{createElement(own, props)}</AbsoluteFill> : <Design fit={fit}><Inner {...props} /></Design>;
+    const identity = x === hx && y === hy && scale === 1 && !rotation && opacity === 1 && enter === "none" && exit === "none";
+    if (identity) return body;
     return (
       <AbsoluteFill
         style={{
           opacity: opacity * a.o * b.o,
-          transform: `translate(${(x - 0.5) * width + a.dx + b.dx}px, ${(y - 0.5) * height + a.dy + b.dy}px) rotate(${rotation}deg) scale(${scale * a.s * b.s})`,
+          transform: `translate(${(x - hx) * width + a.dx + b.dx}px, ${(y - hy) * height + a.dy + b.dy}px) rotate(${rotation}deg) scale(${scale * a.s * b.s})`,
           transformOrigin: "50% 50%",
           clipPath: a.clip || b.clip ? `inset(0 ${Math.max(a.clip, b.clip)}% 0 0)` : undefined,
         }}
       >
-        <Inner {...props} />
+        {body}
       </AbsoluteFill>
     );
   };

@@ -6,8 +6,9 @@ import { LiveGraphic, liveProps, useLiveGraphics } from "./LiveGraphic";
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { API_BASE, api, DEFAULT_CAPTIONS, TRANSITIONS, fileUrl, keyword, type CaptionStyle, type ChannelProfile, type Clip, type Lang, type Look, type Options, type Scene, type TextOverlay, type TrackName, type TrackState } from "@/lib/api";
 import { audible, trackOf } from "@/lib/clips";
-import type { GraphicStill } from "@/lib/api";
+import type { GraphicStill, LongPackage } from "@/lib/api";
 import { loadCaptionFonts } from "@/lib/captionFonts";
+import { LongPackageOverlay } from "./LongPackageOverlay";
 import { isImagePath } from "@/lib/format";
 import { MEASURED_CYCLE, MOTION_CYCLE, shotAt, shotTransform } from "@/lib/pacing";
 import { cutBefore, type DraftTimeline, type Segment } from "@/lib/useDraftTimeline";
@@ -69,16 +70,17 @@ function captionAt(seg: Segment, t: number, perGroup: number, hold: boolean) {
 }
 
 /** One clip or photo, kept at `time` seconds in (looped) while the timeline plays or is scrubbed. */
-function Media({ src, time, playing, className = "", zoom = 1 }: { src: string; time: number; playing: boolean; className?: string; zoom?: number }) {
+function Media({ src, time, playing, className = "", zoom = 1, rate = 1 }: { src: string; time: number; playing: boolean; className?: string; zoom?: number; rate?: number }) {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const el = video.current;
     if (!el || !el.duration) return;
+    if (el.playbackRate !== rate) el.playbackRate = rate;
     const want = time % el.duration;
     if (Math.abs(el.currentTime - want) > (playing ? 0.35 : 0.05)) el.currentTime = want;
     if (playing && el.paused) el.play().catch(() => {});
     if (!playing && !el.paused) el.pause();
-  }, [time, playing]);
+  }, [time, playing, rate]);
   if (isImagePath(src)) {
     // eslint-disable-next-line @next/next/no-img-element -- local engine file
     return <img src={fileUrl(src)} alt="" style={{ transform: zoom !== 1 ? `scale(${zoom})` : undefined }} className={`h-full w-full ${className}`} />;
@@ -104,7 +106,9 @@ function Footage({ seg, offset, playing, look = "", pace, measured = false }: {
 }) {
   const scene = seg.scene;
   const src = seg.footage;
-  const time = offset + (scene.media_start ?? 0);
+  // the render retimes fill / fit footage only (render_scene's setpts), so a split plays at normal speed
+  const rate = scene.layout === "split" ? 1 : scene.speed || 1;
+  const time = offset * rate + (scene.media_start ?? 0);
   // like crcontent/render.py: the opening scene is lifted (it's the frame people see in the feed), the rest darkened
   // a little so white captions stay readable
   // a project's colour grade (a channel look) replaces both, as render_scene's `look` does
@@ -123,8 +127,8 @@ function Footage({ seg, offset, playing, look = "", pace, measured = false }: {
   if (scene.layout === "fit") {
     return (
       <div className="absolute inset-0 overflow-hidden">
-        <Media src={src} time={time} playing={playing} className="absolute inset-0 scale-110 object-cover blur-[3cqw] brightness-[0.8]" />
-        <Media src={src} time={time} playing={playing} className={`absolute inset-0 object-contain ${grade}`} />
+        <Media src={src} time={time} rate={rate} playing={playing} className="absolute inset-0 scale-110 object-cover blur-[3cqw] brightness-[0.8]" />
+        <Media src={src} time={time} rate={rate} playing={playing} className={`absolute inset-0 object-contain ${grade}`} />
       </div>
     );
   }
@@ -142,7 +146,7 @@ function Footage({ seg, offset, playing, look = "", pace, measured = false }: {
         transform: shotTransform(shot),
         filter: split ? `drop-shadow(${split} 0 0 rgb(255 0 0 / 0.55)) drop-shadow(-${split} 0 0 rgb(0 140 255 / 0.55))` : undefined,
       }}>
-        <Media src={src} time={time} playing={playing} className={`object-cover ${grade}`} />
+        <Media src={src} time={time} rate={rate} playing={playing} className={`object-cover ${grade}`} />
       </div>
       {photo && shot.ringAlpha > 0.02 && (
         // the shockwave ring racing out from the subject (a little above the middle, as the preview has no depth map)
@@ -239,6 +243,9 @@ export interface FrameEdits {
   onSelectClip?: (id: string) => void;
   patchClip?: (id: string, patch: Partial<Clip>) => void; // the effect picker under the preview
   motion?: "" | "measured"; // the project's motion style (a measured edit: every scene calm unless switched off)
+  longPackage?: LongPackage | null; // a long video's channel package: its text drawn in place of the Shorts captions
+  landscape?: boolean; // a long 16:9 video: its graphics are drawn on the wide frame
+  building?: boolean; // a long video still being made: footage is on its way
 }
 
 type Pace = { impacts: number[]; cuts: number[] };
@@ -275,7 +282,7 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
   const frame = useRef<HTMLDivElement>(null);
   const [safe] = useSafeZone();
   const stills = useGraphicStills(edit?.clips ?? [], lang, { ...DEFAULT_CAPTIONS, ...edit?.captions });
-  const live = useLiveGraphics(edit?.clips ?? [], lang, houseOf({ ...DEFAULT_CAPTIONS, ...edit?.captions }));
+  const live = useLiveGraphics(edit?.clips ?? [], lang, houseOf({ ...DEFAULT_CAPTIONS, ...edit?.captions }), edit?.longPackage?.id);
   const { segments, pos, playing } = timeline;
   const pace = usePacing(segments, edit?.motion ?? "");
   const seg = segments[pos.i] ?? segments[0];
@@ -286,8 +293,11 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
   const px = LANG_CAPTION[lang].size * SIZE[style.size];
   const font = fontOf(style, lang);
   const headFont = headlineFontOf(style, lang);
-  const headline = scene.on_screen_text.trim(); // emoji included: the render draws them in colour
-  const caption = captionAt(seg, pos.t, style.words || LANG_CAPTION[lang].words, !playing);
+  const long = edit?.longPackage ?? null;
+  // a long video draws its own text (LongPackageOverlay): no Shorts headline or word-by-word captions
+  const headline = long ? "" : scene.on_screen_text.trim(); // emoji included: the render draws them in colour
+  const spoken = captionAt(seg, pos.t, style.words || LANG_CAPTION[lang].words, !playing);
+  const caption = long ? null : spoken;
   const keys = new Set(scene.keywords ?? []);
   const clean = !!style.headline_style && style.headline_style !== "box";
   const counted = segments.filter((s) => s.length > 0);
@@ -310,7 +320,7 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
       ) : (
         <div className="absolute inset-0 bg-[linear-gradient(160deg,#1e3c72,#2a5298_45%,#6a11cb)]">
           <p className="absolute inset-x-0 bottom-[14%] px-[8cqw] text-center text-[3.6cqw] leading-snug text-white/70">
-            {timeline.findingFootage ? "Finding footage…" : scene.media ? "" : `No stock clip for “${scene.visual_query}” yet. The render draws a background instead.`}
+            {timeline.findingFootage || edit?.building ? "Getting footage…" : scene.media ? "" : `No stock clip for “${scene.visual_query}” yet. The render draws a background instead.`}
           </p>
         </div>
       )}
@@ -346,9 +356,11 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
                   ? `No preview: ${still.failed}`
                   : "Preview frame (motion plays in the render)";
             return (
-              <div key={c.id} className="absolute inset-0">
+              // a long (16:9) video plays its graphics on the wide frame (Root.tsx props.wide); a still preview frame
+              // (maps, size comparison: drawn fitted to the height in the render) is a 9:16 one, so a centred panel
+              <div key={c.id} className={edit?.landscape && !props ? "absolute inset-y-0 left-1/2 aspect-[9/16] -translate-x-1/2" : "absolute inset-0"}>
                 {props ? (
-                  <LiveGraphic clip={c} props={props} house={live.house} t={timeline.now - c.start} />
+                  <LiveGraphic clip={c} props={props} house={live.house} t={timeline.now - c.start} wide={edit?.landscape} />
                 ) : still && "url" in still && (
                   // eslint-disable-next-line @next/next/no-img-element -- the engine's cached PNG
                   <img src={`${API_BASE}${still.url}`} alt="" className="pointer-events-none absolute inset-0 h-full w-full" />
@@ -461,7 +473,11 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
           </p>
         </Draggable>
       )}
-      {edit && safe && <SafeZone />}
+      {long && (
+        <LongPackageOverlay pkg={long} segments={segments} seg={seg} offset={offset} now={timeline.now}
+          caption={spoken ? spoken.words.map((w) => w.caption ?? w.text).join(" ") : null} />
+      )}
+      {edit && safe && !long && <SafeZone />}
       {counted.length > 0 && (
         <span className="pointer-events-none absolute top-[3.5cqw] right-[4cqw] rounded-full bg-black/55 px-[2.2cqw] py-[0.8cqw] text-[3.4cqw] font-semibold">
           {counted.indexOf(seg) + 1 || "–"} / {counted.length}

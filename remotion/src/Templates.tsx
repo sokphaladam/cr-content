@@ -7,6 +7,12 @@ import { useFont } from "./font";
 
 const C = { x: 540, y: 960 };
 const SIDE = 66; // px from the frame edge to left-aligned text: the clean headline's (captions.CLEAN_SIDE), so they line up
+const WIDE_SIDE = 112; // a long (16:9) video's: its package text's margin (crcontent/longform/package.py)
+/** The left margin from the frame's own left edge: a wide frame holds this 1080-wide design centred (Placed). */
+const useSide = () => {
+  const { width, height } = useVideoConfig();
+  return width > height ? WIDE_SIDE - (width - 1080) / 2 : SIDE;
+};
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const stroke = (px: number) => ({ WebkitTextStroke: `${px}px #111`, paintOrder: "stroke fill" as const });
 
@@ -136,12 +142,13 @@ export type LowerThirdProps = { title: string; subtitle: string; accent: string;
 export const LowerThird = ({ title, subtitle, accent, font, ...house }: LowerThirdProps) => {
   const frame = useCurrentFrame();
   const { family, clean } = useHouse(font, house);
+  const side = useSide();
   const text = interpolate(frame, [4, 14], [0, 1], { ...clamp, easing: Easing.out(Easing.cubic) });
   // History's look (its evidence-beat mockup): the name on a solid accent tag in its condensed face, the line under
   // it on a dark tag beside it, square, like its source tags; never Wildlife's pill
   if (clean?.square) return (
     <AbsoluteFill>
-      <div style={{ position: "absolute", left: SIDE, top: C.y, transform: "translateY(-50%)", maxWidth: 900, display: "flex",
+      <div style={{ position: "absolute", left: side, top: C.y, transform: "translateY(-50%)", maxWidth: 900, display: "flex",
         alignItems: "center", gap: 21, opacity: text }}>
         <span style={{ fontFamily: clean.tagFace, fontSize: 32, letterSpacing: 6, color: "#101419", background: accent,
           padding: "6px 18px", textTransform: "uppercase", whiteSpace: "nowrap" }}>{title}</span>
@@ -154,7 +161,7 @@ export const LowerThird = ({ title, subtitle, accent, font, ...house }: LowerThi
   // line so at_y places the pill itself (the accent prop stays in the template's fields; the pill doesn't use it)
   return (
     <AbsoluteFill>
-      <div style={{ position: "absolute", left: SIDE, top: C.y, transform: "translateY(-50%)", maxWidth: 840, display: "flex",
+      <div style={{ position: "absolute", left: side, top: C.y, transform: "translateY(-50%)", maxWidth: 840, display: "flex",
         alignItems: "baseline", gap: 21, background: clean?.panel ?? "rgba(8,11,16,0.62)", padding: "15px 30px",
         borderRadius: clean?.pill ?? 999, opacity: text }}>
         <span style={{ fontFamily: family, fontWeight: 800, fontSize: 33, letterSpacing: 4.5, color: clean?.ink ?? "#F8FAFC", textTransform: "uppercase", whiteSpace: "nowrap" }}>{title}</span>
@@ -334,12 +341,13 @@ export type SourceLabelProps = { kind: string; source: string; accent: string; f
 export const SourceLabel = ({ kind, source, accent, font, ...house }: SourceLabelProps) => {
   const frame = useCurrentFrame();
   const { family, clean } = useHouse(font, house);
+  const side = useSide();
   const t = interpolate(frame, [0, 8], [0, 1], { ...clamp, easing: Easing.out(Easing.cubic) });
   // the approved mockup's evidence beat: the kind on a solid accent tag, where it's from on a dark one beside it,
   // left-aligned just above the captions (at_y places the tags' middle)
   if (clean) return (
     <AbsoluteFill>
-      <div style={{ position: "absolute", left: SIDE, top: C.y, transform: "translateY(-50%)", display: "flex", alignItems: "center", gap: 21, opacity: t, maxWidth: 900 }}>
+      <div style={{ position: "absolute", left: side, top: C.y, transform: "translateY(-50%)", display: "flex", alignItems: "center", gap: 21, opacity: t, maxWidth: 900 }}>
         <span style={{ fontFamily: clean.square ? clean.tagFace : family, fontWeight: clean.square ? 400 : 700, fontSize: 30, letterSpacing: 6, color: "#101419", background: accent, padding: "6px 18px",
           borderRadius: clean.pill === 999 ? 999 : 0, whiteSpace: "nowrap" }}>{kind.toUpperCase()}</span>
         {source && <span style={{ fontFamily: family, fontWeight: 500, fontSize: 30, color: clean.ink, background: clean.panel, padding: "6px 18px",

@@ -675,6 +675,7 @@ class StillsRequest(BaseModel):
     lang: str = "en"
     items: list[dict] = Field(default_factory=list, max_length=20)  # {template, props, seconds, version}
     captions: dict = Field(default_factory=dict)  # the project's CaptionStyle: its fonts and channel look (gt.house)
+    package: str = ""  # a long video's channel package (longform/package.py): its look instead of the captions'
 
 
 def _graphics_house(captions: dict, lang: str) -> dict:
@@ -689,8 +690,13 @@ def _graphics_house(captions: dict, lang: str) -> dict:
     return gt.house(style, lang, LANGS.get(lang, LANGS["en"]).font_file)
 
 
+class LiveRequest(StillsRequest):
+    # only checked, nothing rendered: a long video's whole timeline at once (33 graphics in a documentary is normal)
+    items: list[dict] = Field(default_factory=list, max_length=500)
+
+
 @app.post("/api/graphics/live")
-def graphic_live(req: StillsRequest):
+def graphic_live(req: LiveRequest):
     """What the preview needs to play graphics live (Remotion's player, the render's own templates): each item's
     checked props as the render gets them ({props}, or {errors}), and the project's look (`house`: fonts as data:
     URLs, a channel's clean look) once for all of them."""
@@ -700,7 +706,11 @@ def graphic_live(req: StillsRequest):
     for it in req.items:
         props, errors = gt.validate(str(it.get("template", "")), it.get("props") or {}, int(it.get("version") or 0))
         items.append({"errors": errors} if errors else {"props": props})
-    return {"house": _graphics_house(req.captions, req.lang), "items": items}
+    from .longform import package as packages
+
+    pkg = packages.PACKAGES.get(req.package)
+    house = packages.graphics_house(pkg) if pkg else _graphics_house(req.captions, req.lang)
+    return {"house": house, "items": items}
 
 
 @app.post("/api/graphics/stills")
@@ -779,18 +789,35 @@ class SoundSuggestRequest(BaseModel):
     ai: bool = True      # ask Gemini (when a key is set); false: the rules only
 
 
+def _is_long(ref: str) -> bool:
+    """Whether the editor's draft id is a long (16:9) video's output folder."""
+    try:
+        return bool(ref) and (_video_dir(ref) / "scenes.json").exists()
+    except HTTPException:
+        return False
+
+
+def _draft_or_long_plan(ref: str):
+    """The Director Plan of a Short's draft, or of a long video open in the editor (its id is its output folder)."""
+    if not ref:
+        return None
+    try:
+        return drafts.load(ref).plan
+    except (KeyError, ValueError, OSError):
+        pass
+    try:
+        return _plan_get("long", ref)
+    except HTTPException:
+        return None
+
+
 @app.post("/api/sounds/suggest")
 def sounds_suggest(req: SoundSuggestRequest):
     """A few sound events for the timeline, tied to the story beats and shots (sound_director.py). Nothing is added
     here: the editor shows them and adds the ones the creator ticks."""
     from . import sound_director
 
-    plan = None
-    if req.draft:
-        try:
-            plan = drafts.load(req.draft).plan
-        except (KeyError, ValueError, OSError):
-            pass
+    plan = _draft_or_long_plan(req.draft)
     existing = [c.start for c in req.script.clips if c.track == "sfx"]
     return sound_director.suggest(req.script, plan, req.lengths, existing, use_ai=req.ai and bool(os.getenv("GEMINI_API_KEY")))
 
@@ -801,13 +828,9 @@ def edit_direct(req: SoundSuggestRequest):
     reason, and the footage gaps it won't cover up. Nothing is applied here: the editor applies the ticked ones."""
     from . import edit_director
 
-    plan = None
-    if req.draft:
-        try:
-            plan = drafts.load(req.draft).plan
-        except (KeyError, ValueError, OSError):
-            pass
-    return edit_director.propose(req.script, plan, req.lengths, use_ai=req.ai and bool(os.getenv("GEMINI_API_KEY")))
+    plan = _draft_or_long_plan(req.draft)
+    return edit_director.propose(req.script, plan, req.lengths, use_ai=req.ai and bool(os.getenv("GEMINI_API_KEY")),
+                                 wide=_is_long(req.draft))
 
 
 MAX_SFX_SEC = 120
@@ -1412,6 +1435,14 @@ def _longform_dir(name: str) -> Path:
     return folder
 
 
+def _longform_started(name: str) -> Path:
+    """A long video whose script is read: its plan and research open while voiceover and footage are still made."""
+    folder = _video_dir(name)
+    if not (folder / "scenes.json").exists():
+        raise HTTPException(404, "This isn't a Script to Video project.")
+    return folder
+
+
 def _longform_job(name: str) -> str | None:
     """The id of a queued or running render of this storyboard."""
     with jobs_lock:
@@ -1419,9 +1450,117 @@ def _longform_job(name: str) -> str | None:
                      and j["status"] in ("queued", "running")), None)
 
 
+def _longform_making(name: str) -> bool:
+    """Whether a Create Video job may still be making this video: its own, or one that hasn't named its folder yet."""
+    with jobs_lock:
+        return any(j.get("kind") == "long_video" and j["status"] in ("queued", "running")
+                   and j.get("source") in (name, None) for j in jobs.values())
+
+
 def _longform_busy(name: str) -> None:
     if _longform_job(name):
         raise HTTPException(409, "It's rendering: changes have to wait until it's done.")
+
+
+@app.get("/api/longform/{name}/scenes/{n}/file")
+def longform_scene_file(name: str, n: int, part: int = 0):
+    """The footage scene `n` shows (cut `part` of it), for the storyboard's live preview: only a file footage.json
+    names for that scene is ever served, never a path from the request."""
+    import mimetypes
+
+    entries = json.loads((_longform_dir(name) / "footage.json").read_text(encoding="utf-8"))
+    chosen = next((e["chosen"] for e in entries if e["scene"] == n), None)
+    files = (chosen.get("parts") or [chosen["file"]]) if chosen else []
+    if not 0 <= part < len(files) or not Path(files[part]).is_file():
+        raise HTTPException(404, "No footage for that scene.")
+    path = Path(files[part])
+    return FileResponse(path, media_type=mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+
+
+@app.get("/api/longform/{name}/draft")
+def longform_draft(name: str):
+    """The long video as a draft for the editor (read only for now: edits aren't written back to the job)."""
+    from . import longform
+    from .longform import editor
+
+    folder = _video_dir(name)
+    if not (folder / "scenes.json").exists():  # still being made: it opens once the script is read
+        raise HTTPException(404, "This isn't a Script to Video project.")
+    try:
+        stopped = ""
+        if not (folder / "footage.json").exists() and not _longform_making(name):
+            # nothing is making it any more (the engine closed mid-way): finish it from its saved progress, else say so,
+            # so the editor stops holding its edits for a video that will never be done
+            if not longform.finish_interrupted(folder):
+                stopped = "Making this video stopped before every scene had its voiceover and footage. Make it again from its script."
+        return {**editor.draft(folder), **({"building": False, "waiting": None, "stopped": stopped} if stopped else {})}
+    except (OSError, KeyError, ValueError) as e:
+        raise HTTPException(500, f"Couldn't open it in the editor ({type(e).__name__}: {str(e)[:160]}).")
+
+
+class EndCardChoice(BaseModel):
+    channel: str
+    layout: str
+
+
+@app.get("/api/longform-end-cards")
+def longform_end_cards():
+    """Each channel with a long-video package and the end card layout its videos get (two | one | subscribe)."""
+    from .longform import package as packages, settings as lf_settings
+
+    cfg = lf_settings.load()
+    return [{"id": cid, "name": profiles.PROFILES[cid].display_name if cid in profiles.PROFILES else cid,
+             "layout": packages.end_layout(cfg, cid)} for cid in packages.PACKAGES]
+
+
+@app.put("/api/longform-end-cards")
+def longform_end_card_save(req: EndCardChoice):
+    from .longform import package as packages, settings as lf_settings
+
+    if req.channel not in packages.PACKAGES or req.layout not in packages.END_CARDS:
+        raise HTTPException(400, "Unknown channel or end card layout.")
+    lf_settings.save_end_card(req.channel, req.layout)
+    return longform_end_cards()
+
+
+class LongDraftEdits(BaseModel):
+    scenes: list[dict]
+    clips: list[dict] | None = None   # the timeline's sound clips (graphics are left out of long videos for now)
+    tracks: dict | None = None
+    choice: dict | None = None  # {voice, rate, music}: the Audio tab's (None: an older editor, left as it is)
+    captions: dict | None = None  # the editor's caption style (kept for the editor; the long render uses its package)
+    facts: list[str] | None = None  # the Post tab's Fact check notes (the inspector matches claims to them)
+    post: dict | None = None  # the Post tab's {caption, hashtags, sources, pinned_comment}
+
+
+@app.put("/api/longform/{name}/draft")
+def longform_draft_save(name: str, req: LongDraftEdits):
+    """The editor's scene edits written back into the long video (order, text, footage); it needs approving again."""
+    from .longform import editor
+
+    folder = _longform_dir(name)
+    _longform_busy(name)
+    try:
+        notes = editor.apply(folder, req.scenes, req.clips, req.tracks, req.captions, req.facts, req.post)
+        if req.choice is not None and editor.choose(folder, *(str(req.choice.get(k) or "") for k in ("voice", "rate", "music"))):
+            notes.append("The narrator or speed changed: every scene is voiced again when you render.")
+        return {"notes": notes}
+    except ValueError as e:  # pydantic's ValidationError is one too: a clip or lane the render can't read
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/longform/{name}/music")
+def longform_music(name: str):
+    """The first music track the render would lay under this video (its choice, else your tracks), for the preview."""
+    from .longform import settings as lf_settings
+    from .longform.parse import Script
+    from .longform.video import playlist
+
+    folder = _longform_dir(name)
+    tracks = playlist(lf_settings.for_job(folder), Script.load(folder / "scenes.json").title)
+    if not tracks:
+        raise HTTPException(404, "No music for this video.")
+    return FileResponse(tracks[0], media_type="audio/mpeg" if tracks[0].suffix.lower() == ".mp3" else None)
 
 
 @app.post("/api/longform/{name}/scenes/{n}/pick")
@@ -1552,11 +1691,23 @@ def _run_storyboard(job_id: str, script_md: Path, plan=None, choice: dict | None
     with jobs_lock:
         job["status"] = "running"
     try:
-        if plan is not None:
+        if plan is not None and any(director_plan.is_file(r) for s in plan.scenes for r in s.references):
+            # a routine script's File: links are the storyboard's footage (Footage column): no AI Director to pay for
+            plan = director_plan.script_cuts(plan) or plan
+            log("Director: the script links its own footage, AI Director skipped")
+        elif plan is not None:
             plan = _direct_or_keep(plan, log)
-        folder = longform.make_storyboard(script_md, log=log, choice=choice)
-        if plan is not None:  # a Script-to-Video project keeps its Director Plan beside the storyboard
-            (folder / "plan.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+        def started(folder: Path) -> None:  # the script is read: the editor can open it while the rest is made
+            if plan is not None:  # a Script-to-Video project keeps its Director Plan beside the storyboard
+                (folder / "plan.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+            if plan is not None and plan.project.channel_profile_id:  # its channel's look from the first frame
+                meta = profiles.stamp(_read_meta(folder), plan)
+                (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+            with jobs_lock:
+                job["source"] = folder.name
+
+        folder = longform.make_storyboard(script_md, log=log, choice=choice, started=started)
+        if plan is not None:
             if plan.project.channel_profile_id:
                 meta = profiles.stamp(_read_meta(folder), plan)
                 (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1608,6 +1759,7 @@ class ScriptVideoRequest(BaseModel):
 
 
 RATES = ("-10%", "+0%", "+5%", "+15%")  # the editor's Speed choices
+MUSIC_LINE = re.compile(r"^\s*music\s*:\s*(\S.*)$", re.I | re.M)
 
 
 @app.post("/api/script-video")
@@ -1688,8 +1840,15 @@ def script_video(req: ScriptVideoRequest):
     if profile:  # a new project starts in its channel's look; a general one keeps the general captions
         script.captions = profiles.theme_captions(profile, lang)
         script.look, script.motion, script.channel = profile.look, profile.motion, profile.id
+    if mood := MUSIC_LINE.search(text):  # a routine's "Music: dark tense ocean": the track is picked by these words
+        script.mood = script.mood or mood.group(1).strip()
     if req.format == "long":  # the job directs it, so the plan shows up in its progress log
-        return _start_long(director_plan.longform_markdown(plan), plan, _choice(req)) | {"method": method, "profile_note": profile_note}
+        choice = _choice(req)
+        from .pipeline import pick_music
+
+        if not req.music and script.mood and (track := pick_music(None, script.mood)):
+            choice = {**(choice or {"voice": "", "rate": ""}), "music": track.name}  # same pick a Short makes
+        return _start_long(director_plan.longform_markdown(plan), plan, choice) | {"method": method, "profile_note": profile_note}
     problems: list[str] = []
     research = _topic_research(req.research_brief_id, plan) if req.research_brief_id else None
     plan = _direct_or_keep(plan, problems.append, research)
@@ -1827,7 +1986,7 @@ def _plan_get(kind: str, ref: str) -> "director_plan.DirectorPlan":
 
 
 def _plan_file(kind: str, ref: str) -> Path:
-    return (_short_dir(ref) if kind == "short" else _longform_dir(ref)) / "plan.json"
+    return (_short_dir(ref) if kind == "short" else _longform_started(ref)) / "plan.json"
 
 
 def _plan_put(kind: str, ref: str, plan: "director_plan.DirectorPlan") -> None:
@@ -1873,7 +2032,7 @@ def _research_path(kind: str, ref: str) -> Path:
             raise HTTPException(404, "Draft not found. It may have been deleted.")
         return folder / "research.json"
     if kind == "long":
-        return _longform_dir(ref) / "research.json"
+        return _longform_started(ref) / "research.json"
     if kind == "topic":
         if not re.fullmatch(r"[0-9a-f]{10}", ref):
             raise HTTPException(404, "Research brief not found.")
@@ -2057,8 +2216,8 @@ def _history_gate_or_409(kind: str, ref: str) -> dict | None:
     try:
         found = _history_project(kind, ref)
     except HTTPException as e:
-        if e.status_code == 404 and kind == "draft":
-            return None  # an ordinary draft without a Director Plan
+        if e.status_code == 404 and kind in ("draft", "long"):
+            return None  # an ordinary draft, or a long video made before Director Plans: not a history project
         raise
     if found is None:
         return None
@@ -3565,6 +3724,7 @@ def _summary(folder: Path) -> dict:
         # music video: the song folder it was made from ("" once that song is deleted)
         "song_folder": meta.get("song", "") if meta.get("song") and (OUTPUT_DIR / meta["song"]).is_dir() else "",
         "video": (folder / "video.mp4").exists(),
+        "captions": (folder / "captions.srt").exists(),  # a long video's subtitles, for YouTube
         "audio": (folder / "song.mp3").exists(),
         "thumb": (folder / "thumbnail.jpg").exists(),
         # changes whenever the thumbnail is redrawn, so the UI can bust the browser cache
@@ -4605,6 +4765,14 @@ def download_video(name: str):
     if not (folder / "video.mp4").exists():
         raise HTTPException(404, "This video hasn't been rendered.")
     return FileResponse(folder / "video.mp4", media_type="video/mp4", filename=f"{name}.mp4")
+
+
+@app.get("/api/videos/{name}/captions")
+def download_captions(name: str):
+    folder = _video_dir(name)
+    if not (folder / "captions.srt").exists():
+        raise HTTPException(404, "This video has no subtitles: render it first.")
+    return FileResponse(folder / "captions.srt", media_type="application/x-subrip", filename=f"{name}.srt")
 
 
 @app.get("/api/videos/{name}/song")

@@ -17,6 +17,7 @@ import {
   type DraftSummary,
   type Job,
   type Lang,
+  type LongPackage,
   type MusicVideoSettings,
   type Options,
   type SongScript,
@@ -52,7 +53,7 @@ import { Button, Drawer, ResizeHandle, ToastProvider, useToast } from "@/compone
 import { usePaneWidth } from "@/lib/appearance";
 import { touched } from "@/lib/clips";
 import { DraftHistory } from "@/lib/draftHistory";
-import { useDraftTimeline } from "@/lib/useDraftTimeline";
+import { useDraftTimeline, type Voiced } from "@/lib/useDraftTimeline";
 
 const AUTOSAVE_MS = 800;
 
@@ -85,6 +86,17 @@ function Studio() {
   const [libraryTab, setLibraryTab] = useState<LibraryTab>("drafts");
   const [draft, setDraftState] = useState<Draft | null>(null);
   const [saveState, setSaveState] = useState<SaveState>("idle");
+  // a long (16:9) video job open in the editor: its own voiceovers play; edits aren't saved or rendered (plan phase 1)
+  // building: Create Video is still making it (waiting: scenes without a voiceover / footage yet); wait: their uids
+  const [longVideo, setLongVideo] = useState<{
+    name: string; title: string; voices: Record<string, Omit<Voiced, "sig">>; pad: number; pkg: LongPackage | null;
+    building: boolean; waiting: { voice: number; footage: number; total: number } | null; wait: string[]; jobId?: string;
+  } | null>(null);
+  const longVideoRef = useRef(longVideo);
+  const longNotes = useRef(""); // what the last save of a long video couldn't use (said once, not on every save)
+  useEffect(() => {
+    longVideoRef.current = longVideo;
+  }, [longVideo]);
   const [activeUid, setActiveUid] = useState<string | null>(null);
   // a B-roll / text clip of a scene, selected in the timeline or the preview (null: the scene itself)
   const [activeItem, setActiveItem] = useState<ItemRef | null>(null);
@@ -136,6 +148,7 @@ function Studio() {
     draft?.scenes ?? null,
     draftVoiceName,
     draftRate,
+    longVideo,
   );
   // while it plays, the scene being played is the one highlighted in the storyboard
   const playheadUid = timeline.playing
@@ -308,11 +321,28 @@ function Studio() {
   const enqueueSave = useCallback(
     (body: string) => {
       const forId = draftId.current;
+      const long = longVideoRef.current;
       saveQueue.current = saveQueue.current.then(async () => {
         if (body === lastSaved.current || draftId.current !== forId) return; // unchanged, or user switched drafts
         setSaveState("saving");
         try {
           const data = JSON.parse(body);
+          if (long) {
+            if (longVideoRef.current?.building) {
+              setSaveState("idle"); // still being made: edits are saved once it's done (the draft keeps them)
+              return;
+            }
+            // a long video isn't a Shorts draft: its edits go back into its own job
+            const { notes } = await api.saveLongDraft(long.name, data.script.scenes, data.script.clips ?? [], data.script.tracks ?? {},
+              { voice: data.voice, rate: data.rate, music: data.music }, data.script.captions, data.script.facts,
+              { caption: data.script.caption, hashtags: data.script.hashtags, sources: data.script.sources ?? "", pinned_comment: data.script.pinned_comment ?? "" });
+            const said = notes.join("\n");
+            if (said && said !== longNotes.current) toast(said, "info");
+            longNotes.current = said;
+            lastSaved.current = body;
+            setSaveState("saved");
+            return;
+          }
           if (forId) {
             await api.saveDraft(forId, data);
           } else {
@@ -329,7 +359,7 @@ function Studio() {
       });
       return saveQueue.current;
     },
-    [loadDrafts],
+    [loadDrafts, toast],
   );
 
   /** Save pending edits right away (before leaving the current draft). */
@@ -353,6 +383,8 @@ function Studio() {
   const openDraft = useCallback(
     async (d: Draft, persisted: boolean) => {
       await flush();
+      setLongVideo(null);
+      longVideoRef.current = null;
       draftId.current = d.id;
       lastSaved.current = persisted ? JSON.stringify(toDraftData(d)) : "";
       setSaveState("idle");
@@ -366,6 +398,8 @@ function Studio() {
 
   const closeDraft = useCallback(async () => {
     await flush();
+    setLongVideo(null);
+    longVideoRef.current = null;
     draftId.current = null;
     history.reset();
     setDraftState(null);
@@ -449,9 +483,124 @@ function Studio() {
     }
   }
 
+  /** A long video's state for the editor from its draft (voices by scene uid, what's still being made). */
+  function longState(name: string, d: Awaited<ReturnType<typeof api.longDraft>>, scenes: Draft["scenes"], jobId?: string) {
+    const uidOf = new Map(scenes.map((s) => [s.source_n, s.uid]));
+    const voices = Object.fromEntries(
+      d.script.scenes.flatMap((s, k) => {
+        const uid = uidOf.get(s.source_n);
+        return uid && d.voices[k] ? [[uid, { ...d.voices[k]!, narration: s.narration }]] : [];
+      }),
+    );
+    const waiting = d.waiting;
+    return {
+      name, title: d.title, voices, pad: d.pad, pkg: d.package, building: d.building, jobId,
+      waiting: waiting ? { voice: waiting.voice.length, footage: waiting.footage.length, total: d.script.scenes.length } : null,
+      wait: (waiting?.voice ?? []).flatMap((n) => uidOf.get(n) ?? []),
+    };
+  }
+
+  /** Open a long video job in the editor; one still being made fills in as its voiceover and footage arrive. */
+  async function openLongVideo(name: string, jobId?: string) {
+    try {
+      const d = await api.longDraft(name);
+      const opened = toDraft(d.script, d.lang, d.title, { id: name, voice: d.voice, rate: d.rate, music: d.music });
+      setSongState(null);
+      setTiming(null);
+      await openDraft(opened, true); // persisted: nothing to autosave
+      const long = longState(name, d, opened.scenes, jobId);
+      longVideoRef.current = long;
+      longNotes.current = "";
+      setLongVideo(long);
+      setPreviewView("scene");
+      if (d.stopped) toast(d.stopped, "error");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  }
+
+  // a long video still being made: its voiceover and footage arrive scene by scene; put them in without touching
+  // what was edited meanwhile (text, order, cuts), then save once it's done
+  const building = longVideo?.building ? longVideo.name : null;
+  useEffect(() => {
+    if (!building) return;
+    let stop = false;
+    let timer = 0;
+    const tick = async () => {
+      if (stop) return;
+      try {
+        const d = await api.longDraft(building);
+        const cur = currentDraft.current;
+        if (stop || !cur || longVideoRef.current?.name !== building) return;
+        const fresh = new Map(d.script.scenes.map((s) => [s.source_n, s]));
+        const scenes = cur.scenes.map((s) => {
+          const f = fresh.get(s.source_n);
+          if (!f) return s;
+          return {
+            ...s,
+            ...(!s.media && f.media && { media: f.media, broll: f.broll, speed: f.speed, media_start: f.media_start }),
+            ...(!s.narration.trim() && s.seconds !== undefined && f.seconds !== undefined && { seconds: f.seconds }),
+            ...(f.chapter && { chapter: f.chapter }),
+          };
+        });
+        setDraftState((x) => (x && x.id === building ? { ...x, scenes } : x)); // not an edit: no undo step
+        const job = longVideoRef.current?.jobId;
+        const next = longState(building, d, scenes, job);
+        longVideoRef.current = next;
+        setLongVideo(next);
+        if (!d.building) {
+          if (d.stopped) toast(d.stopped, "error");
+          else toast("Your video is ready to edit: every scene has its voiceover and footage.", "success");
+          void loadVideos();
+          return;
+        }
+        if (job) {
+          const j = await api.job(job);
+          if (j.status === "error") {
+            toast(j.error ?? "Making the video failed.", "error");
+            return;
+          }
+        }
+      } catch {
+        // the engine is busy for a moment: try again
+      }
+      if (!stop) timer = window.setTimeout(tick, 2500);
+    };
+    timer = window.setTimeout(tick, 1500);
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one poll per video being made
+  }, [building]);
+
+  /** Create Video made a long video: open it in the editor as soon as its script is read (the progress shows until then). */
+  function openWhenStarted(jobId: string) {
+    const tick = async () => {
+      try {
+        const j = await api.job(jobId);
+        if (j.source) {
+          setJob(null);
+          await loadVideos();
+          await openLongVideo(j.source, jobId);
+          return;
+        }
+        setJob(j);
+        if (j.status === "error") {
+          toast(j.error ?? "Making the video failed.", "error");
+          return;
+        }
+      } catch {
+        // try again
+      }
+      window.setTimeout(tick, 1000);
+    };
+    void tick();
+  }
+
   /** Deletes a script draft: the open one by default, or any draft from the library. */
   async function deleteDraft(id = draftId.current) {
-    if (!id) return;
+    if (!id || (longVideoRef.current && id === draftId.current)) return; // a long video is deleted from the library
     const open = id === draftId.current;
     if (open) await saveQueue.current; // let any in-flight save finish first
     try {
@@ -629,6 +778,13 @@ function Studio() {
         setView("studio");
         void selectDraft(id);
       }}
+      onOpenLong={(name) => {
+        setView("studio");
+        setLibraryOpen(false);
+        setSelectedVideo(null);
+        setDetail(null);
+        void openLongVideo(name);
+      }}
       onSelectSong={(name) => {
         setView("studio");
         setLibraryOpen(false);
@@ -656,12 +812,16 @@ function Studio() {
         draft
           ? {
               timeline,
+              landscape: !!longVideo,
               music: draft.music || (options?.music.length ? "" : "none"),
               options,
               edit: {
                 captions: draft.captions,
                 look: draft.look,
                 motion: draft.motion,
+                longPackage: longVideo?.pkg ?? null,
+                landscape: !!longVideo,
+                building: !!longVideo?.building,
                 setCaptions: (patch) =>
                   setDraft((d) => ({
                     ...d,
@@ -943,6 +1103,11 @@ function Studio() {
                 <div className="pane-header px-5">
                   <h2 className="pane-title m-0 truncate">{storyboard.title}</h2>
                   <div className="flex items-center gap-1">
+                    {storyboard.kind === "long_video" && (
+                      <Button variant="ghost" size="sm" onClick={() => void openLongVideo(storyboard.name)}>
+                        Open in editor
+                      </Button>
+                    )}
                     <Button variant="ghost" size="sm" aria-pressed={showPlan} onClick={() => setShowPlan((v) => !v)}>
                       {showPlan ? (storyboard.kind === "short" ? "Pre-flight" : "Storyboard") : "Director plan"}
                     </Button>
@@ -990,9 +1155,9 @@ function Studio() {
                     log: [],
                     title,
                   });
-                  setLibraryTab("videos");
+                  setLibraryTab("drafts");
                   setPreviewOpen(true);
-                  watch(id);
+                  openWhenStarted(id);
                 }}
               />
             )}
@@ -1010,7 +1175,22 @@ function Studio() {
                 onSelectClip={selectClip}
                 timeline={timeline}
                 onMusicAdded={reloadOptions}
-                stage={renderPreview("stage")}
+                stage={
+                  longVideo ? (
+                    <div className="flex h-full min-h-0 flex-col">
+                      <p role="status" className="m-0 shrink-0 border-b border-line bg-caption/15 px-4 py-2 text-sm">
+                        {longVideo.building && longVideo.waiting
+                          ? `Making your video: ${longVideo.waiting.total - longVideo.waiting.voice} of ${longVideo.waiting.total} scenes voiced, ` +
+                            `${longVideo.waiting.total - longVideo.waiting.footage} of ${longVideo.waiting.total} with footage. ` +
+                            "Watch and edit now; edits save when it's done."
+                          : "Long video, 16:9: edits are saved into the video. Edited narration is voiced again when you render. New scenes aren't used. Render approves it and renders it 16:9."}
+                      </p>
+                      <div className="min-h-0 flex-1">{renderPreview("stage")}</div>
+                    </div>
+                  ) : (
+                    renderPreview("stage")
+                  )
+                }
                 exportKey={exportDetail?.name ?? null}
                 exportPanel={
                   exportDetail && (
@@ -1047,13 +1227,35 @@ function Studio() {
                   setPreviewView("scene");
                   if (seek) timeline.seekScene(uid);
                 }}
-                onBack={closeDraft}
+                onBack={
+                  longVideo
+                    ? async () => {
+                        const name = longVideo.name;
+                        await closeDraft();
+                        await selectVideo(name, true);
+                      }
+                    : closeDraft
+                }
                 onNewDraft={async (d, notice) => {
                   await openDraft(d, false);
                   toast(notice, "success");
                 }}
                 onDeleteDraft={() => void deleteDraft()}
                 onRender={async (script, settings) => {
+                  if (longVideo) {
+                    if (longVideo.building) return "It's still getting the voiceover and footage. Render once it's ready.";
+                    try {
+                      await flush();
+                      const { id } = await api.renderLong(longVideo.name);
+                      setJobTitle(longVideo.title);
+                      setJob({ id, kind: "long_video", status: "queued", step: 5, log: [], title: longVideo.title });
+                      setPreviewOpen(true);
+                      watch(id);
+                      return null;
+                    } catch (e) {
+                      return (e as Error).message;
+                    }
+                  }
                   try {
                     const { id } = await api.render({
                       script,

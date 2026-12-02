@@ -9,6 +9,7 @@ it to -14 LUFS and encodes (NVENC when the GPU has it, else x264).
 """
 import hashlib
 import json
+import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -16,7 +17,7 @@ from pathlib import Path
 from ..captions import _esc, _ts
 from ..config import LANGS, SYSTEM_FONT_DIRS
 from .. import sfx
-from ..render import duration, finalize, nvenc_available, render_scene, run
+from ..render import duration, finalize, intermediate, nvenc_available, render_scene, run
 from ..visuals import IMAGE_EXTS
 from ..styles import font_path
 from ..tts import Word
@@ -248,7 +249,8 @@ def plan_sounds(entries: list[dict], tl: Timeline, fade: float) -> list[tuple[Pa
         weights = chosen.get("weights") or [1] * len(chosen.get("parts") or [])
         unit = (slot.length + (fade if k < last else 0.0)) / (sum(weights) or 1)
         out += [(sfx.sound(name), slot.start + unit * sum(weights[:i]), 0.5)
-                for i, name in enumerate(chosen.get("sounds") or []) if name in sfx.SOUNDS]
+                for i, name in enumerate(chosen.get("sounds") or entry.get("sounds") or [])
+                if name in sfx.SOUNDS]
     return out
 
 
@@ -258,7 +260,9 @@ def scene_clip(chosen: dict, length: float, out: Path, size: tuple[int, int], lo
     its parts."""
     footage = Path(chosen["file"])
     start = 0.0
-    if footage.suffix.lower() not in IMAGE_EXTS:
+    if "start" in chosen:  # set in the editor
+        start = float(chosen["start"])
+    elif footage.suffix.lower() not in IMAGE_EXTS:
         # stock clips often open on a fade from black: skip their first half second when there's room
         start = min(0.5, max(duration(footage) - length, 0.0))
     parts = [Path(p) for p in chosen.get("parts") or []][1:]
@@ -274,7 +278,8 @@ def scene_clip(chosen: dict, length: float, out: Path, size: tuple[int, int], lo
         return
     narrow = chosen["source"] not in ("own", "card") and aspect(footage) < (1.5 if footage.suffix.lower() not in
                                                                            IMAGE_EXTS else 1.2)
-    render_scene(footage, None, length, out, start=start, size=size, look=look, layout="fit" if narrow else "fill")
+    render_scene(footage, None, length, out, start=start, size=size, look=look, layout="fit" if narrow else "fill",
+                 speed=(chosen.get("speeds") or [1.0])[0])  # speed: set in the editor
 
 
 JOIN_GROUP = 12  # clips dissolved together in one FFmpeg run (each open input holds decoded 1080p frames)
@@ -307,7 +312,7 @@ def _dissolve(inputs: list[str], starts: list[float], fade: float, work: Path, o
                      f":offset={starts[k] - starts[0]:.3f}[j{k}]")
         last = f"j{k}"
     run([*cmd, "-filter_complex", ";".join(parts) or "[0:v]null[j0]", "-map", f"[{last if parts else 'j0'}]", "-an",
-         "-c:v", "libx264", "-preset", "veryfast", "-crf", "10", "-pix_fmt", "yuv420p", out_name], cwd=work)
+         *intermediate(), "-pix_fmt", "yuv420p", out_name], cwd=work)
 
 
 def join(clips: list[Path], tl: Timeline, fade: float, work: Path, out_name: str,
@@ -339,6 +344,21 @@ def join(clips: list[Path], tl: Timeline, fade: float, work: Path, out_name: str
     return work / out_name
 
 
+def clip_key(chosen: dict, length: float, size: tuple[int, int], look: str) -> str:
+    """What a scene clip is made from: its footage files (with their size and time, so a file replaced under the
+    same name counts as new), length, frame and look. The same key means the kept clip can be used again."""
+    files = [chosen["file"], *(chosen.get("parts") or [])]
+    stats = [(f, Path(f).stat().st_size, Path(f).stat().st_mtime_ns) if Path(f).exists() else (f,) for f in files]
+    # what scene_clip reads ("start" only when the editor set it, so clips kept from before it existed stay kept)
+    read = [chosen.get(k) for k in ("source", "weights", "speeds")] + ([chosen["start"]] if "start" in chosen else [])
+    seen = json.dumps([stats, read,
+                       round(length, 3), size, look, CLIP_VERSION], sort_keys=True, default=str)
+    return hashlib.sha1(seen.encode()).hexdigest()[:12]
+
+
+CLIP_VERSION = 1  # bump when scene_clip draws differently, so kept clips are made again
+
+
 def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices: dict[int, list[Word]], cfg: dict,
            log=print) -> dict:
     """work/ -> job/video.mp4. Returns what extras.py needs: {cues, music, encoder}."""
@@ -353,28 +373,66 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     work.mkdir()
 
     log(f"      {len(tl.slots)} scenes at {size[0]}x{size[1]}")
-    clips = [work / f"scene_{s.scene:02d}.mp4" for s in tl.slots]
     last = len(tl.slots) - 1
+    from . import package as packages
+
+    pkg = packages.package(job) if script.lang != "km" else None  # Khmer keeps its own fonts
+    look = str(rc.get("look") or "")
+    if pkg and pkg.get("look") and look == "natural":  # "natural" is the settings default: the channel's grade wins
+        look = pkg["look"]
+    if pkg:
+        log(f"      {pkg['name']} package")
+    # every scene but the last runs a dissolve's length longer: the next one fades in over that tail
+    lengths = [s.length + (fade if k < last else 0.0) for k, s in enumerate(tl.slots)]
+    # scene clips are kept between renders (job/clips): a render after one swap only makes that scene again
+    kept = job / "clips"
+    kept.mkdir(exist_ok=True)
+    clips = [kept / f"scene_{s.scene:02d}-{clip_key(entries[k]['chosen'], lengths[k], size, look)}.mp4"
+             for k, s in enumerate(tl.slots)]
+    for old in set(kept.glob("*.mp4")) - set(clips):
+        old.unlink(missing_ok=True)
+    todo = [k for k, c in enumerate(clips) if not c.exists()]
+    if len(todo) < len(clips):
+        log(f"      {len(clips) - len(todo)} scenes unchanged since the last render: kept")
 
     def one(k: int) -> None:
-        # every scene but the last runs a dissolve's length longer: the next one fades in over that tail
-        scene_clip(entries[k]["chosen"], tl.slots[k].length + (fade if k < last else 0.0), clips[k], size,
-                   look=str(rc.get("look") or ""))
+        part = clips[k].with_suffix(".part.mp4")  # never a half-written clip under the kept name
+        scene_clip(entries[k]["chosen"], lengths[k], part, size, look=look)
+        part.replace(clips[k])
         log(f"      scene {tl.slots[k].scene:02d} rendered")
 
     with ThreadPoolExecutor(3) as pool:
-        list(pool.map(one, range(len(clips))))
+        list(pool.map(one, todo))
     ways = [transition(entries[k], fade) for k in range(len(clips) - 1)]
     planned = any("transition" in e for e in entries)
     log(f"      joining with {'the planned transitions' if planned else f'{fade:.1f}s dissolves'}")
-    join(clips, tl, fade, work, "joined.mp4", ways)
-    for c in clips:
-        c.unlink(missing_ok=True)
+    linked = [work / c.name for c in clips]  # join reads its inputs from work/; a hard link copies nothing
+    for c, w in zip(clips, linked):
+        os.link(c, w)
+    join(linked, tl, fade, work, "joined.mp4", ways)
 
     log("      voice track")
     voice_track(tl, job / "voice", work / "voice.wav")
     run(["ffmpeg", "-y", "-hide_banner", "-i", "joined.mp4", "-i", "voice.wav", "-map", "0:v", "-map", "1:a",
          "-c:v", "copy", "-c:a", "pcm_s16le", "picture.mkv"], cwd=work)
+
+    picture = "picture.mkv"
+    # the editor's graphics (editor.EDITS): Remotion's templates drawn on the 16:9 frame (props.wide)
+    from .. import graphic_templates as gt, profiles as channel_profiles, timeline as tl_edits
+    from ..shorts import motion
+    from .editor import timeline_edits
+
+    # a packaged video's graphics take its package's look, so they match its own text
+    profile = channel_profiles.PROFILES.get(pkg["id"]) if pkg else None
+    house = packages.graphics_house(pkg) if pkg else gt.house(
+        channel_profiles.theme_captions(profile, script.lang), script.lang, LANGS[script.lang].font_file)
+    todo = tl_edits.graphic_clips(timeline_edits(job), tl.total, house, log=log)
+    if todo:
+        drawn = motion.overlay(work, picture, todo, log, panel=size)
+        if drawn:
+            picture = drawn
+        else:
+            log(f"      ! {len(todo)} graphic(s) from the editor couldn't be drawn and are NOT in this video")
 
     tracks = playlist(cfg, script.title)
     bed, used = None, []
@@ -391,27 +449,50 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     cue_list = cues(script, tl, voices)
     burn = bool(rc["captions"])
     carded = {e["scene"] for e in entries if e["chosen"]["source"] == "card"}
-    (work / "text.ass").write_text(text_ass(script, tl, cfg, cue_list if burn else None, carded), encoding="utf-8")
-    (_, body_file), (_, title_file) = _fonts(script.lang)
+    if pkg:
+        layout = packages.end_layout(cfg, pkg["id"])
+        ass = packages.package_ass(script, tl, cfg, cue_list if burn else None, carded, pkg, layout)
+        font_files = [pkg["title_font"][1], pkg["body_font"][1], *pkg["extra_fonts"]]
+    else:
+        ass = text_ass(script, tl, cfg, cue_list if burn else None, carded)
+        (_, body_file), (_, title_file) = _fonts(script.lang)
+        font_files = [body_file, title_file]
+    (work / "text.ass").write_text(ass, encoding="utf-8")
     profile = LANGS[script.lang]
-    for f in (body_file, title_file):
+    for f in font_files:
         _install_font(profile, work / "fonts", f)
 
     enc = encoder(cfg)
     log(f"      encoding ({'NVENC' if enc == 'nvenc' else 'x264'}), -14 LUFS"
         + (", music ducked under the voice" if bed else "") + (", captions burned in" if burn else ""))
     final = job / "video.mp4"
-    effects = plan_sounds(entries, tl, fade)
+    from .editor import _edits_raw
+
+    # once the editor put the script's sounds on its timeline (edits.json "seeded"), the timeline is what plays
+    effects = [] if _edits_raw(job).get("seeded") else plan_sounds(entries, tl, fade)
     if effects:
         log(f"      {len(effects)} planned sound effects")
-    kw = dict(music=bed, music_volume=float(cfg["music"]["volume"]), fade_out=1.0, progress=progress_reporter(log),
-              effects=effects)
+    # the editor's sound clips and lanes (editor.EDITS): mixed the way a Short's timeline is
+    from .. import timeline
+    from .editor import timeline_edits
+
+    edits = timeline_edits(job)
+    clips = timeline.sound_events(edits, tl.total, log=log)
+    if clips:
+        log(f"      {len(clips)} sound clips from the editor")
+    lanes = timeline.mix(edits)
+    if bed and not lanes["music_on"]:
+        log("      music lane muted in the editor: no music")
+        bed, used = None, []  # nor in the credits
+    kw = dict(music=bed, music_volume=float(cfg["music"]["volume"]) * edits.track("music").volume, fade_out=1.0,
+              progress=progress_reporter(log), effects=effects + clips, voice_gain=lanes["voice_gain"],
+              music_duck=lanes["music_duck"])
     try:
-        finalize(work, "picture.mkv", "text.ass", final, encoder=enc, **kw)
+        finalize(work, picture, "text.ass", final, encoder=enc, **kw)
     except RuntimeError as e:
         if enc != "nvenc":
             raise
         log(f"      ! NVENC failed ({str(e).splitlines()[0][:100]}); encoding on the CPU")
         enc = "x264"
-        finalize(work, "picture.mkv", "text.ass", final, encoder=enc, **kw)
+        finalize(work, picture, "text.ass", final, encoder=enc, **kw)
     return {"cues": cue_list, "music": [str(t) for t in used], "encoder": enc}

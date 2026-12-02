@@ -56,6 +56,21 @@ def test_longform_markdown_reads_back(tmp_path):
     assert script.scenes[1].planned > script.scenes[0].planned
 
 
+def test_longform_markdown_keeps_a_routine_scripts_links_and_sounds(tmp_path):
+    """A daily-routine style script picked as Long keeps its File: / Reference: / Sound: lines as table columns."""
+    plan = director_plan.from_scenes("Ravens", "long", "en", "cinematic_wildlife", SCENES)
+    plan.scenes[0].references = ["https://upload.wikimedia.org/wikipedia/commons/a/ab/Raven.jpg",
+                                 "https://cdn.pixabay.com/video/1/raven.mp4",
+                                 "https://commons.wikimedia.org/wiki/File:Raven.jpg"]
+    plan.scenes[0].sounds = ["impact"]
+    md = tmp_path / "s.md"
+    md.write_text(director_plan.longform_markdown(plan), encoding="utf-8")
+    first, second = parse(md).scenes
+    assert first.files == plan.scenes[0].references[:2]
+    assert first.sources == plan.scenes[0].references[2:] and first.sounds == ["impact"]
+    assert second.files == [] and second.sounds == []
+
+
 def test_editor_save_keeps_the_plan(tmp_path, monkeypatch):
     monkeypatch.setattr(drafts, "DRAFTS_DIR", tmp_path)
     from crcontent.script import VideoScript
@@ -204,7 +219,7 @@ def test_make_storyboard_saves_the_choice_and_voices_with_it(tmp_path, monkeypat
     class Stop(Exception):
         pass
 
-    def fake_voices(script, media, out, cfg, log=print):
+    def fake_voices(script, media, out, cfg, log=print, on_voice=None):
         seen["edge"] = dict(cfg["voice"]["edge"])
         raise Stop  # far enough: the rest needs the network
 
@@ -315,3 +330,63 @@ def test_script_story_fills_beats_and_subject_by_order():
         ("setup", "pattern_interrupt"), ("tension", "curiosity_gap"), ("tension", "evidence"),
         ("tension", "delayed_reveal"), ("payoff", "final_payoff")]
     assert plan.continuity.subjects == ["Bolas spider (Mastophora hutchinsoni)"]
+
+
+ROUTINE = """Title: Ravens Bend Wire
+Description: How ravens make tools.
+
+[0–8s]
+File: https://upload.wikimedia.org/wikipedia/commons/a/ab/Raven.jpg
+File: https://cdn.pixabay.com/video/1/raven.mp4
+Reference: https://commons.wikimedia.org/wiki/File:Raven.jpg
+Reference: https://pixabay.com/videos/raven-1/
+Visual: Raven bending wire, then raven close-up
+On-screen Text: TOOLS | Ravens
+Sound: impact
+Voiceover: Ravens can bend wire into a hook.
+
+[8–14s]
+File: https://cdn.pixabay.com/video/2/tube.mp4
+Reference: https://pixabay.com/videos/tube-2/
+Visual: Raven pulling food from a tube
+On-screen Text: FOOD | Out
+Voiceover: Then they pull the food out of the tube.
+
+Hashtags: #raven #crow #birds
+"""
+
+
+def test_a_routine_script_picked_as_long_keeps_its_footage_links(client, tmp_path):
+    from crcontent import web
+
+    r = client.post("/api/script-video", json={"text": ROUTINE, "format": "long"})
+    assert r.status_code == 200, r.text
+    fn, (_, md, plan, _) = client.started[-1]
+    first, second = parse(md).scenes
+    assert first.files == ["https://upload.wikimedia.org/wikipedia/commons/a/ab/Raven.jpg",
+                           "https://cdn.pixabay.com/video/1/raven.mp4"]
+    assert first.sounds == ["impact"]  # Reference: lines are credit pages, read from each file's licence record
+    assert second.files == ["https://cdn.pixabay.com/video/2/tube.mp4"]
+
+
+def test_a_music_line_picks_the_track_by_mood(client, tmp_path, monkeypatch):
+    from crcontent import pipeline
+
+    (tmp_path / "music").mkdir()
+    for name in ("calm-soft-piano_Gymnopedie.mp3", "dark-tense-suspense_Crypto.mp3"):
+        (tmp_path / "music" / name).write_bytes(b"x")
+    monkeypatch.setattr(pipeline, "ASSETS_DIR", tmp_path)
+    text = ROUTINE.replace("Description: How ravens make tools.\n",
+                           "Description: How ravens make tools.\nMusic: dark tense mysterious\n")
+    r = client.post("/api/script-video", json={"text": text, "format": "long"})
+    assert r.status_code == 200, r.text
+    *_, choice = client.started[-1][1]
+    assert choice["music"] == "dark-tense-suspense_Crypto.mp3"
+    md = client.started[-1][1][1].read_text(encoding="utf-8")
+    assert "mysterious" not in md  # the Music: line is a note, never narration
+
+    r = client.post("/api/script-video", json={"text": text, "format": "long", "music": "none"})
+    assert client.started[-1][1][-1]["music"] == "none"  # a track chosen in the form wins
+
+    r = client.post("/api/script-video", json={"text": text, "format": "short"})
+    assert drafts.load(r.json()["id"]).script.mood == "dark tense mysterious"  # a Short picks by it at render

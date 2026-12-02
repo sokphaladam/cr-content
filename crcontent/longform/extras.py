@@ -10,7 +10,8 @@ from .parse import Script, stamp
 SOURCES = {"pexels": "Pexels", "pixabay": "Pixabay", "mixkit": "Mixkit", "unsplash": "Unsplash", "commons": "Wikimedia Commons", "inaturalist": "iNaturalist",
            "met": "The Metropolitan Museum of Art", "nasa": "NASA", "archive": "the Internet Archive"}
 MADE = {"own": "your own media", "placeholder": "placeholder card (made by the app)",
-        "card": "graphic card (made by the app)", "montage": "montage of the video's other scenes"}
+        "card": "graphic card (made by the app)", "montage": "montage of the video's other scenes",
+        "editor": "picked in the editor: check you may use it"}
 from .timing import Timeline
 
 
@@ -90,9 +91,12 @@ def _attributions(entries: list[dict]) -> list[str]:
     return out
 
 
-def description(script: Script, tl: Timeline, entries: list[dict], music: list[str]) -> str:
+def description(script: Script, tl: Timeline, entries: list[dict], music: list[str], post: dict | None = None) -> str:
     chapters = "\n".join(f"{stamp(c['at'])} {c['title']}" for c in tl.chapters)
-    parts = [script.description or script.title, "Chapters:\n" + chapters]
+    post = post or {}  # the editor's Post tab (editor.apply), over the script's own description
+    parts = [(post.get("caption") or "").strip() or script.description or script.title, "Chapters:\n" + chapters]
+    if (post.get("sources") or "").strip():
+        parts.append("Sources:\n" + post["sources"].strip())
     music_lines = [c for c in (music_credit(t) for t in music) if c]
     credit_lines = _attributions(entries) + music_lines
     if credit_lines:
@@ -112,11 +116,15 @@ def write(job: Path, script: Script, tl: Timeline, entries: list[dict], made: di
     from .video import srt
 
     (job / "captions.srt").write_text(srt(made["cues"]), encoding="utf-8")
-    desc = description(script, tl, entries, made["music"])
+    from .editor import _edits_raw
+
+    post = _edits_raw(job).get("post") or {}
+    desc = description(script, tl, entries, made["music"], post)
     (job / "description.txt").write_text(desc, encoding="utf-8")
     (job / "credits.txt").write_text(credits(script, entries, made["music"]), encoding="utf-8")
     title = script.title_options[0] if script.title_options else script.title
-    (job / "post.txt").write_text(f"{title}\n\n{desc.strip()}\n", encoding="utf-8")
+    tags = " ".join(f"#{h.lstrip('#').replace(' ', '')}" for h in post.get("hashtags") or [] if h.strip("# "))
+    (job / "post.txt").write_text(f"{title}\n\n{desc.strip()}\n" + (f"\n{tags}\n" if tags else ""), encoding="utf-8")
     log(f"      captions.srt ({len(made['cues'])} cues), description.txt ({len(tl.chapters)} chapters), credits.txt")
 
     meta_path = job / "meta.json"

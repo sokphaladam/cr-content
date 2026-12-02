@@ -52,3 +52,11 @@ def test_punctuation_comes_back_from_the_text():
     got = punctuated('People say "bird brain". Multi-part tools!', words)
     assert [w.text for w in got] == ["People", "say", '"bird', 'brain".', "Multi-part", "tools!"]
     assert (got[4].start, got[4].end) == (4, 5.5)  # the two engine words of one token, merged
+
+
+def test_description_takes_the_editors_post_tab():
+    script, tl, _ = _setup()
+    desc = description(script, tl, [], [], {"caption": "Seven animals that refuse to die.", "sources": "Smithsonian Ocean"})
+    assert desc.startswith("Seven animals that refuse to die.\n\nChapters:")
+    assert "Sources:\nSmithsonian Ocean" in desc
+    assert description(script, tl, [], [], {"caption": "  "}).startswith(script.description or script.title)

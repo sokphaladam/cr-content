@@ -37,6 +37,7 @@ export function MusicFinder({
 }) {
   const [q, setQ] = useState(initialQuery);
   const [results, setResults] = useState<MusicResult[] | null>(null);
+  const [searching, setSearching] = useState(false); // the spinner is the search's only, not adding your own file's
   const [status, setStatus] = useState<{ text: string; error?: boolean }>({ text: "" });
   const [playing, setPlaying] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
@@ -71,6 +72,7 @@ export function MusicFinder({
   async function search(query = q) {
     if (!query.trim()) return;
     setResults(null);
+    setSearching(true);
     setStatus({ text: "Searching Jamendo…" });
     try {
       const { results } = await api.musicSearch(query.trim());
@@ -79,6 +81,8 @@ export function MusicFinder({
     } catch (e) {
       setResults([]);
       setStatus({ text: (e as Error).message, error: true });
+    } finally {
+      setSearching(false);
     }
   }
 
@@ -144,7 +148,7 @@ export function MusicFinder({
         </p>
       ) : (
         <>
-          {results === null && status.text && (
+          {searching && (
             <div className="grid h-16 place-items-center text-ink-soft">
               <Spinner />
             </div>

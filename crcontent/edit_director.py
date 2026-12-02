@@ -16,9 +16,25 @@ they're on a locked lane; a scene's calm is only changed while it's "" or "auto"
 """
 import math
 import re
+import textwrap
 
 from . import graphic_templates as gt
 from . import profiles, sfx, sound_director
+
+
+# a long video's chapter card: the first seconds of a "#3 SHARK" scene are a full-frame card (longform/package.py,
+# card_seconds 2.5-3 s after 0.15 s): no graphic goes under it
+CARD_SEC = 3.3
+CARD = re.compile(r"^#\d{1,3}\s")
+
+
+def card_seconds(on_screen_text: str) -> float:
+    return CARD_SEC if CARD.match(on_screen_text.strip()) else 0.0
+
+
+def _fit(text: str, n: int) -> str:
+    """text cut to n characters at a word break ("Sea cucumber releasing", not "...threads o")."""
+    return textwrap.shorten(text, n, placeholder="") or text[:n]
 
 GRAPHIC_EVERY = 8      # at most one graphic per this many seconds of video
 SAME_TEMPLATE_GAP = 8  # the same template not again within this many seconds
@@ -65,9 +81,11 @@ def _graphic(template: str, start: float, seconds: float, props: dict, scene: in
                      "start": round(start, 2), "duration": round(seconds, 2), "props": keep, "note": reason}}
 
 
-def script_graphic(spec: str, start: float, seconds: float, scene: int, captions_y: float, make) -> dict:
+def script_graphic(spec: str, start: float, seconds: float, scene: int, captions_y: float | None, make) -> dict:
     """A script's "Graphic:" line as a graphic decision: "Fact | 5 cm", "Label | Bolas spider (Mastophora sp.)",
-    "Steps | swings; sticks; reels in", or "none" ({}). `make` is propose's graphic() with the channel's house look."""
+    "Steps | swings; sticks; reels in", or "none" ({}). `make` is propose's graphic() with the channel's house look.
+    captions_y None: a long (16:9) video, whose label keeps its template's place (its 16:9 design's, clear of the
+    package's own lower third) instead of sitting over a Short's captions."""
     kind, _, value = spec.partition("|")
     kind, value = kind.strip().lower(), value.strip()
     if seconds < 1 or not value:
@@ -80,8 +98,8 @@ def script_graphic(spec: str, start: float, seconds: float, scene: int, captions
     if kind in ("label", "name", "subject"):
         name, _, rest = value.partition("(")
         return make("LowerThird", start + 0.3, min(3.0, seconds - 0.3),
-                    {"title": name.strip()[:32], "subtitle": rest.split(")")[0].strip()[:48],
-                     "at_y": round(max(captions_y - 0.1, 0.25), 2)}, scene, why)
+                    {"title": _fit(name.strip(), 32), "subtitle": _fit(rest.split(")")[0].strip(), 48),
+                     **({"at_y": round(max(captions_y - 0.1, 0.25), 2)} if captions_y is not None else {})}, scene, why)
     if kind in ("steps", "process"):
         steps = [x.strip() for x in value.split(";") if x.strip()][:5]
         return make("Process", start + 0.3, min(4.0, seconds - 0.3), {"title": "", "steps": "; ".join(steps)}, scene, why)
@@ -111,8 +129,10 @@ def source_label(shot) -> tuple[dict, str] | None:
     return None
 
 
-def propose(script, plan, lengths: list[float], use_ai: bool = False, client=None) -> dict:
-    """{decisions: [{kind: calm|graphic|sound, scene, reason, essential, clip? | calm?}], gaps, notes, sound_source}."""
+def propose(script, plan, lengths: list[float], use_ai: bool = False, client=None, wide: bool = False) -> dict:
+    """{decisions: [{kind: calm|graphic|sound, scene, reason, essential, clip? | calm?}], gaps, notes, sound_source}.
+    wide: a long (16:9) video: labels keep their templates' places, not a Short's spot over its captions."""
+    captions_y = None if wide else script.captions.y
     lengths = [*lengths, *[0.0] * len(script.scenes)][: len(script.scenes)]
     total = sum(lengths)
     if not total:
@@ -136,6 +156,9 @@ def propose(script, plan, lengths: list[float], use_ai: bool = False, client=Non
     # --- graphics, only where they clarify ---
     graphics: list[dict] = []
     taken = [(c.start, c.start + c.duration, c.template) for c in mine if c.track == "graphics"]
+    # a long video's chapter cards are taken; graphics a scene asks for start after its card
+    card = [card_seconds(sc.on_screen_text) if wide else 0.0 for sc in script.scenes]
+    taken += [(starts[i], starts[i] + c, "card") for i, c in enumerate(card) if c]
 
     def free(start: float, seconds: float, template: str) -> bool:
         return (not any(a < start + seconds and start < b for a, b, _ in taken)
@@ -154,7 +177,7 @@ def propose(script, plan, lengths: list[float], use_ai: bool = False, client=Non
     # the script's own Graphic: lines first, kept as written (outside the budget); they replace the rules' guess
     asked = {i: p.graphic for i in range(len(script.scenes)) if (p := matched.get(i)) and p.graphic}
     for i, spec in asked.items():
-        d = script_graphic(spec, starts[i], lengths[i], i, script.captions.y, graphic)
+        d = script_graphic(spec, starts[i] + card[i], lengths[i] - card[i], i, captions_y, graphic)
         if d:
             decisions.append(d)
             taken.append((d["clip"]["start"], d["clip"]["start"] + d["clip"]["duration"], d["clip"]["template"]))
@@ -162,16 +185,16 @@ def propose(script, plan, lengths: list[float], use_ai: bool = False, client=Non
 
     subject = (plan.continuity.subjects[0] if plan and plan.continuity.subjects else "").strip()
     if subject and not named and not any(c.template == "LowerThird" for c in mine):
-        i = 1 if len(lengths) > 1 and lengths[1] >= 2 and 1 not in weak else 0
-        if lengths[i] >= 2:
+        i = 1 if len(lengths) > 1 and lengths[1] - card[1] >= 2 and 1 not in weak else 0
+        if lengths[i] - card[i] >= 2:
             # "Pearlfish (Encheliophis or Carapus sp.), elongated...": the name as the title, the bracket under it
             name, _, rest = subject.split(",")[0].partition("(")
-            title, subtitle = name.strip()[:32], rest.split(")")[0].strip()[:48]
+            title, subtitle = _fit(name.strip(), 32), _fit(rest.split(")")[0].strip(), 48)
             # the approved mockup's subject pill sits just above the captions (centred at captions.y; two lines
             # reach ~0.05 up, the pill is ~0.035 tall)
-            at_y = round(max(script.captions.y - 0.1, 0.25), 2)
-            add(graphic("LowerThird", starts[i] + 0.3, min(3.0, lengths[i] - 0.3),
-                        {"title": title[:1].upper() + title[1:], "subtitle": subtitle, "at_y": at_y},
+            place = {"at_y": round(max(captions_y - 0.1, 0.25), 2)} if captions_y is not None else {}
+            add(graphic("LowerThird", starts[i] + card[i] + 0.3, min(3.0, lengths[i] - card[i] - 0.3),
+                        {"title": title[:1].upper() + title[1:], "subtitle": subtitle, **place},
                          i, f"Names the subject ({subject}) once, early, so the viewer knows what they're watching."))
     for i, sc in enumerate(script.scenes):
         p = matched.get(i)
@@ -204,8 +227,8 @@ def propose(script, plan, lengths: list[float], use_ai: bool = False, client=Non
                 continue
             # the History mockup's tags sit just above the captions; over the subject pill when it's in the scene too
             pill = any(g["scene"] == i and g["clip"]["template"] == "LowerThird" for g in graphics)
-            at_y = round(max(script.captions.y - (0.16 if pill else 0.1), 0.25), 2)
-            d = graphic("SourceLabel", starts[i] + 0.2, min(3.0, lengths[i] - 0.2), {**found[0], "at_y": at_y}, i, found[1])
+            place = {"at_y": round(max(captions_y - (0.16 if pill else 0.1), 0.25), 2)} if captions_y is not None else {}
+            d = graphic("SourceLabel", starts[i] + 0.2, min(3.0, lengths[i] - 0.2), {**found[0], **place}, i, found[1])
             if d:
                 d["essential"] = True  # not a decoration: it keeps the picture from passing as something it isn't
                 decisions.append(d)

@@ -71,6 +71,9 @@ def test_the_lower_third_names_the_subject_above_the_captions():
         g = {d["clip"]["template"]: d["clip"]["props"] for d in by(edit_director.propose(s, p, L), "graphic")}["LowerThird"]
         assert (g["title"], g["subtitle"]) == ("Pearlfish", "Encheliophis or Carapus sp.")
         assert g["at_y"] == round(cy - 0.1, 2)  # the pill just above the captions
+    # a long (16:9) video: its template's place (Wide.tsx's spot, clear of the package's own lower third)
+    g = {d["clip"]["template"]: d["clip"]["props"] for d in by(edit_director.propose(s, p, L, wide=True), "graphic")}["LowerThird"]
+    assert g["at_y"] == 0.61 and g["title"] == "Pearlfish"
 
 
 def test_a_creators_graphic_is_kept_and_not_doubled():
@@ -243,3 +246,18 @@ Voiceover: The moth comes looking for a mate and finds a trap instead, with 3 se
     assert (1, "impact") in got and (1, "riser") in got
     assert not any(s == 2 and k in ("Fact", "LowerThird", "Process") for s, k in got)  # "none": no graphic there
     assert sum(k == "LowerThird" for _, k in got) == 1  # the script's label, not a second automatic one
+
+
+def test_a_long_videos_chapter_card_gets_no_graphic_under_it():
+    """A "#1 PEARLFISH" scene opens on a full-frame chapter card: the subject is named elsewhere, never under it."""
+    p = plan()
+    p.continuity.subjects = ["Pearlfish (Encheliophis or Carapus sp.)"]
+    s = script()
+    s.scenes[1].on_screen_text = "#1 PEARLFISH"
+    out = edit_director.propose(s, p, L, wide=True)
+    lower = next(d for d in by(out, "graphic") if d["clip"]["template"] == "LowerThird")["clip"]
+    assert lower["start"] == 0.3  # scene 1's card leaves no room: scene 0 instead
+    card = (L[0], L[0] + edit_director.CARD_SEC)
+    assert not any(d["clip"]["start"] < card[1] and card[0] < d["clip"]["start"] + d["clip"]["duration"] for d in by(out, "graphic"))
+    short = edit_director.propose(s, p, L)  # a Short has no chapter cards: scene 1 as before
+    assert next(d for d in by(short, "graphic") if d["clip"]["template"] == "LowerThird")["clip"]["start"] == L[0] + 0.3

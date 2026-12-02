@@ -2,7 +2,7 @@
 
 import { ArrowDown, ArrowUp, Clapperboard, Film, ImageIcon, Palette, Pause, Play, Search, Sparkles, Trash2, Type, Upload, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { api, fileUrl, TRANSITIONS, type ArtStatus, type ArtStyle, type ArtSubject, type BRoll, type Lang, type Scene, type StockResult, type TextOverlay } from "@/lib/api";
+import { api, fileUrl, LONG_TRANSITIONS, TRANSITIONS, type ArtStatus, type ArtStyle, type ArtSubject, type BRoll, type Lang, type Scene, type StockResult, type TextOverlay } from "@/lib/api";
 import { isImagePath } from "@/lib/format";
 import { ScenePicture } from "./ArtControls";
 import { Button, Chip, DropZone, IconButton, Segmented, Spinner } from "./ui";
@@ -480,8 +480,9 @@ export function SceneCard({
               name={`${layoutName}-cut`}
               size="sm"
               value={scene.transition || "cut"}
-              onChange={(v) => onChange({ transition: v === "cut" ? "" : v })}
-              options={TRANSITIONS.map(({ value, label }) => ({ value, label }))}
+              // a long video's scene (it carries its job scene number) cuts the way the long render can
+              onChange={(v) => onChange({ transition: v === "cut" && scene.source_n === undefined ? "" : v })}
+              options={scene.source_n !== undefined ? LONG_TRANSITIONS : TRANSITIONS.map(({ value, label }) => ({ value, label }))}
             />
           </div>
         )}
@@ -498,6 +499,16 @@ export function SceneCard({
               { value: "split", label: "Split" },
             ]}
           />
+          {layout !== "split" && scene.media && !isImagePath(scene.media) && (
+            <label className="flex items-center gap-1.5 text-sm">
+              <span className="field-label">Speed</span>
+              <select value={scene.speed || 1} onChange={(e) => onChange({ speed: Number(e.target.value) })} className="rounded border border-line bg-panel px-1 py-0.5 text-sm">
+                {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((v) => (
+                  <option key={v} value={v}>{v}x</option>
+                ))}
+              </select>
+            </label>
+          )}
           {(scene.media_start ?? 0) > 0 && (
             <button type="button" className="cursor-pointer bg-transparent p-0 text-sm text-ink-soft underline" onClick={() => onChange({ media_start: 0 })}>
               Starts {scene.media_start!.toFixed(1)}s into the clip. Reset

@@ -1,5 +1,5 @@
 import type { Clip, EditPlan, Scene, TrackName, TrackState } from "./api";
-import { makeClip, trackOf } from "./clips.ts"; // .ts: node --test loads it as is
+import { isDirectors, makeClip, trackOf } from "./clips.ts"; // .ts: node --test loads it as is
 
 type Editable = {
   scenes: (Scene & { uid: string })[];
@@ -13,7 +13,7 @@ type Editable = {
  *  keptUids: the uids of the scenes the render keeps, in order (the decisions' scene numbers count those). */
 export function applyEdits<T extends Editable>(d: T, plan: EditPlan, picked: Set<string>, keptUids: string[]): { draft: T; skipped: number } {
   let skipped = 0;
-  let clips = d.clips.filter((c) => c.origin !== "director" || trackOf(d.tracks, c.track).locked);
+  let clips = d.clips.filter((c) => !isDirectors(c) || trackOf(d.tracks, c.track).locked);
   const calm = new Map<string, string>();
   for (const dec of plan.decisions) {
     if (!picked.has(dec.id)) continue;

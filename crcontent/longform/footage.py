@@ -117,6 +117,9 @@ def plan_queries(script: Script, log=print) -> list[dict]:
     fallback = [{"scene": s.n, "query": local_query(s, subj), "alt_query": subj.lower() or local_query(s, ""),
                  "subject": subj.lower(), "kind": local_kind(s), "card": local_card(s)}
                 for s, subj in zip(script.scenes, subjects)]
+    if any(s.files for s in script.scenes):  # a script that brings its own footage: no Gemini plan to pay for
+        log("      the script links its own footage: search words for the rest come from the Visual column")
+        return fallback
     listing = "\n".join(f"{s.n}. [section: {subj or 'intro'}] VISUAL: {s.visual} | TEXT: {s.text} | VO: {s.voiceover}"
                         for s, subj in zip(script.scenes, subjects))
     task = (
@@ -401,6 +404,30 @@ def own_media(media: Path, n: int) -> Path | None:
     return None
 
 
+def script_files(scene: Scene, log=print) -> list[dict]:
+    """The scene's Footage links as downloaded shots, in cut order (unchecked: the script chose them): the first
+    carries all of them as parts, each one's credit from its licence record, else the Source column's page."""
+    from .. import references
+    from .extras import _part
+
+    shots = []
+    for k, url in enumerate(scene.files[:3]):
+        path = references.fetch(url, log)
+        if path is None:
+            continue
+        page = scene.sources[k] if k < len(scene.sources) else ""
+        rec = _part(str(path)) or {"source": "script", "kind": "video" if path.suffix.lower() in VIDEO_EXTS
+                                   else "photo", "author": "", "licence": ""}
+        shots.append({**rec, "file": str(path), "url": url, "page": page or rec.get("page") or url,
+                      "licence_url": rec.get("licence_url", "")})
+    if len(shots) > 1:
+        shots[0]["parts"] = [s["file"] for s in shots]
+    if len(shots) < len(scene.files[:3]):
+        log(f"      ! scene {scene.n}: {len(scene.files[:3]) - len(shots)} footage link(s) failed"
+            + ("; searching stock instead" if not shots else ""))
+    return shots
+
+
 def target(entry: dict, scene: Scene) -> str:
     """What a scene's footage is checked against: its named species, else what the Visual column describes."""
     return entry["subject"] or f"{entry['query']}: {scene.visual}"
@@ -428,8 +455,11 @@ def plan_card(entry: dict, scene: Scene) -> dict:
 def make_card(entry: dict, scene: Scene, out: Path, cfg: dict, lang: str, under: Path | None = None,
               pictures: list[Path | None] = ()) -> dict:
     """Draw the scene's card into out/ and return it as the scene's pick."""
+    from .package import theme
+
     card = plan_card(entry, scene)
-    path = cards.draw(card, out / f"card-{scene.n:02d}.png", _size(cfg), lang, under, pictures)
+    # out is <job>/storyboard: the job's channel colours the cards it draws
+    path = cards.draw(card, out / f"card-{scene.n:02d}.png", _size(cfg), lang, under, pictures, theme=theme(out.parent))
     return {"source": "card", "kind": "photo", "file": str(path), "page": "", "author": "", "licence": "",
             "licence_url": "", "style": card["style"]}
 
@@ -466,7 +496,8 @@ def flags(entry: dict, length: float, size: tuple[int, int]) -> list[str]:
     return out
 
 
-def choose(script: Script, plans: list[dict], slots: list, media: Path, out: Path, cfg: dict, log=print) -> list[dict]:
+def choose(script: Script, plans: list[dict], slots: list, media: Path, out: Path, cfg: dict, log=print,
+           on_scene=None) -> list[dict]:
     """One entry per scene: {scene, query, subject, kind, card, chosen, alternatives, flags}; chosen = {source, kind,
     file, page, author, licence, ...}. Thumbnails and cards go in out/ (the job's storyboard/ folder)."""
     fc = cfg["footage"]
@@ -555,13 +586,22 @@ def choose(script: Script, plans: list[dict], slots: list, media: Path, out: Pat
         kind = plan.get("kind") if plan.get("kind") in KINDS else local_kind(scene)
         entry = {"scene": scene.n, "query": plan["query"], "alt_query": plan["alt_query"], "subject": plan["subject"],
                  "kind": kind, "card": plan.get("card") or local_card(scene), "length": slot.length,
-                 "chosen": None, "alternatives": [], "flags": []}
+                 "chosen": None, "alternatives": [], "flags": [], "sounds": scene.sounds}
         own = own_media(media, scene.n)
         if own:
             entry["chosen"] = {"source": "own", "kind": "photo" if own.suffix.lower() in IMAGE_EXTS else "video",
                                "file": str(own), "page": "", "author": "you", "licence": "your own media",
                                "licence_url": ""}
             _thumb(own, out / f"scene-{scene.n:02d}.jpg")
+            return entry
+        if scene.files and (linked := script_files(scene, log)):
+            entry["chosen"], entry["credits"] = linked[0], linked[1:]
+            entry["flags"] = flags(entry, slot.length, size) + [
+                f"no licence on record for {c['url'][:60]}: check its source page" for c in linked if not c["licence"]]
+            entry["alternatives"] = search(plan["query"], sources_for("footage" if kind in ("graphic", "montage")
+                                                                     else kind, cfg), width, slot.length, log,
+                                           portrait)[:keep]
+            _thumb(Path(entry["chosen"]["file"]), out / f"scene-{scene.n:02d}.jpg")
             return entry
         if kind == "montage":
             return entry  # made from the other scenes' picks once they're all chosen
@@ -595,8 +635,14 @@ def choose(script: Script, plans: list[dict], slots: list, media: Path, out: Pat
         _thumb(Path(entry["chosen"]["file"]), out / f"scene-{scene.n:02d}.jpg")
         return entry
 
+    def reported(i: int) -> dict:  # on_scene(entry) as each scene's footage is chosen (the editor shows it early)
+        entry = one(i)
+        if on_scene and entry["chosen"] is not None:
+            on_scene(entry)
+        return entry
+
     with ThreadPoolExecutor(4) as pool:
-        entries = list(pool.map(one, range(len(script.scenes))))
+        entries = list(pool.map(reported, range(len(script.scenes))))
     for entry, scene in zip(entries, script.scenes):
         if entry["chosen"] is None:  # a montage
             montage(entry, entries, scene, out, cfg, script.lang)
@@ -645,6 +691,8 @@ def use(entry: dict, item: dict, scene: Scene, length: float, cfg: dict, out: Pa
     elif item.get("check") is not None:
         score, problem = item["check"], item.get("problem", "")
     old = entry["chosen"]
+    if old and old.get("url") in scene.files:
+        entry.pop("credits", None)  # the script's other cuts go with its first one
     entry["chosen"] = {**item, "file": str(path), "check": score, "problem": problem}
     if entry.get("kind") in ("graphic", "montage"):
         entry["kind"] = "footage"  # real footage now: checked and flagged like any other
@@ -679,6 +727,8 @@ def reload_own(entries: list[dict], script: Script, media: Path, slots: list, cf
         if own:
             found += 1
             if entry["chosen"]["file"] != str(own):
+                if entry["chosen"].get("url") in scene.files:
+                    entry.pop("credits", None)  # the script's other cuts go with its first one
                 entry["chosen"] = {"source": "own", "kind": "photo" if own.suffix.lower() in IMAGE_EXTS else "video",
                                    "file": str(own), "page": "", "author": "you", "licence": "your own media",
                                    "licence_url": ""}

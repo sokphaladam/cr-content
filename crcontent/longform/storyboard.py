@@ -70,6 +70,32 @@ button.primary { background:var(--accent); border-color:var(--accent); color:#ff
 .bar .status { flex:1; min-width:200px; color:var(--soft); font-size:14px; }
 progress { width:220px; }
 @media (max-width: 760px) { .scene { grid-template-columns:1fr; } .alts { grid-template-columns:repeat(2, 1fr); } }
+.player { position:fixed; inset:0; z-index:50; background:#000; color:#fff; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:10px; padding:16px; }
+.player[hidden] { display:none; }
+.stage { position:relative; width:min(100%, calc((100vh - 130px) * 16 / 9)); aspect-ratio:16/9; overflow:hidden;
+  background:#000; border-radius:6px; }
+.layer { position:absolute; inset:0; opacity:0; transition:opacity .4s; }
+.layer.on { opacity:1; }
+.layer > video, .layer > img { width:100%; height:100%; object-fit:cover; display:block; transform-origin:center; }
+.dim { position:absolute; inset:0; background:#0000; transition:background .25s; pointer-events:none; }
+.dim.on { background:#0009; }
+.rankcard { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  text-align:center; text-shadow:0 2px 12px #000; }
+.rankcard[hidden], .lower[hidden] { display:none; }
+.rankcard .num { font-size:clamp(28px, 7vw, 84px); font-weight:800; color:#ff8a4c; line-height:1; }
+.rankcard .name { font-size:clamp(24px, 6vw, 72px); font-weight:800; letter-spacing:.02em; }
+.lower { position:absolute; left:4%; bottom:16%; max-width:70%; background:#000b; padding:6px 14px; border-radius:6px;
+  font-size:clamp(14px, 2.2vw, 26px); font-weight:700; }
+.sub { position:absolute; left:8%; right:8%; bottom:4%; text-align:center; font-size:clamp(12px, 1.7vw, 20px);
+  text-shadow:0 1px 4px #000, 0 0 2px #000; }
+.pbar { width:min(100%, calc((100vh - 130px) * 16 / 9)); display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.pbar input[type=range] { flex:1; min-width:140px; }
+.pbar button { background:#26262b; border-color:#3a3a42; color:#fff; }
+.pbar button.primary { background:#d9480f; border-color:#d9480f; min-width:76px; padding:5px 11px; font-size:13px; }
+.pbar button[aria-pressed="false"] { opacity:.6; }
+.ptime { font-variant-numeric:tabular-nums; font-size:13px; color:#ccc; min-width:150px; }
+.phint { font-size:12px; color:#999; width:min(100%, calc((100vh - 130px) * 16 / 9)); }
 """
 
 SCRIPT = r"""
@@ -151,7 +177,8 @@ function sceneEl(i) {
       h('span', { class: 'planned' }, `planned ${clock(sc.planned)} · ${slot.length.toFixed(1)} s`),
       role && h('span', { class: 'tag' }, role),
       f.kind && f.kind !== 'footage' && h('span', { class: 'tag' }, f.kind),
-      f.subject && h('span', { class: 'tag' }, f.subject.split(':')[0])),
+      f.subject && h('span', { class: 'tag' }, f.subject.split(':')[0]),
+      h('button', { disabled: !live, onclick: () => openPlayer(slot.start), title: 'Play the video from this scene, without rendering' }, '▶ Play from here')),
     sc.text && h('div', { class: 'ontext' }, sc.text),
     h('div', { class: 'vo' }, sc.voiceover || h('i', {}, '(no voiceover)')),
     slot.voice && h('audio', { controls: true, preload: 'none', src: `voice/${slot.voice}` }),
@@ -184,6 +211,7 @@ function bar(msg) {
     : `${S.footage.length} scenes, ${flagged} flagged. Check every scene, then approve to render.`);
   $('#approve').disabled = !live || S.rendering;
   $('#reload').disabled = !live || S.rendering;
+  $('#play').disabled = !live;
 }
 $('#reload').addEventListener('click', async () => {
   bar('Looking for your files…');
@@ -213,6 +241,173 @@ $('#approve').addEventListener('click', async () => {
     tick();
   } catch (err) { S.rendering = false; bar(err.message); }
 });
+// ---------- live preview: the timeline played in the browser, nothing rendered (like an editor's preview) ----------
+const VIDEO_EXT = /\.(mp4|webm|mov|m4v|mkv)$/i;
+const TITLE_CARD = 2.5, LOWER_THIRD = 4.0, FADE = 0.4;
+const total = S.slots.length ? S.slots[S.slots.length - 1].end : 0;
+const P = { open: false, playing: false, t: 0, base: 0, t0: 0, key: null, voiceFor: -1, front: 0, cache: new Map(), cc: true };
+let PL = null;  // the player's elements, made on first open
+
+function cutsOf(i) {
+  // a scene's cuts: (file, start, length) for each part, sharing the scene by the plan's weights (equal otherwise)
+  const c = S.footage[i].chosen, slot = S.slots[i];
+  const files = (c.parts && c.parts.length) ? c.parts : [c.file];
+  const w = (c.weights && c.weights.length === files.length) ? c.weights : files.map(() => 1);
+  const sum = w.reduce((a, b) => a + b, 0) || 1;
+  let at = slot.start;
+  return files.map((f, k) => { const len = slot.length * w[k] / sum, cut = { k, file: f, at, len }; at += len; return cut; });
+}
+function sceneAt(t) {
+  let i = S.slots.findIndex(s => t < s.end);
+  return i < 0 ? S.slots.length - 1 : i;
+}
+function mediaEl(i, cut) {
+  // one cached element per cut; videos keep loading while the one before plays
+  const key = `${i}:${cut.k}:${S.footage[i].v || 0}`;
+  if (P.cache.has(key)) return P.cache.get(key);
+  const url = api(`/scenes/${S.scenes[i].n}/file?part=${cut.k}`);
+  let el;
+  if (VIDEO_EXT.test(cut.file)) {
+    el = h('video', { src: url, muted: true, playsinline: true, loop: true, preload: 'auto' });
+    el.muted = true;
+  } else {
+    el = h('img', { src: url, alt: '' });
+  }
+  P.cache.set(key, el);
+  if (P.cache.size > 6) P.cache.delete(P.cache.keys().next().value);
+  return el;
+}
+function buildPlayer() {
+  const layers = [h('div', { class: 'layer' }), h('div', { class: 'layer' })];
+  const rank = h('div', { class: 'rankcard', hidden: true }, h('div', { class: 'num' }), h('div', { class: 'name' }));
+  const lower = h('div', { class: 'lower', hidden: true });
+  const sub = h('div', { class: 'sub' });
+  const voice = h('audio', { preload: 'auto' });
+  const music = h('audio', { src: api('/music'), loop: true, preload: 'auto' });
+  music.volume = 0.12;  // under the voice, roughly as the render ducks it
+  music.addEventListener('error', () => { music.dataset.none = '1'; });
+  const time = h('span', { class: 'ptime' });
+  const scrub = h('input', { type: 'range', min: 0, max: total.toFixed(2), step: '0.1', value: 0, 'aria-label': 'Position in the video' });
+  const playBtn = h('button', { class: 'primary', onclick: () => toggle() }, 'Pause');
+  const ccBtn = h('button', { 'aria-pressed': 'true', onclick: () => { P.cc = !P.cc; ccBtn.setAttribute('aria-pressed', String(P.cc)); } }, 'Subtitles');
+  scrub.addEventListener('input', () => seek(parseFloat(scrub.value)));
+  const box = h('div', { class: 'player', role: 'dialog', 'aria-label': 'Preview' },
+    h('div', { class: 'stage' }, ...layers, h('div', { class: 'dim' }), rank, lower, sub),
+    h('div', { class: 'pbar' },
+      h('button', { onclick: () => jump(-1), 'aria-label': 'Previous scene' }, '⏮'), playBtn,
+      h('button', { onclick: () => jump(1), 'aria-label': 'Next scene' }, '⏭'), time, scrub, ccBtn,
+      h('button', { onclick: closePlayer }, 'Close')),
+    h('div', { class: 'phint' }, 'Preview only: transitions, captions and colour are drawn properly in the render. Space = play/pause, ← → = scene, Esc = close.'),
+    voice, music);
+  document.body.append(box);
+  document.addEventListener('keydown', (e) => {
+    if (!P.open || e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
+    if (e.key === ' ') { e.preventDefault(); toggle(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); jump(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); jump(-1); }
+    else if (e.key === 'Escape') closePlayer();
+  });
+  return { box, layers, rank, lower, sub, voice, music, time, scrub, playBtn, dim: box.querySelector('.dim') };
+}
+function openPlayer(at) {
+  if (!live) return;
+  PL = PL || buildPlayer();
+  PL.box.hidden = false; document.body.style.overflow = 'hidden';
+  P.open = true; P.key = null; P.voiceFor = -1;
+  seek(at || 0); play();
+  requestAnimationFrame(frame);
+}
+function closePlayer() {
+  pause(); P.open = false;
+  if (PL) PL.box.hidden = true;
+  document.body.style.overflow = '';
+}
+function now() { return P.playing ? P.base + (performance.now() - P.t0) / 1000 : P.t; }
+function play() {
+  if (P.t >= total - 0.05) P.t = 0;
+  P.base = P.t; P.t0 = performance.now(); P.playing = true; PL.playBtn.textContent = 'Pause';
+  syncVoice(true); const v = current(); if (v && v.play) v.play().catch(() => {});
+  if (!PL.music.dataset.none) PL.music.play().catch(() => {});
+}
+function pause() {
+  if (!PL) return;
+  P.t = now(); P.playing = false; PL.playBtn.textContent = 'Play';
+  PL.voice.pause(); PL.music.pause();
+  PL.layers.forEach(l => { const v = l.firstChild; if (v && v.pause) v.pause(); });
+}
+function toggle() { P.playing ? pause() : play(); }
+function seek(t) {
+  P.t = Math.max(0, Math.min(t, total)); P.base = P.t; P.t0 = performance.now();
+  P.key = null; P.voiceFor = -1; show(P.t);
+}
+function jump(d) {
+  const i = Math.max(0, Math.min(sceneAt(now()) + d, S.slots.length - 1));
+  seek(S.slots[i].start);
+  if (P.playing) syncVoice(true);
+}
+function current() { return PL.layers[P.front].firstChild; }
+function syncVoice(force) {
+  const i = sceneAt(now()), slot = S.slots[i], t = now() - slot.start;
+  if (P.voiceFor === i && !force) return;
+  P.voiceFor = i;
+  const v = PL.voice;
+  if (!slot.voice || t > (slot.voice_seconds || slot.length)) { v.pause(); v.removeAttribute('src'); return; }
+  const src = `voice/${slot.voice}`;
+  if (!v.src.endsWith(src)) v.src = src;
+  const go = () => { v.currentTime = Math.max(t, 0); if (P.playing) v.play().catch(() => {}); };
+  v.readyState >= 1 ? go() : v.addEventListener('loadedmetadata', go, { once: true });
+}
+function show(t) {
+  const i = sceneAt(t), sc = S.scenes[i], slot = S.slots[i], cuts = cutsOf(i);
+  const cut = cuts.find(c => t < c.at + c.len) || cuts[cuts.length - 1];
+  const key = `${i}:${cut.k}:${S.footage[i].v || 0}`;
+  if (key !== P.key) {
+    P.key = key;
+    const el = mediaEl(i, cut), back = 1 - P.front, layer = PL.layers[back];
+    const old = PL.layers[P.front].firstChild;
+    layer.textContent = ''; layer.append(el);
+    if (el.tagName === 'VIDEO') {
+      const into = t - cut.at;
+      const seekTo = () => {
+        const start = Math.min(0.5, Math.max(el.duration - cut.len, 0));  // the render skips a stock clip's fade-in too
+        el.currentTime = (start + into) % el.duration;
+        if (P.playing) el.play().catch(() => {});
+      };
+      el.readyState >= 1 ? seekTo() : el.addEventListener('loadedmetadata', seekTo, { once: true });
+    } else {  // a photo slowly zooms over its cut, as in the render
+      const left = Math.max(cut.at + cut.len - t, 0.1), done = 1 - left / cut.len;
+      el.style.transition = 'none'; el.style.transform = `scale(${1 + 0.08 * done})`;
+      void el.offsetWidth;
+      el.style.transition = `transform ${left}s linear`; el.style.transform = 'scale(1.08)';
+    }
+    layer.classList.add('on'); PL.layers[P.front].classList.remove('on');
+    if (old && old.pause) setTimeout(() => { if (old.parentNode !== PL.layers[P.front]) old.pause(); }, FADE * 1000);
+    P.front = back;
+    // the next cut starts loading now
+    const next = cuts[cut.k + 1] || (S.slots[i + 1] && cutsOf(i + 1)[0]);
+    if (next) mediaEl(cuts[cut.k + 1] ? i : i + 1, next);
+  }
+  // on-screen text, timed as the render draws it
+  const into = t - slot.start;
+  const rankOn = sc.rank && into >= 0.15 && into < 0.15 + Math.min(TITLE_CARD, slot.length - 0.2);
+  PL.rank.hidden = !rankOn; PL.dim.classList.toggle('on', !!rankOn);
+  if (rankOn) { PL.rank.querySelector('.num').textContent = `#${sc.rank}`; PL.rank.querySelector('.name').textContent = sc.name; }
+  const ls = Math.min(0.45, slot.length * 0.1), carded = S.footage[i].chosen.source === 'card';
+  const lowerOn = sc.text && !sc.rank && !carded && into >= ls && into < ls + Math.max(Math.min(LOWER_THIRD, slot.length - 0.6), 1.2);
+  PL.lower.hidden = !lowerOn; if (lowerOn) PL.lower.textContent = sc.text;
+  PL.sub.textContent = P.cc && into < (slot.voice_seconds || slot.length) ? sc.voiceover : '';
+  PL.time.textContent = `${clock(t)} / ${clock(total)} · scene ${sc.n}`;
+  if (document.activeElement !== PL.scrub) PL.scrub.value = t.toFixed(1);
+}
+function frame() {
+  if (!P.open) return;
+  const t = now();
+  if (P.playing && t >= total) { pause(); P.t = total; }
+  show(Math.min(t, total));
+  if (P.playing) syncVoice(false);
+  requestAnimationFrame(frame);
+}
+$('#play').addEventListener('click', () => openPlayer(0));
 render();
 """
 
@@ -276,7 +471,7 @@ def write(job: Path, media: Path) -> Path:
 <div id="scenes"></div>
 </main>
 <div class="bar"><div><span class="status" id="status"></span><progress id="progress" hidden></progress>
-<button id="reload">Reload my files</button><button class="primary" id="approve">Approve and render</button></div></div>
+<button id="play">▶ Play preview</button><button id="reload">Reload my files</button><button class="primary" id="approve">Approve and render</button></div></div>
 <script type="application/json" id="state">{data}</script>
 <script>{SCRIPT}</script>
 </body></html>"""

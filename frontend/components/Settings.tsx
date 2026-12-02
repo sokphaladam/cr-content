@@ -6,7 +6,7 @@ import { useAppearance } from "@/lib/appearance";
 import { loadCaptionFonts } from "@/lib/captionFonts";
 import { checkNow, install, setAutoCheck, startUpdates, useAutoCheck, useUpdates } from "@/lib/updates";
 import { AddonProgress, DownloadProgress, useArtStatus } from "./ArtControls";
-import { api, API_BASE, ART_STYLES, type Account, type Audio8Voice, type ChannelProfile, getAutostart, isMac, pickFolder, setAutostart, type CleanupGroup, type GeminiUsage, type Locations, type Platform, type PublishAccount, type PublishAccounts, type ScheduledUpload, type ServiceKey, type ServiceKeys, type CaptionFont } from "@/lib/api";
+import { api, API_BASE, ART_STYLES, type Account, type Audio8Voice, type ChannelProfile, getAutostart, isMac, pickFolder, setAutostart, type CleanupGroup, type GeminiUsage, type Locations, type Platform, type PublishAccount, type PublishAccounts, type ScheduledUpload, type EndCardLayout, type ServiceKey, type ServiceKeys, type CaptionFont } from "@/lib/api";
 import { Button, IconButton, Segmented, useToast } from "./ui";
 
 export const PLATFORM_NAMES: Record<Platform, string> = { youtube: "YouTube", tiktok: "TikTok", facebook: "Facebook", instagram: "Instagram" };
@@ -266,6 +266,7 @@ const SECTIONS = [
   { id: "journey", label: "Your journey" },
   { id: "queue", label: "Upload queue" },
   { id: "scene-art", label: "AI features" },
+  { id: "long-videos", label: "Long videos" },
   { id: "appearance", label: "Appearance" },
   { id: "fonts", label: "Caption fonts" },
   { id: "voices", label: "Voices" },
@@ -404,6 +405,47 @@ function AccountRows() {
           </Button>
         )}
       </SettingRow>
+    </>
+  );
+}
+
+/* ---------- Long videos (end card layout per channel) ---------- */
+
+/** What each channel's long-video end card leaves room for in YouTube's end screen (crcontent/longform/package.py). */
+function EndCardRows() {
+  const toast = useToast();
+  const [rows, setRows] = useState<{ id: string; name: string; layout: EndCardLayout }[] | null>(null);
+  useEffect(() => {
+    api.endCards().then(setRows).catch(() => setRows([]));
+  }, []);
+  if (!rows) return <p className="m-0 p-4 text-base text-ink-soft">Loading…</p>;
+  if (!rows.length) return <p className="m-0 p-4 text-base text-ink-soft">No channel has a long-video look yet.</p>;
+  return (
+    <>
+      {rows.map((r) => (
+        <SettingRow key={r.id} title={`${r.name} end card`} hint="Pick what you'll add in YouTube Studio's end screen. Nothing is drawn in those spaces, so no empty boxes show if you skip one.">
+          <Segmented
+            name={`end-card-${r.id}`}
+            size="sm"
+            value={r.layout}
+            onChange={async (layout) => {
+              const before = rows;
+              setRows(rows.map((x) => (x.id === r.id ? { ...x, layout } : x)));
+              try {
+                setRows(await api.saveEndCard(r.id, layout));
+              } catch (e) {
+                setRows(before);
+                toast((e as Error).message, "error");
+              }
+            }}
+            options={[
+              { value: "two", label: "2 videos" },
+              { value: "one", label: "1 video" },
+              { value: "subscribe", label: "Subscribe only" },
+            ]}
+          />
+        </SettingRow>
+      ))}
     </>
   );
 }
@@ -1708,6 +1750,13 @@ export function Settings({ onKeysChanged }: { onKeysChanged: () => void }) {
             intro="Accurate lyric timing, beat-cut music videos and AI scene art (anime, cinematic or flat 2D pictures), running on this computer for free after a one-time download."
           >
             <SceneArt />
+          </Section>
+          <Section
+            id="long-videos"
+            title="Long videos"
+            intro="The last 15 seconds of a long video are its end card. Its layout leaves room for the video and subscribe buttons you add in YouTube Studio. A new channel with no other videos: Subscribe only."
+          >
+            <EndCardRows />
           </Section>
           <Section id="appearance" title="Appearance" intro="How the studio looks on this computer.">
             <AppearanceRows />

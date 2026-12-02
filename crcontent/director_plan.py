@@ -359,14 +359,18 @@ def from_scenes(title: str, fmt: str, lang: str, style: str, scenes: list[dict])
                         continuity=Continuity(visual_style=style), scenes=plan_scenes, shots=shots)
 
 
+def is_file(ref: str) -> bool:
+    """A direct picture or video file link (a routine's File: line), not a page."""
+    from .visuals import IMAGE_EXTS, VIDEO_EXTS
+
+    return (ref.startswith("http") and "/wiki/" not in ref
+            and "." + ref.split("?")[0].rsplit(".", 1)[-1].lower() in (*IMAGE_EXTS, *VIDEO_EXTS, ".gif"))
+
+
 def script_cuts(plan: DirectorPlan) -> DirectorPlan | None:
     """The shots a script already planned: one per File: link (direct picture/video), its Visual split on "then",
     the scene's time shared out. None unless every scene has one, so the AI Director (a Gemini call) isn't needed."""
     from .importer import _keywords  # the stock search a failed link falls back to: a few words, not the whole line
-    from .visuals import IMAGE_EXTS, VIDEO_EXTS
-
-    def is_file(r: str) -> bool:
-        return r.startswith("http") and "/wiki/" not in r and "." + r.split("?")[0].rsplit(".", 1)[-1].lower() in (*IMAGE_EXTS, *VIDEO_EXTS, ".gif")
 
     files = {s.id: [r for r in s.references if is_file(r)][:3] for s in plan.scenes}
     if not plan.scenes or not all(files.values()):
@@ -420,13 +424,18 @@ def _cell(text: str) -> str:
 
 
 def longform_markdown(plan: DirectorPlan) -> str:
-    """The plan as the long-video script table longform/parse.py reads (Time | Visual | On-screen Text | Voiceover)."""
+    """The plan as the long-video script table longform/parse.py reads (Time | Visual | On-screen Text | Voiceover),
+    with a routine script's File: / Reference: links and Sound: names as its Footage | Source | Sound columns."""
     rows, at = [], 0.0
     by_scene = {s.scene_id: s for s in plan.shots}
     for scene in plan.scenes:
         m, sec = divmod(int(at), 60)
-        rows.append(f"| {m}:{sec:02d} | {_cell(scene.visual_notes)} | {_cell(scene.on_screen_text)} | {_cell(scene.narration)} |")
+        files = [r for r in scene.references if is_file(r)][:3]
+        pages = [r for r in scene.references if r.startswith("http") and r not in files]
+        rows.append(f"| {m}:{sec:02d} | {_cell(scene.visual_notes)} | {_cell(scene.on_screen_text)} | {_cell(scene.narration)} "
+                    f"| {' '.join(files)} | {' '.join(pages)} | {' '.join(scene.sounds)} |")
         shot = by_scene.get(scene.id)
         at += shot.duration_seconds if shot else 0
     return "\n".join([f"# {plan.project.title or 'Untitled'}", "",
-                      "| Time | Visual | On-screen Text | Voiceover |", "| --- | --- | --- | --- |", *rows, ""])
+                      "| Time | Visual | On-screen Text | Voiceover | Footage | Source | Sound |",
+                      "| --- | --- | --- | --- | --- | --- | --- |", *rows, ""])

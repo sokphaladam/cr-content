@@ -15,7 +15,7 @@ from . import art, fx, pacing, sfx, thumbs, voiceover
 from .captions import THUMB_STYLES, build_ass, build_thumbnail_ass, overlay_lines
 from .captions import _bare as _bare_word
 from .config import ASSETS_DIR, LANGS, OUTPUT_DIR, ROOT, SCENE_PAD_SEC, frame_size, orientation
-from .render import concat, duration, finalize, render_scene, run, thumbnail
+from .render import concat, duration, finalize, intermediate, render_scene, run, thumbnail
 from .script import VideoScript, generate_script
 from .visuals import IMAGE_EXTS, FootagePicker
 
@@ -50,15 +50,14 @@ def _transitions(work: Path, scenes: list, lengths: list[float], log=print) -> N
 
     cuts, kinds, at = [], [], 0.0
     for i, (scene, length) in enumerate(zip(scenes, lengths)):
-        if i and scene.transition not in ("", "cut"):
+        if i and scene.transition not in ("", "cut", "dissolve"):  # dissolve: a long video's cut, not a Short's
             cuts.append(at)
             kinds.append(scene.transition)
         at += length
     vf = cut_filter(cuts, kinds)
     if not vf:
         return
-    run(["ffmpeg", "-y", "-hide_banner", "-i", "joined.mp4", "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
-         "-crf", "10", "-pix_fmt", "yuv420p", "-c:a", "copy", "joined_cuts.mp4"], cwd=work)
+    run(["ffmpeg", "-y", "-hide_banner", "-i", "joined.mp4", "-vf", vf, *intermediate(), "-pix_fmt", "yuv420p", "-c:a", "copy", "joined_cuts.mp4"], cwd=work)
     (work / "joined_cuts.mp4").replace(work / "joined.mp4")
     log(f"      {len(cuts)} styled cut{'s' if len(cuts) != 1 else ''}: {', '.join(kinds)}")
 

@@ -22,7 +22,7 @@ import shutil
 from pathlib import Path
 
 from ..config import LLM_MODEL
-from ..render import run
+from ..render import intermediate, run
 from ..visuals import IMAGE_EXTS
 from . import graphics
 
@@ -161,9 +161,10 @@ def plan(tl, words: dict, font: str, wanted, photo_of=lambda k: "", where: dict 
     return out
 
 
-def overlay(work: Path, picture: str, todo: list[dict], log=print) -> str | None:
+def overlay(work: Path, picture: str, todo: list[dict], log=print, panel: tuple[int, int] | None = None) -> str | None:
     """work/<picture> with the clips laid over it, as a new file name in work/; None when there's nothing to draw, or
-    Remotion isn't available or failed (logged)."""
+    Remotion isn't available or failed (logged). `panel`: the picture's (width, height) when it isn't 9:16 (a long
+    video): each graphic is drawn on a 16:9 frame (remotion Root.tsx props.wide) and scaled to the picture."""
     if not todo:
         return None
     exe = node()
@@ -173,18 +174,22 @@ def overlay(work: Path, picture: str, todo: list[dict], log=print) -> str | None
         return None
     for k, c in enumerate(todo):
         c["out"] = str(work / f"gfx_{k:02d}.webm")
+        if panel:
+            c["props"] = {**c["props"], "wide": True}
     (work / "gfx.json").write_text(json.dumps({"clips": todo}), encoding="utf-8")
     inputs, chain, last = [], [], "0:v"
     for k, c in enumerate(todo):
         inputs += ["-c:v", "libvpx", "-i", Path(c["out"]).name]  # libvpx: the built-in vp8 decoder drops the alpha
-        chain.append(f"[{k + 1}:v]setpts=PTS+{c['at']:.3f}/TB[g{k}];[{last}][g{k}]overlay=eof_action=pass[o{k}]")
+        fit = f"scale={panel[0]}:{panel[1]}," if panel else ""
+        chain.append(f"[{k + 1}:v]{fit}setpts=PTS+{c['at']:.3f}/TB[g{k}];[{last}][g{k}]overlay=eof_action=pass[o{k}]")
         last = f"o{k}"
     out = "picture_gfx.mkv"
     try:
         log(f"      Remotion: {', '.join(c['id'] for c in todo)}")
-        run([exe, str(PROJECT / "render.mjs"), str(work / "gfx.json")], cwd=PROJECT, timeout=900)
+        run([exe, str(PROJECT / "render.mjs"), str(work / "gfx.json")], cwd=PROJECT,
+            timeout=300 + 60 * len(todo))  # a long video has 30+ graphics: a flat limit killed healthy runs
         run(["ffmpeg", "-y", "-hide_banner", "-v", "error", "-i", picture, *inputs, "-filter_complex", ";".join(chain),
-             "-map", f"[{last}]", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "10",
+             "-map", f"[{last}]", "-map", "0:a?", *intermediate(),
              "-pix_fmt", "yuv420p", "-c:a", "copy", out], cwd=work)
     except Exception as e:  # noqa: BLE001 - any failure: the Short renders without these
         log(f"      ! Remotion failed ({type(e).__name__}: {str(e)[:200]}); rendering without its graphics")

@@ -44,3 +44,12 @@ test("changing a director clip makes it the creator's", () => {
   assert.equal(moved[0].origin, "edited");
   assert.equal(replace([mine], mine.id, (c) => [{ ...c, start: 3 }])[0].origin ?? "", "");
 });
+
+test("a long video's graphics from its script are the Edit Director's: removed with its edits, unless edited", () => {
+  const fromScript: Clip = { ...makeClip([], "graphics", 4, { id: "script-gfx-5", template: "LowerThird" }), origin: "director" };
+  const older: Clip = { ...makeClip([], "graphics", 9, { id: "script-gfx-7", template: "Fact" }) }; // seeded before origins
+  const kept: Clip = { ...makeClip([], "graphics", 12, { id: "script-gfx-9", template: "Fact" }), origin: "edited" };
+  const d = { scenes: [scene("a")], clips: [mine, fromScript, older, kept], tracks: {} };
+  const { draft: out } = applyEdits(d, { ...plan, decisions: [] }, new Set(), ["a"]);
+  assert.deepEqual(out.clips.map((c) => c.id), ["mine", "script-gfx-9"]);
+});

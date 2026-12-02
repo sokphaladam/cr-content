@@ -56,7 +56,8 @@ def _start_cloud_server() -> None:
     try:
         # the installed engine bundles server/ but not its secrets: they come from the data folder's .env
         from server.main import app as cloud_app
-    except (ImportError, SystemExit) as e:
+    except (Exception, SystemExit) as e:  # database unreachable (offline, DNS) too: the engine must still start
+        e = str(e).splitlines()[0][:200]
         print(f"Cloud server not started: {e}", flush=True)
         return
     config = uvicorn.Config(cloud_app, host="127.0.0.1", port=url.port or 80, log_level="warning")

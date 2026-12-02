@@ -218,6 +218,8 @@ export interface Scene {
   cuts?: [number, number][]; // transcript editor: seconds cut out of the voiceover cuts_key
   cuts_key?: string;
   media_start?: number; // timeline: seconds into the clip where the scene's footage starts
+  source_n?: number; // a long video's scene: its number in the job (edits are written back by it)
+  chapter?: string; // a long video's scene that opens a chapter: its title (the preview's chapter label)
   layout?: Layout;
   media2?: string; // split layout: the clip below ("" = picked automatically)
   broll?: BRoll[];
@@ -264,7 +266,13 @@ export const ART_STYLES: { value: ArtStyle; label: string; hint: string }[] = [
 export type HitStyle = "punch" | "soft" | "flash" | "shake" | "glitch" | "shockwave" | "none";
 export type Motion = "push_in" | "pull_out" | "pan_left" | "pan_right" | "tilt_up" | "tilt_down" | "orbit_3d" | "dolly_3d" | "rise_3d" | "still" | "breathe";
 // the cut styles a Short can use (crcontent/shorts/edit.py TRANSITIONS), with how long each runs around the cut (s)
-export type SceneTransition = "" | "cut" | "flash" | "dip" | "glitch" | "blur";
+export type SceneTransition = "" | "cut" | "flash" | "dip" | "glitch" | "blur" | "dissolve"; // dissolve: long videos only
+/** A long video's cuts (crcontent/longform/video.TRANSITIONS): what its render can draw. */
+export const LONG_TRANSITIONS: { value: "cut" | "dissolve" | "dip"; label: string }[] = [
+  { value: "dissolve", label: "Dissolve" },
+  { value: "dip", label: "Dip to black" },
+  { value: "cut", label: "Cut" },
+];
 export const TRANSITIONS: { value: Exclude<SceneTransition, "">; label: string; around: number }[] = [
   { value: "cut", label: "Cut", around: 0 },
   { value: "flash", label: "Flash", around: 0.09 },
@@ -388,6 +396,32 @@ export interface VoiceWord {
   at: [number, number] | null;
   caption?: string; // the word as captions show it: with the narration's emoji that follow it
 }
+
+/** A long video's channel package as the live preview draws it (crcontent/longform/editor._package_view). */
+export interface LongPackage {
+  id: string; // the channel profile id
+  style: "field" | "case";
+  name: string;
+  video_title: string;
+  accent: string;
+  text: string;
+  headline: string;
+  ground: string;
+  label: string;
+  chapter: string;
+  end_label: string;
+  end_title: string;
+  thanks: string;
+  title_font: string;
+  body_font: string;
+  title_seconds: number;
+  card_seconds: number;
+  lower_third_seconds: number;
+  end_seconds: number;
+  end_layout: "two" | "one" | "subscribe";
+  captions: boolean;
+}
+export type EndCardLayout = LongPackage["end_layout"];
 
 export interface SceneVoice {
   key: string; // the cached audio, at voiceoverUrl(key)
@@ -691,6 +725,7 @@ export interface Job {
   log: string[];
   title: string;
   video?: string;
+  source?: string; // long_video: its output folder, set as soon as the script is read (the editor can open it)
   error?: string;
   cancelled?: boolean; // stopped by the user (error says what was kept)
   summary?: string; // excel: "5 of 6 videos made; failed: Ep 3"
@@ -958,6 +993,7 @@ export interface VideoSummary {
   aspect: Aspect;
   song_folder: string; // music video: the song it was made from ("" if that song was deleted)
   video: boolean;
+  captions?: boolean; // captions.srt exists (a long video's subtitles)
   audio: boolean; // song.mp3 exists
   thumb: boolean;
   thumb_v: number; // changes when the thumbnail is redrawn (cache buster)
@@ -1710,7 +1746,7 @@ export const api = {
   cancelJob: (id: string) => request<{ id: string; status: Job["status"] }>(`/api/jobs/${id}/cancel`, { method: "POST" }),
   inspection: (t: InspectTarget) => request<{ report: QualityReport | null; job: string | null }>(inspectPath(t)),
   inspect: (t: InspectTarget) => request<{ id: string }>(inspectPath(t), { method: "POST" }),
-  previewShort: (body: { script: VideoScript; lang: Lang; music: string; lengths: number[]; full: boolean; draft?: string }) =>
+  previewShort: (body: { script: VideoScript; lang: Lang; music: string; lengths: number[]; full: boolean; draft?: string; aspect?: "9:16" | "16:9" }) =>
     request<QualityReport>("/api/inspect/preview/short", { method: "POST", json: body }),
   storyReview: (body: { script: VideoScript; lang: Lang }) =>
     request<QualityReport>("/api/inspect/preview/short/story", { method: "POST", json: body, timeout: 0 }),
@@ -1953,6 +1989,31 @@ export const api = {
   /** Each scene's voiceover with word timings (null for silent scenes); `pad` = silence after each scene. */
   voiceover: (scenes: string[], voice: string, rate: string) =>
     request<{ pad: number; scenes: (SceneVoice | null)[] }>("/api/voiceover", { method: "POST", json: { scenes, voice, rate }, timeout: 0 }), // an Audio8 voice takes ~1 min a scene on the GPU; the engine bounds each call
+  /** A long (16:9) video job as a draft for the editor, with each scene's ready-made voiceover (null = silent). */
+  longDraft: (name: string) =>
+    request<{
+      script: VideoScript; lang: Lang; title: string; voices: (SceneVoice | null)[]; pad: number; aspect: "16:9"; package: LongPackage | null;
+      voice: string; rate: string; music: string; // what it's made with: Create Video's choice over Settings
+      building: boolean; // Create Video is still making it: the scenes waiting for a voiceover / footage
+      waiting: { voice: number[]; footage: number[] } | null;
+      stopped?: string; // making it stopped part way (the engine closed) and it couldn't be finished: make it again
+    }>(
+      `/api/longform/${encodeURIComponent(name)}/draft`,
+      { timeout: 120_000 },
+    ),
+  /** The editor's scenes written back into the long video job; notes = edits it couldn't use (new narration...). */
+  saveLongDraft: (name: string, scenes: Scene[], clips: Clip[], tracks: Partial<Record<TrackName, TrackState>>,
+    choice: { voice: string; rate: string; music: string }, // the Audio tab's narrator, speed and music
+    captions?: Partial<CaptionStyle>, // kept for the editor (the long render draws its package's text)
+    facts?: string[], // the Post tab's Fact check notes
+    post?: { caption: string; hashtags: string[]; sources: string; pinned_comment: string }) => // the rest of the Post tab
+    request<{ notes: string[] }>(`/api/longform/${encodeURIComponent(name)}/draft`, { method: "PUT", json: { scenes, clips, tracks, choice, captions, facts, post } }),
+  /** Approve the long video as it is and render it (the job's id). */
+  renderLong: (name: string) => request<{ id: string }>(`/api/longform/${encodeURIComponent(name)}/approve`, { method: "POST" }),
+  /** Each channel with a long-video package and its end card layout. */
+  endCards: () => request<{ id: string; name: string; layout: EndCardLayout }[]>("/api/longform-end-cards"),
+  saveEndCard: (channel: string, layout: EndCardLayout) =>
+    request<{ id: string; name: string; layout: EndCardLayout }[]>("/api/longform-end-cards", { method: "PUT", json: { channel, layout } }),
   voiceoverUrl: (key: string) => `${API_BASE}/api/voiceover/${key}.mp3`,
   timelineCatalog: () => request<TimelineCatalog>("/api/timeline/catalog"),
   /** Preview frames of graphics (Remotion stills, cached by the engine); one answer per item, in order. */
@@ -1962,9 +2023,9 @@ export const api = {
     request<{ items: GraphicStill[] }>("/api/graphics/stills", { method: "POST", json: { items, lang, captions }, timeout: 0 }),
   /** What the preview plays graphics live with: each one's checked props, and the project's look (fonts, channel style). */
   graphicLive: (items: { template: string; props: Record<string, string | number>; version?: number }[], lang: Lang,
-    captions: Partial<CaptionStyle> = {}) =>
+    captions: Partial<CaptionStyle> = {}, pkg = "") => // pkg: a long video's channel package id, its look instead
     request<{ house: Record<string, string>; items: ({ props: Record<string, unknown> } | { errors: string[] })[] }>(
-      "/api/graphics/live", { method: "POST", json: { items, lang, captions } }),
+      "/api/graphics/live", { method: "POST", json: { items, lang, captions, package: pkg } }),
   /** Caption keywords picked from each scene's narration (crcontent/pacing.py auto_keywords), in keyword() form. */
   autoKeywords: (scenes: { narration: string; visual_query: string; impacts?: string[] }[]) =>
     request<{ keywords: string[][] }>("/api/keywords/auto", { method: "POST", json: { scenes } }),
