@@ -31,3 +31,20 @@ def test_a_scene_clip_is_kept_until_what_it_shows_changes(tmp_path):
     time.sleep(0.01)
     clip.write_bytes(b"a new file under the same name")
     assert video.clip_key(chosen, 8.0, (1920, 1080), "") != key
+
+
+def test_a_huge_photo_is_shrunk_once_before_it_is_looped(tmp_path):
+    import subprocess
+
+    big = tmp_path / "scan.jpg"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=5000x4200", "-frames:v", "1", str(big)],
+                   check=True)
+    small = render._real_still(big)
+    assert small.name == "scan.still.jpg"
+    size = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0",
+                           str(small)], capture_output=True, text=True).stdout.strip()
+    assert size.split(",")[1] == str(render.STILL_MAX)  # the short side, the long one in proportion
+    normal = tmp_path / "frame.jpg"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=1080x1920", "-frames:v", "1", str(normal)],
+                   check=True)
+    assert render._real_still(normal) == normal

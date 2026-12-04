@@ -392,3 +392,72 @@ export const Newspaper = ({ masthead, date, headline, deck, source, accent, font
     </AbsoluteFill>
   );
 };
+
+/* ---------- Wildlife poster: torn paper over the footage, a badge, a huge headline, leaves ---------- */
+
+export type WildlifePosterProps = { badge: string; headline: string; body: string; footer: string; accent: string; paper: string; font: string; seconds?: number };
+
+/** A torn edge: points along a line, jittered the same way every render (seeded, so the tear doesn't flicker). */
+/** A thin rip across the photo: a slow wave both edges share, a width that swells and thins, and fine fibres on
+ *  each edge (seeded, so the tear doesn't flicker); wider than the frame so a tilt never shows its ends. */
+export const ripPath = (seed: number, y: number, thick: number, n = 160) => {
+  const rnd = (i: number, k: number) => { const r = Math.sin((i + 1) * 12.9898 + (seed + k) * 78.233) * 43758.5453; return r - Math.floor(r) - 0.5; };
+  const at = (i: number) => {
+    const x = -40 + (1160 * i) / n;
+    const mid = y + Math.sin(i / 11 + seed) * 10 + Math.sin(i / 4.3 + seed * 2) * 3;
+    const half = thick * (0.35 + 0.65 * Math.abs(Math.sin(i / 17 + seed * 3))) / 2;
+    return [x, mid - half - Math.abs(rnd(i, 0)) * 7, mid + half + Math.abs(rnd(i, 1)) * 7];
+  };
+  const pts = Array.from({ length: n + 1 }, (_, i) => at(i));
+  return [...pts.map(([x, top]) => `${x.toFixed(1)},${top.toFixed(1)}`),
+    ...pts.reverse().map(([x, , low]) => `${x.toFixed(1)},${low.toFixed(1)}`)].join(" ");
+};
+
+export const LEAF = "M0,-60 C34,-40 40,10 0,60 C-40,10 -34,-40 0,-60 Z M0,-52 L0,56";
+
+export const WildlifePoster = ({ badge, headline, body, footer, accent, paper, font }: WildlifePosterProps) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const family = useFont(font);
+  const pop = (at: number) => spring({ frame: frame - at, fps, config: { damping: 12, stiffness: 170 } });
+  const rip = interpolate(frame, [0, 8], [0, 100], { ...clamp, easing: Easing.out(Easing.cubic) }); // the strips tear in from the left
+  const size = Math.min(260, Math.round(1750 / Math.max(4, headline.length))); // Impact's caps are ~0.55 em wide: fits 1020 px
+  const [b, h, l1, l2, t, f] = [pop(5), pop(9), pop(14), pop(18), pop(20), pop(26)];
+  const leaf = (x: number, y: number, deg: number, s: number) => (
+    <g transform={`translate(${x} ${y}) rotate(${deg + (1 - s) * -40}) scale(${s})`}>
+      <path d={LEAF} fill="#3FA34D" stroke="#256B30" strokeWidth={5} strokeLinejoin="round" />
+    </g>
+  );
+  return (
+    <AbsoluteFill>
+      {/* the lower half darkens so the white text reads on any footage */}
+      <AbsoluteFill style={{ background: "linear-gradient(180deg, transparent 46%, rgba(6,10,8,0.72) 62%, rgba(6,10,8,0.92) 100%)" }} />
+      <svg width={1080} height={1920} style={{ position: "absolute", inset: 0, filter: "drop-shadow(0 3px 4px rgba(0,0,0,0.45))", clipPath: `inset(0 ${100 - rip}% 0 0)` }}>
+        <polygon points={ripPath(1, 190, 16)} fill={paper} transform="rotate(-3 540 190)" />
+        <polygon points={ripPath(2, 800, 16)} fill={paper} transform="rotate(1.5 540 800)" />
+      </svg>
+      <svg width={1080} height={1920} style={{ position: "absolute", inset: 0 }}>
+        {leaf(150, 1050, -35, l1)}
+        {leaf(940, 1030, 30, l2)}
+      </svg>
+      <div style={{ position: "absolute", top: 1010, width: 1080, display: "flex", flexDirection: "column", alignItems: "center" }}>
+        {badge && (
+          <div style={{ fontFamily: family, fontWeight: 900, fontSize: 52, letterSpacing: 3, textTransform: "uppercase", color: "#14301B",
+            background: accent, padding: "10px 34px", borderRadius: 16, opacity: Math.min(1, b * 1.5),
+            transform: `rotate(-2deg) scale(${0.6 + 0.4 * b})` }}>{badge}</div>
+        )}
+        <div style={{ fontFamily: "Impact, 'Arial Narrow', sans-serif", fontSize: size, lineHeight: 1, marginTop: 18, color: "#FFFFFF",
+          textTransform: "uppercase", letterSpacing: 2, whiteSpace: "nowrap", textShadow: "0 6px 24px rgba(0,0,0,0.55)", textAlign: "center", maxWidth: 1020,
+          opacity: Math.min(1, h * 1.5), transform: `translateY(${(1 - h) * 70}px) scale(${0.85 + 0.15 * h})` }}>{headline}</div>
+        {body && (
+          <div style={{ fontFamily: "Arial, system-ui, sans-serif", fontWeight: 600, fontSize: 40, lineHeight: 1.3, color: "#F1F5F2",
+            textAlign: "center", maxWidth: 820, marginTop: 30, opacity: t, transform: `translateY(${(1 - t) * 30}px)` }}>{body}</div>
+        )}
+        {footer && (
+          <div style={{ fontFamily: family, fontWeight: 800, fontSize: 30, letterSpacing: 4, color: accent, marginTop: 44,
+            textTransform: "uppercase", opacity: f }}>{footer}</div>
+        )}
+      </div>
+    </AbsoluteFill>
+  );
+};

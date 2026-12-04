@@ -2221,8 +2221,13 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
     # 4. Captions (timings are offset by each scene's start in the joined video)
     log("[4/5] Captions")
     caption_scenes, overlays, t = [], [], 0.0
+    from .graphic_templates import OWN_HEADLINE, card_windows
+    cards = card_windows(script)  # a full-frame card (wildlife poster) owns the caption band while it's on
+    heads = card_windows(script, OWN_HEADLINE)  # a paper hook draws the scene's headline itself
     for scene, (_, words, length) in zip(script.scenes, timed):
-        caption_scenes.append((t, t + length, words, scene.on_screen_text, set(scene.keywords)))
+        words = [w for w in words if not any(a <= t + (w.start + w.end) / 2 < b for a, b in cards)]
+        headline = "" if any(a < t + length and t < b for a, b in heads) else scene.on_screen_text
+        caption_scenes.append((t, t + length, words, headline, set(scene.keywords)))
         overlays += overlay_lines(scene.texts, t, t + length, profile)
         t += length
     style = script.captions.clean(lang)

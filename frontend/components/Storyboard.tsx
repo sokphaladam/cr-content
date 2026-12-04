@@ -58,6 +58,7 @@ import { HistoryGatePanel } from "./HistoryGatePanel";
 import { ClipInspector, GraphicsBin, useCatalog } from "./ClipInspector";
 import { SoundPanel } from "./SoundPanel";
 import { EditDirectorPanel } from "./EditDirectorPanel";
+import { StylePackPanel } from "./StylePackPanel";
 import { applyEdits } from "@/lib/editDirector";
 import { duplicateIn, isDirectors, makeClip, splitAt, touched, trackOf } from "@/lib/clips";
 import { houseProps, templateDefaults } from "@/lib/templates";
@@ -81,6 +82,7 @@ export interface Draft {
   captions: CaptionStyle;
   look: Look | ""; // footage colour grade; "" = the clean grade
   channel: string; // the channel profile whose style was applied; "" = General
+  style_pack: string; // a pasted script's "Style:" pack, applied once the voiceover is ready, then ""
   motion: "" | "measured"; // the channel's motion style; "" = the punchy edit
   facts: string[];
   sources: string;
@@ -125,6 +127,7 @@ export function toDraft(
     captions: { ...DEFAULT_CAPTIONS, ...script.captions },
     look: script.look ?? "",
     channel: script.channel ?? "",
+    style_pack: script.style_pack ?? "",
     motion: script.motion ?? "",
     facts: script.facts ?? [],
     sources: script.sources ?? "",
@@ -144,7 +147,7 @@ function planFields(
   scenes: DraftScene[],
 ): Pick<
   VideoScript,
-  | "mood" | "key_visual" | "key_scene" | "captions" | "look" | "channel" | "motion" | "facts" | "sources" | "pinned_comment" | "art_style" | "art_bible" | "art_subject" | "art_avoid"
+  | "mood" | "key_visual" | "key_scene" | "captions" | "look" | "channel" | "style_pack" | "motion" | "facts" | "sources" | "pinned_comment" | "art_style" | "art_bible" | "art_subject" | "art_avoid"
   | "clips" | "tracks"
 > {
   return {
@@ -154,6 +157,7 @@ function planFields(
     captions: d.captions,
     look: d.look,
     channel: d.channel,
+    style_pack: d.style_pack,
     motion: d.motion,
     facts: d.facts.map((f) => f.trim()).filter(Boolean),
     sources: d.sources.trim(),
@@ -661,6 +665,25 @@ export function Storyboard({
   const soundLengths = draft.scenes
     .filter((s) => s.narration.trim() || s.seconds)
     .map((s) => timeline.segments.find((g) => g.scene.uid === s.uid)?.length ?? 0);
+  // a pasted script's "Style:" pack fills every scene by itself once each kept scene has its voiceover length,
+  // as one edit (Ctrl+Z undoes it), then the field is cleared so removing the graphics doesn't bring them back
+  const packing = useRef(false);
+  const packReady = !!draft.id && !!draft.style_pack && soundLengths.length > 0 && soundLengths.every((l) => l > 0);
+  useEffect(() => {
+    if (!packReady || packing.current) return;
+    packing.current = true;
+    const pack = draft.style_pack;
+    api.stylePack({ script: toScript(draft), lengths: soundLengths, draft: draft.id!, pack, end_card: true })
+      .then((plan) => {
+        const kept = draft.scenes.filter((sc) => sc.narration.trim() || sc.seconds).map((sc) => sc.uid);
+        setDraft((d) => ({ ...applyEdits(d, plan, new Set(plan.decisions.map((x) => x.id)), kept, "pack").draft, style_pack: "" }));
+        const n = new Set(plan.decisions.map((x) => x.scene)).size;
+        toast(`Style pack applied to ${n} scene${n === 1 ? "" : "s"} from your script. Change it in Visuals.`, "success");
+      })
+      .catch((e) => toast(`Couldn't apply the script's style pack: ${(e as Error).message}`, "error"))
+      .finally(() => { packing.current = false; });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once the lengths are ready; the draft is read then
+  }, [packReady]);
   /** Sound clips added in one edit (one undo step): each at its own start, or at the playhead. */
   const addSounds = (list: Partial<Clip>[]) =>
     setDraft((d) => {
@@ -782,6 +805,23 @@ export function Storyboard({
 
   const visualsPanel = (
     <div className="grid gap-3 p-3">
+      {draft.id && (
+        <StylePackPanel
+          script={toScript(draft)}
+          lengths={soundLengths}
+          draftId={draft.id}
+          hasPackEdits={draft.clips.some((c) => c.origin === "pack")}
+          onApply={(plan, picked) => {
+            const kept = draft.scenes.filter((sc) => sc.narration.trim() || sc.seconds).map((sc) => sc.uid);
+            setDraft((d) => applyEdits(d, plan, picked, kept, "pack").draft); // one edit: Ctrl+Z undoes it all
+            return applyEdits(draft, plan, picked, kept, "pack").skipped;
+          }}
+          onScene={(k) => {
+            const sc = draft.scenes.filter((x) => x.narration.trim() || x.seconds)[k];
+            if (sc) activate(sc.uid);
+          }}
+        />
+      )}
       <ArtStylePicker value={draft.art_style} onChange={(v) => setDraft((d) => ({ ...d, art_style: v }))} status={art.status} reload={art.reload} />
       {draft.art_style && (
         <div className="grid gap-1.5">

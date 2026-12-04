@@ -179,6 +179,7 @@ class Project(BaseModel):
     target_seconds: float = 0  # the length the creator aims for (0 = none); the narration is never cut to fit
     channel_profile_id: str = ""     # profiles.PROFILES key; "" = the general defaults (every pre-profile project)
     channel_profile_version: int = 0
+    style_pack: str = ""             # style_packs.PACKS key from the script's "Style:" line ("" = none)
 
     @model_validator(mode="after")
     def _aspect(self):

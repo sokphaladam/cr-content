@@ -95,18 +95,31 @@ def duration(path: Path) -> float:
     return float(json.loads(out)["format"]["duration"])
 
 
+# a still's short side is cut to this: enough to cover a 2x 1080p frame without upscaling
+STILL_MAX = 4096
+
+
 def _real_still(photo: Path) -> Path:
-    """`photo`, or a PNG copy of it when its name lies about its format (an AVIF or HEIC saved as .jpg): ffmpeg opens
-    those as a video container, which has no -framerate / -loop."""
-    fmt = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=format_name", "-of", "csv=p=0", str(photo)],
-                         stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.strip()
-    if not fmt or fmt == "image2" or fmt.endswith("_pipe"):
+    """`photo`, or a copy of it ffmpeg can loop quickly: a PNG when its name lies about its format (an AVIF or HEIC
+    saved as .jpg: ffmpeg opens those as a video container, which has no -framerate / -loop), a smaller JPEG when it
+    is huge (-loop 1 decodes the still again for every frame: a 9000 px museum scan took minutes a scene and
+    counted as stalled)."""
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "format=format_name:stream=width,height", "-of", "json", str(photo)],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    info = json.loads(probe.stdout or "{}")
+    fmt = info.get("format", {}).get("format_name", "")
+    stream = (info.get("streams") or [{}])[0]
+    big = min(stream.get("width", 0), stream.get("height", 0)) > STILL_MAX
+    if not big and (not fmt or fmt == "image2" or fmt.endswith("_pipe")):
         return photo
-    png = photo.with_name(f"{photo.stem}.still.png")
-    if not png.exists():
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(photo), "-frames:v", "1", str(png)],
+    copy = photo.with_name(f"{photo.stem}.still.{'jpg' if big else 'png'}")
+    if not copy.exists():
+        shrink = ["-vf", f"scale='if(lt(iw,ih),{STILL_MAX},-2)':'if(lt(iw,ih),-2,{STILL_MAX})':flags=lanczos",
+                  "-q:v", "2"] if big else []
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(photo), *shrink, "-frames:v", "1", str(copy)],
                        stdin=subprocess.DEVNULL, capture_output=True, check=True)
-    return png
+    return copy
 
 
 def _media_input(media: Path | None, length: float, start: float, size: tuple[int, int]) -> list[str]:

@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy, Download, FileText, Film, MonitorPlay, Ellipsis, Music, Plus, Search, SquarePen, Trash2, X } from "lucide-react";
+import { Copy, Download, FileText, Film, ListChecks, MonitorPlay, Ellipsis, Music, Plus, Search, SquarePen, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { API_BASE, fileUrl, outputUrl, type DraftSummary, type VideoSummary } from "@/lib/api";
 import { isImagePath, langCode } from "@/lib/format";
@@ -27,7 +27,7 @@ interface Item {
   current: boolean;
   downloads?: { href: string; label: string }[];
   onDuplicate?: () => void;
-  onDelete: () => void;
+  onDelete: () => unknown; // a promise when the page awaits the delete (mass delete runs them one at a time)
   deleteHint?: string; // what deleting leaves behind, shown on the confirm step
 }
 
@@ -168,16 +168,17 @@ function TypeIcon({ type, className = "size-4" }: { type: ItemType; className?: 
   return <Film className={className} />;
 }
 
-function Row({ item }: { item: Item }) {
+function Row({ item, picked }: { item: Item; picked?: { on: boolean; toggle: () => void } }) {
   const landscape = item.type === "video";
   return (
     <li className="group relative">
       <button
         type="button"
         aria-current={item.current || undefined}
-        onClick={item.onClick}
+        aria-pressed={picked ? picked.on : undefined}
+        onClick={picked ? picked.toggle : item.onClick}
         className={`relative grid w-full cursor-pointer grid-cols-[52px_minmax(0,1fr)] items-center gap-3 rounded-lg border-0 py-1.5 pr-2 pl-2 text-left transition-colors ${
-          item.current ? "bg-panel shadow-(--shadow-card)" : "bg-transparent hover:bg-ink/[0.04]"
+          picked?.on ? "bg-danger/[0.07]" : item.current ? "bg-panel shadow-(--shadow-card)" : "bg-transparent hover:bg-ink/[0.04]"
         }`}
       >
         {item.current && <span aria-hidden className="absolute top-2 bottom-2 left-0 w-[3px] rounded-r bg-caption" />}
@@ -206,7 +207,17 @@ function Row({ item }: { item: Item }) {
           </span>
         </span>
       </button>
-      <RowMenu item={item} />
+      {picked ? (
+        <input
+          type="checkbox"
+          aria-label={`Select ${item.title}`}
+          checked={picked.on}
+          onChange={picked.toggle}
+          className="absolute top-2.5 right-2.5 size-4 cursor-pointer accent-danger"
+        />
+      ) : (
+        <RowMenu item={item} />
+      )}
     </li>
   );
 }
@@ -237,13 +248,17 @@ export function Library({
   onSelectSong: (name: string) => void;
   onSelectVideo: (name: string) => void;
   onDuplicateDraft: (id: string) => void;
-  onDeleteDraft: (id: string) => void;
-  onDeleteVideo: (name: string, isSong: boolean) => void;
+  onDeleteDraft: (id: string) => unknown;
+  onDeleteVideo: (name: string, isSong: boolean) => unknown;
   onOpenLong?: (name: string) => void; // a long video not rendered yet: it's a draft, edited in the editor
   onNew: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  // mass delete: null = normal list; otherwise the keys ticked
+  const [picks, setPicks] = useState<Set<string> | null>(null);
+  const [confirmBulk, setConfirmBulk] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   // long videos made with Create Video and not rendered yet are drafts too (they open in the editor)
   const longDrafts = useMemo(() => (videos ?? []).filter((v) => v.kind === "long_video" && !v.video), [videos]);
@@ -340,13 +355,46 @@ export function Library({
     return out;
   }, [items, query, activeFilter]);
 
+  const shownKeys = groups?.flatMap((g) => g.items.map((i) => i.key)) ?? [];
+  const toggle = (key: string) => {
+    setConfirmBulk(false);
+    setPicks((p) => {
+      const next = new Set(p);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  };
+  async function deletePicked() {
+    if (!confirmBulk) return setConfirmBulk(true);
+    setDeleting(true);
+    // one at a time: each delete reloads the lists, and the engine deletes folders one by one anyway
+    for (const item of items ?? []) if (picks?.has(item.key)) await item.onDelete();
+    setDeleting(false);
+    setPicks(null);
+    setConfirmBulk(false);
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="pane-header">
         <h2 className="pane-title m-0">Library</h2>
-        <Button size="sm" variant="primary" icon={<Plus className="size-4" />} onClick={onNew}>
-          Create
-        </Button>
+        <div className="flex gap-1.5">
+          <Button
+            size="sm"
+            variant={picks ? "secondary" : "ghost"}
+            icon={picks ? <X className="size-4" /> : <ListChecks className="size-4" />}
+            onClick={() => {
+              setPicks(picks ? null : new Set());
+              setConfirmBulk(false);
+            }}
+            disabled={deleting}
+          >
+            {picks ? "Done" : "Select"}
+          </Button>
+          <Button size="sm" variant="primary" icon={<Plus className="size-4" />} onClick={onNew}>
+            Create
+          </Button>
+        </div>
       </div>
       <div className="grid gap-3 px-4 pt-3">
         <label className="relative block">
@@ -373,7 +421,11 @@ export function Library({
         <Tabs
           label="Library"
           value={tab}
-          onChange={onTab}
+          onChange={(t) => {
+            setPicks(null); // picks belong to the list they were made in
+            setConfirmBulk(false);
+            onTab(t);
+          }}
           items={[
             { value: "drafts", label: "Drafts", count: drafts ? drafts.length + (onOpenLong ? longDrafts.length : 0) : undefined },
             { value: "videos", label: "Videos", count: videos?.length },
@@ -427,13 +479,40 @@ export function Library({
               </h3>
               <ul className="m-0 grid list-none gap-0.5 p-0">
                 {g.items.map((item) => (
-                  <Row key={item.key} item={item} />
+                  <Row key={item.key} item={item} picked={picks ? { on: picks.has(item.key), toggle: () => toggle(item.key) } : undefined} />
                 ))}
               </ul>
             </section>
           ))
         )}
       </div>
+      {picks && (
+        <div className="flex items-center gap-2 border-t border-line px-3 py-2">
+          <span className="text-sm text-ink-soft tabular-nums">{picks.size} selected</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={deleting || shownKeys.length === 0}
+            onClick={() => {
+              setConfirmBulk(false);
+              setPicks(shownKeys.every((k) => picks.has(k)) ? new Set() : new Set(shownKeys));
+            }}
+          >
+            {shownKeys.length > 0 && shownKeys.every((k) => picks.has(k)) ? "Select none" : `Select all ${shownKeys.length}`}
+          </Button>
+          <Button
+            size="sm"
+            variant="danger"
+            className={`ml-auto ${confirmBulk ? "bg-danger/[0.07]" : ""}`}
+            icon={<Trash2 className="size-4" />}
+            disabled={picks.size === 0}
+            loading={deleting}
+            onClick={() => void deletePicked()}
+          >
+            {confirmBulk ? `Click again to delete ${picks.size}` : `Delete ${picks.size}`}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

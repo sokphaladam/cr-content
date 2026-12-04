@@ -53,3 +53,14 @@ test("a long video's graphics from its script are the Edit Director's: removed w
   const { draft: out } = applyEdits(d, { ...plan, decisions: [] }, new Set(), ["a"]);
   assert.deepEqual(out.clips.map((c) => c.id), ["mine", "script-gfx-9"]);
 });
+
+test("a style pack replaces only its own graphics and leaves the director's clips and calm scenes", () => {
+  const oldPack: Clip = { ...makeClip([mine], "graphics", 12, { template: "PaperFact" }), origin: "pack" };
+  const d = { ...draft(), clips: [...draft().clips, oldPack] };
+  const pack = { decisions: [{ id: "p1", kind: "graphic" as const, scene: 0, reason: "Hook.", essential: false,
+    clip: { track: "graphics" as const, template: "PaperHook", start: 0, duration: 4, props: { headline: "Hi" } } }] };
+  const { draft: out } = applyEdits(d, pack, new Set(["p1"]), ["a", "b", "c"], "pack");
+  assert.deepEqual(out.clips.map((c) => [c.template || c.sound, c.origin ?? ""]),
+    [["impact", ""], ["Fact", "director"], ["whoosh", "edited"], ["PaperHook", "pack"]]);
+  assert.deepEqual(out.scenes.map((s) => s.calm), ["", "auto", "off"]); // untouched
+});

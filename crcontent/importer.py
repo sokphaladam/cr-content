@@ -74,8 +74,8 @@ def import_with_claude(text: str, lang: str, client: llm.Client | None = None) -
 # ---------- Basic parser (no Gemini needed) ----------
 
 FIELD = re.compile(r"^\s*(?:[-*•]\s*)?\**\s*(visual|b-?roll|footage|on[- ]?screen(?: text)?|text overlay|text|"
-                   r"voice ?over|vo|narration|script|caption|hashtags?|title|sounds?|sfx|graphics?)\s*\**\s*[:：]\s*(.*)$", re.I)
-SCRIPT_ONLY = {"sound", "sounds", "sfx", "graphic", "graphics"}
+                   r"voice ?over|vo|narration|script|caption|hashtags?|title|sounds?|sfx|graphics?|beats?|style(?: pack)?)\s*\**\s*[:：]\s*(.*)$", re.I)
+SCRIPT_ONLY = {"sound", "sounds", "sfx", "graphic", "graphics", "beat", "beats", "style", "style pack"}
 
 
 def scene_notes(text: str) -> list[dict[str, str]]:

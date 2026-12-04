@@ -136,6 +136,7 @@ def draft(job: Path) -> dict:
         have = {c["id"] for c in clips}
         # as the saved ones are: every field filled in (the editor reads a sound clip's props too)
         clips += [Clip(**c).model_dump() for c in script_clips(job, script, tl, entries) if c["id"] not in have]
+        clips += pack_clips(job, script, scenes, clips, [slots[s.n].length if s.n in slots else 0.0 for s in script.scenes])
     return {
         "script": {"title": script.title, "scenes": scenes, "caption": post.get("caption", script.description),
                    "hashtags": post.get("hashtags", []), "sources": post.get("sources", ""),
@@ -152,6 +153,26 @@ def draft(job: Path) -> dict:
         "waiting": {"voice": [s.n for s in script.scenes if s.n not in voices],
                     "footage": [s.n for s in script.scenes if s.n not in entries]} if building else None,
     }
+
+
+def pack_clips(job: Path, script: Script, scenes: list[dict], clips: list[dict], lengths: list[float]) -> list[dict]:
+    """The script's style pack ("Style:" line, kept in plan.json) as graphics clips, on the editor's first open: the
+    16:9 version (style_packs.propose wide), clear of the script's own graphics. [] without a pack."""
+    from ..director_plan import DirectorPlan
+    from ..script import Clip, Scene, VideoScript
+    from .. import style_packs
+
+    try:
+        plan = DirectorPlan.model_validate_json((job / "plan.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not plan.project.style_pack:
+        return []
+    vs = VideoScript(title=script.title, caption="", hashtags=[], clips=[Clip(**c) for c in clips],
+                     scenes=[Scene(narration=s.voiceover, visual_query=s.visual or "x", on_screen_text=out["on_screen_text"])
+                             for s, out in zip(script.scenes, scenes)])
+    found = style_packs.propose(vs, plan, lengths, plan.project.style_pack, wide=True)
+    return [Clip(id=f"pack-{d['id']}", origin="pack", **d["clip"]).model_dump() for d in found["decisions"]]
 
 
 def _first_json(job: Path, *names: str) -> list:

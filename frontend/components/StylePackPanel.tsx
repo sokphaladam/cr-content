@@ -1,0 +1,128 @@
+"use client";
+
+import { Palette } from "lucide-react";
+import { useState } from "react";
+import { api, STYLE_PACKS, type PackPlan, type VideoScript } from "@/lib/api";
+import { Button, useToast } from "./ui";
+
+const PHASE = {
+  setup: "bg-sky-900/60 text-sky-100",
+  tension: "bg-orange-900/60 text-orange-100",
+  payoff: "bg-green-900/60 text-green-100",
+  "": "bg-line text-ink-soft",
+} as const;
+const roleName = (r: string) => (r === "pattern_interrupt" ? "hook" : r.replace(/_/g, " "));
+
+/** Style packs (crcontent/style_packs.py): one look for the whole Short, each scene's graphic picked by its story
+ *  beat. Shown per scene, ticked per scene, applied as one undoable edit; applying again replaces only its own. */
+export function StylePackPanel({
+  script,
+  lengths,
+  draftId,
+  hasPackEdits,
+  onApply,
+  onScene,
+}: {
+  script: VideoScript;
+  lengths: number[];
+  draftId: string;
+  hasPackEdits: boolean; // graphics a pack added earlier are in the draft
+  onApply: (plan: PackPlan, picked: Set<string>) => number; // returns how many were skipped (a locked lane)
+  onScene: (index: number) => void;
+}) {
+  const toast = useToast();
+  // the channel's own pack first (Hidden History Files: History Paper)
+  const [pack, setPack] = useState<string>((STYLE_PACKS.find((p) => p.channel === script.channel) ?? STYLE_PACKS[0]).value);
+  const [endCard, setEndCard] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [plan, setPlan] = useState<PackPlan | null>(null);
+  const [off, setOff] = useState<Set<number>>(new Set()); // scenes unticked
+
+  async function run() {
+    setBusy(true);
+    try {
+      setPlan(await api.stylePack({ script, lengths, draft: draftId, pack, end_card: endCard }));
+      setOff(new Set());
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const picked = new Set((plan?.decisions ?? []).filter((d) => !off.has(d.scene)).map((d) => d.id));
+  const scenesOn = new Set((plan?.decisions ?? []).filter((d) => picked.has(d.id)).map((d) => d.scene)).size;
+  const apply = (which: Set<string>, done: string) => {
+    const skipped = onApply(plan ?? { beats: [], decisions: [], gaps: [], notes: [] }, which);
+    toast(skipped ? `${done} ${skipped} left out: the graphics lane is locked.` : done, "success");
+    setPlan(null);
+  };
+
+  return (
+    <section aria-label="Style pack" className="grid gap-2 border-t border-line pt-3">
+      <h3 className="block-title">Style pack</h3>
+      <p className="m-0 text-xs text-ink-soft">
+        One look for the whole Short. Each scene gets the graphic its story beat calls for, filled with its own words.
+        Your own graphics are never changed.
+      </p>
+      <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Pack">
+        {STYLE_PACKS.map((p) => (
+          <button key={p.value} type="button" role="radio" aria-checked={pack === p.value} onClick={() => setPack(p.value)}
+            className={`grid cursor-pointer gap-0.5 rounded-lg border bg-transparent p-2 text-left ${pack === p.value ? "border-cobalt" : "border-line"}`}>
+            <span className="text-sm font-semibold text-ink">{p.label}</span>
+            <span className="text-2xs text-ink-soft">{p.hint}</span>
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="secondary" loading={busy} icon={<Palette className="size-3.5" />} onClick={() => void run()}>
+          {hasPackEdits ? "Fill every scene again" : "Fill every scene"}
+        </Button>
+        <label className="flex items-center gap-1.5 text-xs text-ink-soft">
+          <input type="checkbox" className="size-3.5 accent-cobalt" checked={endCard} onChange={(e) => setEndCard(e.target.checked)} />
+          End card poster
+        </label>
+        {hasPackEdits && !plan && (
+          <Button size="sm" variant="ghost" onClick={() => apply(new Set(), "The pack's graphics were removed (Ctrl+Z brings them back).")}>
+            Remove its graphics
+          </Button>
+        )}
+      </div>
+
+      {plan && (
+        <div className="grid gap-2">
+          {plan.notes.map((n, k) => <p key={k} className="m-0 text-xs text-ink-soft">{n}</p>)}
+          <ul className="m-0 grid list-none gap-0 overflow-hidden rounded-lg border border-line p-0">
+            {plan.beats.map((b) => {
+              const mine = plan.decisions.filter((d) => d.scene === b.scene);
+              return (
+                <li key={b.scene} className="flex items-start gap-2 border-b border-line p-2 last:border-b-0">
+                  <input type="checkbox" className="mt-1 size-4 accent-cobalt" disabled={!mine.length} aria-label={`Apply to scene ${b.scene + 1}`}
+                    checked={mine.length > 0 && !off.has(b.scene)}
+                    onChange={() => setOff((o) => (o.has(b.scene) ? new Set([...o].filter((x) => x !== b.scene)) : new Set([...o, b.scene])))} />
+                  <button type="button" onClick={() => onScene(b.scene)} className="grid flex-1 cursor-pointer gap-0.5 bg-transparent p-0 text-left">
+                    <span className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <b className="text-ink">Scene {b.scene + 1}</b>
+                      <span className={`rounded px-1.5 py-px text-2xs font-bold uppercase tracking-wide ${PHASE[b.phase]}`}>{b.phase || "?"}</span>
+                      <span className="text-ink-soft">{roleName(b.role)} · tension {b.tension}{b.source === "guess" ? " · guessed" : ""}</span>
+                    </span>
+                    <span className="text-sm font-semibold text-cobalt">{b.gets || "No graphic"}</span>
+                    <span className="text-2xs text-ink-soft">{b.skipped ? `Skipped: ${b.skipped}` : mine[0]?.reason ?? ""}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex gap-1.5">
+            <Button size="sm" variant="primary" disabled={!picked.size}
+              onClick={() => apply(picked, `Applied the pack to ${scenesOn} scene${scenesOn === 1 ? "" : "s"}.`)}>
+              Apply to {scenesOn} scene{scenesOn === 1 ? "" : "s"}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setPlan(null)}>Close</Button>
+          </div>
+          <p className="m-0 text-2xs text-ink-soft">Applying replaces the pack&apos;s earlier graphics (not the ones you changed). Ctrl+Z undoes it.</p>
+        </div>
+      )}
+    </section>
+  );
+}

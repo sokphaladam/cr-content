@@ -254,6 +254,22 @@ export interface EditPlan {
   sound_source: string;
 }
 
+/** A style pack's proposals (crcontent/style_packs.py): each scene's beat and what it gets, plus the graphics. */
+export interface PackBeat {
+  scene: number;
+  phase: "" | "setup" | "tension" | "payoff";
+  role: string;
+  tension: number;
+  source: "plan" | "guess";
+  gets: string;
+  skipped: string;
+}
+export type PackPlan = Omit<EditPlan, "sound_source"> & { beats: PackBeat[] };
+export const STYLE_PACKS = [
+  { value: "wildlife_poster", label: "Wildlife Poster", hint: "Torn rips, badge, paper stickers, end card", channel: "wildlife_facts" },
+  { value: "history_paper", label: "History Paper", hint: "Case-file page, line drawing, red and gold seals", channel: "hidden_history_files" },
+] as const;
+
 /** Looks the local AI scene art can draw in (crcontent/imagegen.py STYLES). */
 export type ArtStyle = "anime" | "cinematic" | "flat";
 export const ART_STYLES: { value: ArtStyle; label: string; hint: string }[] = [
@@ -444,6 +460,7 @@ export interface VideoScript {
   captions?: CaptionStyle;
   look?: Look | ""; // footage colour grade (set by a channel profile); "" = the clean grade
   channel?: string; // the channel profile whose style was applied; "" = General
+  style_pack?: string; // a style pack the editor applies by itself once the voiceover is ready, then clears
   motion?: "" | "measured"; // a channel's motion style; "" = the punchy edit
   facts?: string[]; // content plan's Fact Check notes
   sources?: string; // added to the description as "Sources: …"
@@ -477,7 +494,7 @@ export interface Clip {
   duck?: boolean; // sfx: the music dips while it plays
   essential?: boolean; // sfx: false = a nice-to-have (a suggestion marked optional)
   note?: string; // why it's there (a suggestion's reason)
-  origin?: "" | "director" | "edited"; // the Edit Director's (replaced when it re-plans), or one of its you changed
+  origin?: "" | "director" | "pack" | "edited"; // the Edit Director's or a style pack's (replaced when re-run), or one of theirs you changed
 }
 export interface TrackState {
   mute: boolean;
@@ -2039,6 +2056,8 @@ export const api = {
   },
   editDirect: (body: { script: VideoScript; lengths: number[]; draft: string; ai: boolean }) =>
     request<EditPlan>("/api/edit/direct", { method: "POST", json: body, timeout: 0 }),
+  stylePack: (body: { script: VideoScript; lengths: number[]; draft: string; pack: string; end_card: boolean }) =>
+    request<PackPlan>("/api/style/pack", { method: "POST", json: { ...body, ai: false }, timeout: 0 }),
   suggestSounds: (body: { script: VideoScript; lengths: number[]; draft: string; ai: boolean }) =>
     request<{ source: "ai" | "rules"; note: string; events: SoundSuggestion[] }>("/api/sounds/suggest", { method: "POST", json: body, timeout: 0 }),
   sfxPeaks: (name: string) => request<{ rate: number; peaks: number[] }>(`/api/sfx/${encodeURIComponent(name)}/peaks`),

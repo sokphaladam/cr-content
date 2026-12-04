@@ -2,10 +2,12 @@ import { Composition } from "remotion";
 import { Fact, type FactProps } from "./Fact";
 import { HistoryMap, type HistoryMapProps } from "./HistoryMap";
 import { MapZoom, type MapProps } from "./MapZoom";
+import { HISTORY, HISTORY_FIT } from "./HistoryPaper";
+import { PAPER, PAPER_FIT } from "./Paper";
 import { placed } from "./Placed";
 import { SizeCompare, type SizeProps } from "./SizeCompare";
 import { WIDE } from "./Wide";
-import { Callout, DocumentExcerpt, KineticTitle, LowerThird, Newspaper, Process, SourceLabel, SplitCompare, Spotlight, Timeline } from "./Templates";
+import { Callout, DocumentExcerpt, KineticTitle, LowerThird, Newspaper, Process, SourceLabel, SplitCompare, Spotlight, Timeline, WildlifePoster } from "./Templates";
 
 // One composition per graphic. Each renders as a short transparent clip that ffmpeg lays over the Short
 // (crcontent/shorts/motion.py), so only the frames a graphic is on screen get rendered. Every one is wrapped in
@@ -50,6 +52,13 @@ export const Root = () => (
       defaultProps={{ kind: "ARCHIVE", source: "National Archives", accent: "#B99A60", font: "", seconds: 3 }} />
     <Composition id="Newspaper" component={placed(Newspaper)} {...frame}
       defaultProps={{ masthead: "The Daily Chronicle", date: "4 March 1918", headline: "Order Announced", deck: "", source: "Library of Congress", accent: "#B99A60", font: "", seconds: 4 }} />
+    <Composition id="WildlifePoster" component={placed(WildlifePoster, true)} {...frame} durationInFrames={135}
+      defaultProps={{ badge: "Protect our", headline: "Wildlife", body: "", footer: "", accent, paper: "#F4F1EA", font: "", seconds: 4.5 }} />
+    {/* the Wildlife Poster style pack's beat graphics (Paper.tsx); their props come from graphic_templates.py */}
+    {[...Object.entries(PAPER), ...Object.entries(HISTORY)].map(([id, C]) => (
+      <Composition key={id} id={id} component={placed(C as never, PAPER_FIT.has(id) || HISTORY_FIT.has(id))} {...frame}
+        defaultProps={{ accent, paper: "#F4F1EA", font: "", seconds: 3 } as never} />
+    ))}
 
   </>
 );

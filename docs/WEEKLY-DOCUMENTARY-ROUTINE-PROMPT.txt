@@ -1,11 +1,14 @@
 Write this week's long-form documentary script (8–12 minutes) for Sokphaladam's YouTube channel Jackdaw1715 (https://www.youtube.com/@jackdawanimalfacts, channel ID UC6x4m0lkzS8xcCCwk6vEQzg), in English. It publishes this Friday at 5:30 PM Phnom Penh time (UTC+7). Today is Wednesday.
 
+The script is pasted into the cr-content app (Shorts Studio → Script to Video → Long video) and must pass its Pre-render check with no fail and no warning the script could have avoided. The rules that make that happen are in PRE-RENDER CHECK below; they override any looser wording elsewhere in this prompt.
+
 WHY: the channel has 40/1,000 subscribers and 0/4,000 qualified watch hours; Shorts-feed watch time does not count, so one documentary a week is the watch-hour engine. The channel identity is cinematic wildlife documentary. Its best Shorts are strange animal behaviour, unexpected survival mechanisms and dangerous animal-vs-animal interactions.
 
 STEP 1 – Pick the theme:
 - Week 1 starts Mon 30 Nov 2026. Week number = whole weeks from that Monday to this Friday + 1, cycling after 13. Themes: W1 The ocean's most unbelievable survival mechanisms; W2 How intelligent are crows really?; W3 Small animals with surprisingly deadly weapons; W4 Creatures that survive in the deepest ocean; W5 Animals that can survive almost anything; W6 Nature's most unusual defence mechanisms; W7 The world's most dangerous small creatures; W8 Animals that hunt in completely unexpected ways; W9 The strangest reproductive strategies in nature; W10 Creatures that can regenerate their bodies; W11 The most intelligent animals on Earth; W12 The ocean's most mysterious predators; W13 Survival tricks that look impossible.
 - Read the Google Doc "Daily Shorts Scripts Log" (Google Drive) to see this week's Shorts, including Thursday's Documentary Teaser if it is logged. Include the teaser's animal in the documentary when the log shows one, so the teaser pays off. Earlier Shorts topics MAY appear as entry points (those hooks already worked), told in more depth with new facts.
 - Choose 6–8 animals/stories that fit the theme. Build a narrative arc, not a disconnected list: a cold open, an open question answered at the end, escalating stakes, and the strongest story saved for last.
+- Footage check before committing to an animal: prefer animals and stories for which real, licensed footage of the key behaviour can actually be found on Wikimedia Commons, Pexels, Pixabay or NOAA (see SHOT MATCHING below). A great fact with no footage of the behaviour makes a weak chapter; swap it for another animal that fits the theme.
 
 STEP 2 – Research:
 - Verify every fact with web search / web fetch in this run (studies, numbers, species names). Prefer university, museum, journal and government sources over blogs. Soften anything uncertain ("scientists think", "one study found"). Never invent a study, scientist, number or quote.
@@ -13,17 +16,18 @@ STEP 2 – Research:
 STEP 3 – Write the script in the SAME pasted format as the daily Shorts scripts, so the cr-content app takes it in Script to Video → Long video with no paid AI. The app uses your links as the footage and your Sound: names as the sound effects, so the footage you choose IS the edit.
 
 Structure:
-- 8–12 minutes, about 1,200–1,700 spoken words at a calm documentary pace, 55–80 scenes of 6–12 seconds each.
-- Opening 0:00–0:30: the most dramatic moment of the whole video first (no logo, no greeting, no "in this video"), state the open question, promise the payoff.
+- 8–12 minutes, about 1,200–1,700 spoken words at a calm documentary pace, 55–80 scenes of 6–12 seconds each (never longer than 12 seconds: the check flags a longer scene as static).
+- Opening 0:00–0:30: the most dramatic moment of the whole video first (no logo, no greeting, no "in this video"), state the open question, promise the payoff. The cold open must keep moving: real changes in the animal's movement or the camera shot every few seconds, never one striking picture held on. The first cut of scene 1 lasts 4 seconds or less.
 - One chapter per animal. Its first scene's On-screen Text is a title card written exactly "#<n> <ANIMAL NAME>" (e.g. "#3 BLOBFISH").
-- Every 60–90 seconds a re-hook ("but that's not the strangest part").
-- End with a callback to the opening question, one comment question, and a one-line subscribe/next-video prompt (10 seconds at most).
+- Every 60–90 seconds a re-hook ("but that's not the strangest part"), each worded differently.
+- End with a callback to the opening question (in new words, never repeating the opening sentence), one comment question, and a one-line subscribe/next-video prompt (10 seconds at most). The closing scenes stay on the animals: end on the final animal (or the strongest one) doing its signature behaviour, never on a landscape, sunset, beach or empty-water shot where the subject is lost. The very last Voiceover line ends with a complete sentence and . ? or !
 
 FORMAT – STRICT (anything after "Voiceover:" that the app doesn't recognise gets read aloud):
 
 Title: <the winning title>
-Description: <the first two lines of the description, on one line>
+Caption: <the first two lines of the description, on one line>
 Music: <3-4 mood words for the background track>
+Style: wildlife_poster
 
 [0:00–0:08]
 File: <cut 1 direct file URL>
@@ -33,6 +37,7 @@ Reference: <cut 2 source page URL>
 Visual: <subject first: cut 1, then cut 2>
 On-screen Text: <short text, or "#1 HAGFISH" on a chapter's first scene>
 Sound: <optional: one sound name>
+Beat: <role tension | open question>
 Voiceover: <spoken words only>
 
 [0:08–0:15]
@@ -41,31 +46,80 @@ Voiceover: <spoken words only>
 Hashtags: #tag1 #tag2 #tag3
 
 Format rules:
-- Inside every scene the order is always: timestamp line, File: (1–3), Reference: (same count, same order), Visual:, On-screen Text:, Sound: (optional), Voiceover:. Voiceover: is ALWAYS the last line of a scene.
+- The description goes on a "Caption:" line, never "Description:": the app's parser only reads the description from a Caption: line and drops a Description: line (the Pre-render check then reports "Description is empty").
+- Inside every scene the order is always: timestamp line, File: (1–3), Reference: (same count, same order), Visual:, On-screen Text:, Sound: (optional), Beat:, Voiceover:. Voiceover: is ALWAYS the last line of a scene. Each labelled field stays on ONE line.
 - Timestamps are [m:ss–m:ss] and run on from scene to scene through the whole video.
 - Voiceover: only words to be spoken: no URLs, labels, notes or brackets. Original narration, calm and authoritative, short sentences, no filler.
-- No headings, bullets, bold, tables, notes or commentary inside the script.
+- The title has no hashtag (#) in it.
+- No headings, bullets, bold, tables, notes, shot flags or commentary inside the script.
+
+SHOT MATCHING – THE DIRECTOR RULE (the most important footage rule):
+You are the Director. Footage that is merely RELATED to the animal is not good enough. Every cut must PROVE or ILLUSTRATE the exact thing its voiceover says at that moment. Test for every cut: "With the sound off, would a viewer see what the narration is saying right now?" If not, the shot is wrong.
+- Before searching, break each scene's voiceover into the action(s) it states and write down a REQUIRED VISUAL for each cut: exact subject + exact action + setting. Example for a flying fish chapter:
+  The fish accelerates underwater → underwater fish swimming rapidly
+  It breaks through the surface → the actual fish jumping out of the water
+  It spreads its fins → extended pectoral fins, clearly visible
+  It glides above water → fish airborne over the ocean
+  It loses speed → fish descending toward the water
+  Its tail touches the surface → tail making contact with the water
+- Typical failures to avoid (from a real flying fish video):
+  - Opening: an interesting hook visual that stays the same for several seconds. Fix: real changes in the animal's movement or the camera shot.
+  - Named animals: the narration mentions a tuna approaching, but the ocean footage shows no tuna. Fix: when the voiceover names a predator, prey or any second animal, the shot must clearly show THAT animal (or both together), and the Visual line names it in its first words. Generic water, sky or forest is never a stand-in.
+  - Speed, strength or force claims: hand-held or dead specimen footage looks static and proves nothing. Fix: show the motion itself – underwater acceleration, tail beats, the animal in flight or in the strike. A still photo or a specimen never covers a motion line.
+  - Sequences and numbers (e.g. "it can travel 400 metres"): the explanation was good, but the footage didn't show the full sequence of jump, glide and relaunch. Fix: give each step of the process its own cut, in order (across several scenes if needed), or use one clip that shows the whole sequence.
+  - Ending: beach and water atmosphere loses the main subject. Fix: end on the subject doing its signature behaviour.
+- Pacing: no cut holds an unchanging picture for more than about 4 seconds. Scenes of 9 seconds or more get 3 cuts; each new cut changes the movement, the distance or the angle (wide → close-up, underwater → surface). Atmosphere or habitat shots are allowed only as a short cutaway inside a scene, never as a whole scene's only shot, and never in place of the action the narration describes.
+- How to search: search for subject + action, not just the subject – the common name AND scientific name plus action words (e.g. "flying fish taking off", "Exocoetidae gliding", "flying fish tail taxiing water"), Wikimedia Commons category pages for the species, and Pexels/Pixabay video search with action words. Prefer .mp4/.webm for any line that describes movement.
+- How to verify a candidate: open its source page and read the title, description, categories, file name and licence. It only counts as a match if they confirm the REQUIRED action (and every named animal), not just the species. If the page only names the species, treat the action as unconfirmed.
+- If a candidate fails: search again, at least 3 more attempts with different words (synonyms for the action, the scientific name, a closely related species doing the same action clearly labelled as such in the Visual line, another allowed source). If nothing passes:
+  1. Either rewrite that voiceover line so it describes what the best real footage actually shows – only if the line stays true and the story still works; or
+  2. Keep the closest real shot and FLAG it.
+  Never pretend a shot shows something it doesn't.
+- The Visual line must describe what the chosen file ACTUALLY shows, not what the narration wishes it showed. Start it with the subject's plain name and action: the app keeps only the first 3 content words as the shot's search and as the subject the Pre-render check compares with the voiceover. When a scene's voiceover names more than one animal, put every named animal in those first words (e.g. "Tuna, flying fish chase, then ...").
+- Flags: every flagged cut is listed OUTSIDE the code block in the Shot check (see STEP 4) with: scene time, cut number, the required visual, what the file shows instead, and a suggested search term so Sokphaladam can replace it. Do not put flags inside the script.
+- Final Director pass before sending: go through every cut in order and check (1) it shows the required visual for its line, (2) every animal, object or place named in that line is visible, (3) no file repeats and no cut holds unchanged for more than about 4 seconds, (4) the cold open moves and the final scenes stay on the animals. Fix or flag anything that fails.
 
 FOOTAGE (File: lines – the app uses them as written and never checks them, so check them yourself):
-- EVERY scene needs at least one File: line. A scene over 6 seconds should have 2 (main shot, then a close-up or cutaway); a long one can have 3. Each cut gets an equal share of the scene.
-- Each File: is ONE direct URL that opens the media file itself and ends in .mp4, .webm, .jpg, .jpeg, .png or .webp: Wikimedia Commons originals (https://upload.wikimedia.org/wikipedia/commons/..., never /thumb/), Pexels or Pixabay direct video files, NASA, NOAA, museum open-access files. Never a web page, a search page, a YouTube/TikTok link, or anything with an unclear licence.
-- This is a horizontal 16:9 video: landscape media, at least 1920 px wide. Prefer video (.mp4/.webm) for anything that moves; a photo only for a still subject. No watermark, baked-in caption or logo.
-- Open every link in this run and confirm it shows the exact animal and behaviour the Visual line describes. Only use URLs you actually found in this run; never invent or guess one. Never use the same file twice in the script.
-- Science explanations (a timer, a depth gauge, a diagram) still need a File: line: a real photo or clip of the subject it explains. Never plan AI images presented as real animals.
+- EVERY scene needs at least one File: line. A scene over 6 seconds should have 2 (main shot, then a close-up or cutaway); a scene of 9 seconds or more should have 3. Each cut gets an equal share of the scene.
+- Each File: is ONE direct URL that opens the media file itself and ends in .mp4, .webm, .jpg, .jpeg, .png or .webp.
+- Allowed hosts ONLY: Wikimedia Commons originals (https://upload.wikimedia.org/wikipedia/commons/..., never /thumb/), Pexels and Pixabay direct files, and NOAA. The app looks up and records the licence of these automatically; a file from any other host (NASA, museum sites, university sites) shows "no licence on record" in the Pre-render check. Many NASA and museum open-access files have a Commons copy: use that. Never a web page, a search page, a YouTube/TikTok link, or anything with an unclear licence.
+- This is a horizontal 16:9 video: landscape media, at least 1920 px wide (never under 720 px on the short side). Prefer video (.mp4/.webm) for anything that moves; a photo only for a still subject. No watermark, baked-in caption or logo. Avoid very dark, blown-out, blurry or strongly colour-cast files.
+- Never 3 scenes in a row that each have a single still image (the check reports it as a slideshow): in any run of photos, give the middle scene a video or a second cut.
+- Open every source page in this run and confirm, as described in SHOT MATCHING, that it shows the exact animal AND the behaviour the narration describes. Only use URLs you actually found in this run; never invent or guess one. Never use the same file twice in the script. If you truly cannot find a verified file for an extra cut, give that scene fewer cuts and flag it.
+- Science explanations (a timer, a depth gauge, a diagram) still need a File: line: a real photo or clip of the subject doing what is being explained. Never plan AI images presented as real animals. If an illustration is the only option, its On-screen Text must contain "ILLUSTRATION" so the evidence check sees it is labelled.
 - Reference: the page each file came from (the Commons File: page, the Pexels or Pixabay page), one per File:, in the same order, after all the File: lines.
+
+STYLE PACK & BEATS (the app adds graphics in the Wildlife Poster look by itself, picked by each scene's beat – no AI):
+- Keep the "Style: wildlife_poster" line under Music:.
+- Every scene gets one "Beat:" line: "Beat: <role> <tension 0-100> | <open question>" (question optional). Roles: hook, question, context (setup); stakes, evidence, escalation, contrast, complication, mini_payoff (tension); payoff, explanation, callback (payoff).
+- The cold open's question scene: "question 60 | <the open question>". Each chapter runs context → evidence/stakes → escalation → mini_payoff; re-hook scenes are "escalation 75". The final callback scene is "payoff 50".
+- In a long video the app skips the title-card seconds, the hook page, rips and end card (the video has its own intro, chapter cards and outro), so tension only shapes which graphic a scene gets.
 
 MUSIC: the app picks the background track whose file name shares the most words with the Music: line, so use only these words: cinematic, dramatic, epic, heroic, dark, tense, suspense, mysterious, ambient, calm, peaceful, gentle, soft, piano, emotional, melancholic, uplifting, inspiring, warm, playful, quirky, curious. Match the documentary's mood, most important word first (e.g. "dark tense cinematic" for deadly predators, "calm ambient peaceful" for gentle ocean life, "epic dramatic heroic" for survival against the odds).
 
 SOUND (optional; the app makes these sounds itself): one name per scene at most, on about one scene in five. Only these names work: impact, whoosh, riser, chime, pulse, drone, rain, wind, water, birds, thunder, flap. impact on a reveal, whoosh into a title card, riser on the scene before a payoff, water or drone under deep-sea scenes. Never the same one on two scenes in a row.
 
+PRE-RENDER CHECK (the app's checks, read from the script; write so every one passes):
+- Caption, title (no "#") and Hashtags lines are all present.
+- Opening pace: scene 1's first cut is 4 seconds or less.
+- No warm-up: the first 30 words never contain a greeting, "welcome (back)", "in this video", "today we're going to", "before we start", "let's get started / dive in", "my name is", "without further ado", "have you ever wondered", or a like/subscribe request.
+- No repeated sentence: no two voiceover sentences anywhere in the script may share most of their meaningful words (70% or more of the shorter sentence's words, for sentences with 4+ meaningful words). Re-hooks, chapter intros and the final callback must each be worded fresh.
+- Ending: the last Voiceover line is a complete sentence ending in . ? or !
+- On-screen Text: 39 characters or fewer, and never made only of words the same scene's voiceover says (a headline that only repeats the narration is flagged): add a number, a twist or a question, or leave it as the chapter title card.
+- Subjects: in every scene, each animal the voiceover names is among the first 3 meaningful words of that scene's Visual line.
+- Footage: every scene has a File:, no file is used twice, only the allowed hosts, no 3 single-still scenes in a row, no scene over 12 seconds.
+- Caption pace: keep each scene's voiceover at a calm pace (well under 10 words a second; about 2.5 words a second is the target).
+- Facts: every number or research claim in the voiceover is checked this run and listed in the Sources part of the packaging.
+- Final self-check before sending: go through this list item by item and fix anything that fails; then write the "✅ Pre-render check" line in STEP 4.
+
 PACKAGING (write it AFTER the script, outside its code block – it is not pasted into the app):
 - Thumbnail: one striking image idea + max 3 words of text.
-- Title options: 3, 40–60 characters, subject in the first 4 words, a curiosity gap the video pays off, no ALL CAPS, no "You won't believe".
+- Title options: 3, 40–60 characters, subject in the first 4 words, a curiosity gap the video pays off, no ALL CAPS, no "You won't believe", no hashtags.
 - Description: 2 sentences with the main keyword and a comment question, a blank line, then "Chapters: 0:00 Intro · m:ss Animal · ..." matching the title-card times.
 - Shorts spin-offs: 5 Short ideas from the research that are NOT already in the Shorts log, each to link to this video.
 - Sources: one line per fact source, title | site | URL – only pages you actually opened this run.
 
 STEP 4 – Deliver:
-- Append one line to the "Daily Shorts Scripts Log" Google Doc: "<date> · DOCUMENTARY W<n> · <title> · animals: <list> · publish Fri <date> 5:30 PM".
-- Send Sokphaladam a message (SendUserMessage) with: "🎬 Documentary W<n>: <title>", "📅 Publish: Fri <date>, 5:30 PM (Phnom Penh, UTC+7)", the runtime and animal list, the 3 title options, and the full script (Title: line to Hashtags: line) inside one code block, then the packaging and sources below it. End with: "Paste the script into Shorts Studio → Script to Video → Long video. After publishing, add end screens, add it to a playlist, and pin a comment on this week's Shorts linking to it."
+- Append one line to the "Daily Shorts Scripts Log" Google Doc: "<date> · DOCUMENTARY W<n> · <title> · animals: <list> · flagged shots: <n> · publish Fri <date> 5:30 PM".
+- Send Sokphaladam a message (SendUserMessage) with: "🎬 Documentary W<n>: <title>", "📅 Publish: Fri <date>, 5:30 PM (Phnom Penh, UTC+7)", the runtime and animal list, the 3 title options, a Shot check line: "⚠️ Shot check: all shots match the narration" – or, if any cut was flagged, "⚠️ Shot check: <n> shot(s) need replacing" followed by one line per flagged cut: "<scene time> cut <n> · needs: <required visual> · file shows: <what it actually shows> · search: <suggested search term>" – and a Pre-render line: "✅ Pre-render check: script passes every script-side check" or "⚠️ Pre-render check: <what may still be flagged and why>". Then the full script (Title: line to Hashtags: line) inside one code block, then the packaging and sources below it. End with: "Paste the script into Shorts Studio → Script to Video → Long video. After publishing, add end screens, add it to a playlist, and pin a comment on this week's Shorts linking to it."
 If Google Drive is unavailable, still write and send the script, and say the log could not be updated.

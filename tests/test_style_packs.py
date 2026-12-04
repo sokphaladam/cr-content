@@ -1,0 +1,82 @@
+"""Style packs: each scene's graphic picked by its story beat, in one look."""
+from crcontent import graphic_templates as gt
+from crcontent import style_packs as sp
+from crcontent.script import Clip, Scene, VideoScript
+
+
+def script(*narrations, texts=None, clips=()):
+    texts = texts or [""] * len(narrations)
+    return VideoScript(title="Faster than a blink", caption="c", hashtags=[], clips=list(clips),
+                       scenes=[Scene(narration=n, visual_query="q", on_screen_text=t) for n, t in zip(narrations, texts)])
+
+
+SIX = ("A cuttlefish can vanish.", "How does it change colour if it's colour-blind?", "It takes 0.2 seconds.",
+       "Its skin flashes stripes.", "It has 10 million colour cells.", "Its skin senses light by itself.")
+
+
+def picks(out):
+    return [(d["scene"], d["clip"]["template"]) for d in out["decisions"]]
+
+
+def test_guessed_beats_give_each_scene_its_own_graphic_and_valid_props():
+    out = sp.propose(script(*SIX, texts=["FASTER THAN A BLINK", "", "", "", "", ""]), None, [4, 5, 5, 5, 5, 8])
+    assert [b["source"] for b in out["beats"]] == ["guess"] * 6 and out["notes"]
+    assert picks(out) == [(0, "PaperHook"), (1, "PaperQuestion"), (2, "PaperFact"), (2, "PaperRip"), (3, "PaperRip"),
+                          (4, "PaperFact"), (4, "PaperRip"), (5, "PaperAnswer"), (5, "WildlifePoster")]
+    facts = [d["clip"]["props"]["shown"] for d in out["decisions"] if d["clip"]["template"] == "PaperFact"]
+    assert facts == ["0.2", "10"]  # same beat, the scene's own number
+    for d in out["decisions"]:
+        assert gt.validate(d["clip"]["template"], d["clip"]["props"])[1] == []
+    end = out["decisions"][-1]["clip"]
+    assert end["start"] + end["duration"] == 32  # the end card fills the last seconds
+
+
+def test_same_graphic_too_close_is_skipped_and_said():
+    out = sp.propose(script(*SIX[:3], "It is 3 times faster.", SIX[5]), None, [4, 4, 3, 3, 6], end_card=False)
+    assert [t for _, t in picks(out)].count("PaperFact") == 1
+    assert "less than 8 s" in out["beats"][3]["skipped"]
+
+
+def test_your_graphics_stay_and_block_the_spot():
+    mine = Clip(id="m", track="graphics", start=0.5, duration=2, template="KineticTitle", props={})
+    out = sp.propose(script(*SIX, clips=[mine]), None, [4, 5, 5, 5, 5, 8])
+    assert (0, "PaperHook") not in picks(out) and out["beats"][0]["skipped"]
+
+
+def test_history_pack_draws_figures_only_with_a_source_and_never_says_solved(monkeypatch):
+    from crcontent import drawings
+    monkeypatch.setattr(drawings, "make", lambda subject, log=print: "")  # no GPU in tests
+    six = (*SIX[:5], "No one knows what happened to them.")
+    out = sp.propose(script(*six, texts=["THE LIGHTHOUSE WENT DARK", "", "", "", "", ""]), None, [4, 5, 5, 5, 5, 8],
+                     pack="history_paper")
+    got = [t for _, t in picks(out)]
+    assert got[0] == "HistHook" and "HistQuestion" in got and "HistEndCard" in got
+    assert "HistEvidence" not in got and "no source" in out["beats"][2]["skipped"]  # no plan, so no source
+    verdict = next(d["clip"]["props"] for d in out["decisions"] if d["clip"]["template"] == "HistVerdict")
+    assert verdict["verdict"] == "Still unsolved"
+    assert any("line drawing" in n for n in out["notes"])
+    for d in out["decisions"]:
+        assert gt.validate(d["clip"]["template"], d["clip"]["props"])[1] == [], d["clip"]["template"]
+
+
+def test_ink_keeps_the_strokes_as_white_lines_on_clear():
+    from PIL import Image, ImageDraw
+    from crcontent import drawings
+    im = Image.new("RGB", (200, 200), "white")
+    ImageDraw.Draw(im).line((20, 100, 180, 100), fill="black", width=6)
+    out = drawings.ink(im)
+    assert out.mode == "RGBA" and out.getpixel((100, 100))[3] > 200 and out.getpixel((100, 20))[3] == 0
+
+
+def test_beat_lines_and_pack_names():
+    assert sp.parse_beat("question 60 | Why was the clock stopped?") == {
+        "phase": "setup", "beat_role": "curiosity_gap", "tension": 60, "viewer_question": "Why was the clock stopped?"}
+    assert sp.parse_beat("Mini payoff")["beat_role"] == "mini_payoff" and sp.parse_beat("dance") is None
+    assert sp.pack_name("History Paper") == sp.pack_name("history_paper") == "history_paper" and sp.pack_name("none") == ""
+
+
+def test_a_long_video_gets_no_hook_page_rip_or_end_card_and_skips_chapter_cards():
+    out = sp.propose(script(*SIX, texts=["", "", "#1 CUTTLEFISH", "", "", ""]), None, [4, 5, 5, 5, 5, 8], wide=True)
+    got = picks(out)
+    assert not {t for _, t in got} & {"PaperHook", "PaperRip", "WildlifePoster"}
+    assert (2, "PaperFact") not in got  # the chapter card holds the start of scene 3

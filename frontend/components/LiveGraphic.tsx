@@ -5,10 +5,12 @@ import { useEffect, useState, type ComponentType } from "react";
 import { api, type CaptionStyle, type Clip, type Lang } from "@/lib/api";
 // the render's own templates (remotion/src), so the preview plays exactly what the video gets
 import { Fact } from "../../remotion/src/Fact";
+import { HISTORY, HISTORY_FIT } from "../../remotion/src/HistoryPaper";
+import { PAPER, PAPER_FIT } from "../../remotion/src/Paper";
 import { placed } from "../../remotion/src/Placed";
 import { WIDE } from "../../remotion/src/Wide";
 import {
-  Callout, DocumentExcerpt, KineticTitle, LowerThird, Newspaper, Process, SourceLabel, SplitCompare, Spotlight, Timeline,
+  Callout, DocumentExcerpt, KineticTitle, LowerThird, Newspaper, Process, SourceLabel, SplitCompare, Spotlight, Timeline, WildlifePoster,
 } from "../../remotion/src/Templates";
 
 const FPS = 30;
@@ -17,10 +19,12 @@ const FPS = 30;
  *  the Shorts-mode size comparison keep their preview frame. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each template takes its own props, all checked by the engine
 const LIVE: Record<string, ComponentType<any>> = Object.fromEntries(
-  Object.entries({ Fact, KineticTitle, Callout, LowerThird, Spotlight, SplitCompare, Process, Timeline, DocumentExcerpt, SourceLabel, Newspaper })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  Object.entries({ Fact, KineticTitle, Callout, LowerThird, Spotlight, SplitCompare, Process, Timeline, DocumentExcerpt, SourceLabel, Newspaper, WildlifePoster })
     // Spotlight fills the frame: fitted in a wide one; the others with a 16:9 design draw it there (Wide.tsx)
-    .map(([id, c]) => [id, placed(c as ComponentType<any>, id === "Spotlight", (WIDE as Record<string, ComponentType<any>>)[id])]),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    .map(([id, c]) => [id, placed(c as ComponentType<any>, id === "Spotlight" || id === "WildlifePoster", (WIDE as Record<string, ComponentType<any>>)[id])])
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    .concat([...Object.entries(PAPER), ...Object.entries(HISTORY)].map(([id, c]) => [id, placed(c as ComponentType<any>, PAPER_FIT.has(id) || HISTORY_FIT.has(id))])),
 );
 
 export const playsLive = (template: string) => template in LIVE;

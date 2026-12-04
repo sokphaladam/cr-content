@@ -121,7 +121,7 @@ class Clip(BaseModel):
     note: str = ""                             # why it's there (a suggestion's reason), shown in the inspector
     # who made it: "" the creator, "director" the Edit Director (replaced when it re-plans), "edited" one of its clips
     # the creator changed (kept from then on, like their own)
-    origin: Literal["", "director", "edited"] = ""
+    origin: Literal["", "director", "pack", "edited"] = ""
 
 
 class TrackState(BaseModel):
@@ -145,6 +145,8 @@ class VideoScript(BaseModel):
     key_scene: int = 0
     captions: CaptionStyle = CaptionStyle()
     channel: str = ""  # the channel profile whose style was applied (profiles.PROFILES key); "" = General
+    # a style pack (style_packs.PACKS key) the editor applies by itself once the voiceover is ready, then clears
+    style_pack: str = ""
     motion: Literal["", "measured"] = ""  # profiles.ChannelProfile.motion; "" = the punchy edit Shorts always had
     look: str = ""  # the footage colour grade (styles.LOOKS), set by a channel profile; "" = the clean grade Shorts always had
     # from a content plan's Fact Check sheet: the notes, the works they cite (a "Sources:" line in the description)

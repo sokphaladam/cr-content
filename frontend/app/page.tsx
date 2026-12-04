@@ -796,8 +796,8 @@ function Studio() {
         void selectVideo(name, true);
       }}
       onDuplicateDraft={(id) => void duplicateDraft(id)}
-      onDeleteDraft={(id) => void deleteDraft(id)}
-      onDeleteVideo={(name, isSong) => void deleteVideo(name, isSong)}
+      onDeleteDraft={(id) => deleteDraft(id)}
+      onDeleteVideo={(name, isSong) => deleteVideo(name, isSong)}
       onNew={startNew}
     />
   );

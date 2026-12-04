@@ -126,7 +126,7 @@ export function replace(clips: Clip[], id: string, make: (c: Clip) => Clip[]): C
 /** Made by the Edit Director, so Remove / Direct again replace it: its own clips, and a long video's graphics taken
  *  from the script's Graphic: lines (made "director" since; older ones have no origin, only their id). */
 export const isDirectors = (c: Clip): boolean => c.origin === "director" || (!c.origin && c.id.startsWith("script-gfx-"));
-export const touched = (c: Clip): Clip => (isDirectors(c) ? { ...c, origin: "edited" } : c);
+export const touched = (c: Clip): Clip => (isDirectors(c) || c.origin === "pack" ? { ...c, origin: "edited" } : c);
 
 /** The clip `id` split at `at` (unchanged when `at` isn't inside it). */
 export function splitAt(clips: Clip[], id: string, at: number): Clip[] {

@@ -11,9 +11,11 @@ type Editable = {
  *  are replaced, except on a locked lane; clips the creator made or changed are never touched. Calm scenes it set
  *  ("auto") are set again from the picks; a scene the creator set calm on or off keeps that.
  *  keptUids: the uids of the scenes the render keeps, in order (the decisions' scene numbers count those). */
-export function applyEdits<T extends Editable>(d: T, plan: EditPlan, picked: Set<string>, keptUids: string[]): { draft: T; skipped: number } {
+export function applyEdits<T extends Editable>(d: T, plan: Pick<EditPlan, "decisions">, picked: Set<string>, keptUids: string[],
+  origin: "director" | "pack" = "director"): { draft: T; skipped: number } {
   let skipped = 0;
-  let clips = d.clips.filter((c) => !isDirectors(c) || trackOf(d.tracks, c.track).locked);
+  const ours = origin === "pack" ? (c: Clip) => c.origin === "pack" : isDirectors;
+  let clips = d.clips.filter((c) => !ours(c) || trackOf(d.tracks, c.track).locked);
   const calm = new Map<string, string>();
   for (const dec of plan.decisions) {
     if (!picked.has(dec.id)) continue;
@@ -25,9 +27,10 @@ export function applyEdits<T extends Editable>(d: T, plan: EditPlan, picked: Set
         skipped += 1;
         continue;
       }
-      clips = [...clips, makeClip(clips, dec.clip.track, dec.clip.start ?? 0, { ...dec.clip, origin: "director" })];
+      clips = [...clips, makeClip(clips, dec.clip.track, dec.clip.start ?? 0, { ...dec.clip, origin })];
     }
   }
+  if (origin === "pack") return { draft: { ...d, clips }, skipped }; // a pack sets no calm scenes: the Edit Director's stay
   const scenes = d.scenes.map((s) => {
     if (s.calm === "on" || s.calm === "off") return s;
     const note = calm.get(s.uid);

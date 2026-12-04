@@ -18,6 +18,8 @@ import { Button, IconButton, Segmented, Spinner } from "./ui";
 
 // The render's look (crcontent/captions.py), in container units of a 1080 x 1920 frame
 const LANG_CAPTION = { en: { size: 92, words: 3 }, km: { size: 100, words: 1 } } as const;
+const FULL_CARDS = new Set(["WildlifePoster", "HistEndCard"]); // graphics_templates.FULL_CARDS: no captions while one is on screen
+const OWN_HEADLINE = new Set([...FULL_CARDS, "PaperHook", "HistHook"]); // graphic_templates.OWN_HEADLINE: they draw the headline
 const SIZE = { s: 0.8, m: 1, l: 1.25 } as const;
 const OVERLAY_SIZE = { s: 0.6, m: 0.85, l: 1.2 } as const;
 if (typeof window !== "undefined") void loadCaptionFonts(); // the app's own caption fonts, for the preview
@@ -295,9 +297,14 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
   const headFont = headlineFontOf(style, lang);
   const long = edit?.longPackage ?? null;
   // a long video draws its own text (LongPackageOverlay): no Shorts headline or word-by-word captions
-  const headline = long ? "" : scene.on_screen_text.trim(); // emoji included: the render draws them in colour
+  const lane = !trackOf(edit?.tracks, "graphics").hidden ? (edit?.clips ?? []).filter((c) => c.track === "graphics") : [];
+  // a paper hook (or end card) on this scene draws the headline itself: the render leaves the captions' one out (pipeline.py)
+  const ownHead = lane.some((c) => OWN_HEADLINE.has(c.template) && c.start < seg.start + seg.length && seg.start < c.start + c.duration);
+  const headline = long || ownHead ? "" : scene.on_screen_text.trim(); // emoji included: the render draws them in colour
   const spoken = captionAt(seg, pos.t, style.words || LANG_CAPTION[lang].words, !playing);
-  const caption = long ? null : spoken;
+  // a full-frame card (the wildlife poster) owns the caption band: the render leaves its words out too (pipeline.py)
+  const poster = lane.some((c) => FULL_CARDS.has(c.template) && timeline.now >= c.start && timeline.now < c.start + c.duration);
+  const caption = long || poster ? null : spoken;
   const keys = new Set(scene.keywords ?? []);
   const clean = !!style.headline_style && style.headline_style !== "box";
   const counted = segments.filter((s) => s.length > 0);

@@ -390,3 +390,22 @@ def test_a_music_line_picks_the_track_by_mood(client, tmp_path, monkeypatch):
 
     r = client.post("/api/script-video", json={"text": text, "format": "short"})
     assert drafts.load(r.json()["id"]).script.mood == "dark tense mysterious"  # a Short picks by it at render
+
+
+def test_a_routine_scripts_style_and_beat_lines_set_the_pack_and_the_beats_free(client):
+    text = ROUTINE.replace("Description: How ravens make tools.\n", "Description: How ravens make tools.\nStyle: Wildlife Poster\n")
+    text = text.replace("Sound: impact\n", "Sound: impact\nBeat: hook 55\n")
+    text = text.replace("On-screen Text: FOOD | Out\n", "On-screen Text: FOOD | Out\nBeat: question 65 | How do they get it out?\n")
+    r = client.post("/api/script-video", json={"text": text, "format": "short"})
+    assert r.status_code == 200, r.text
+    d = drafts.load(r.json()["id"])
+    assert d.script.style_pack == "wildlife_poster" and d.plan.project.style_pack == "wildlife_poster"
+    first, second = d.plan.scenes
+    assert (first.phase, first.beat_role, first.tension) == ("setup", "pattern_interrupt", 55)
+    assert (second.beat_role, second.viewer_question) == ("curiosity_gap", "How do they get it out?")
+    spoken = " ".join(s.narration for s in d.script.scenes)
+    for note in ("Beat", "Style", "Poster", "55", "get it out"):  # note lines, never voiceover
+        assert note not in spoken
+
+    r = client.post("/api/script-video", json={"text": text, "format": "long"})
+    assert client.started[-1][1][2].project.style_pack == "wildlife_poster"  # the long job keeps it in plan.json

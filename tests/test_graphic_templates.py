@@ -162,3 +162,12 @@ def test_live_props_for_a_whole_long_video_at_once():
     items = [{"template": "LowerThird", "props": {"title": f"Fish {k}"}} for k in range(33)]
     r = TestClient(web.app).post("/api/graphics/live", json={"items": items, "lang": "en", "package": "wildlife_facts"})
     assert r.status_code == 200 and len(r.json()["items"]) == 33 and r.json()["house"]["look"] == "round"
+
+
+def test_a_full_card_takes_the_caption_band_only_while_its_lane_is_on():
+    poster = Clip(id="p", track="graphics", start=20, duration=4.5, template="WildlifePoster", props={})
+    title = Clip(id="k", track="graphics", start=2, duration=2, template="KineticTitle", props={})
+    s = script(poster, title)
+    assert gt.card_windows(s) == [(20, 24.5)]
+    s.tracks["graphics"] = s.track("graphics").model_copy(update={"hidden": True})
+    assert gt.card_windows(s) == []

@@ -833,6 +833,23 @@ def edit_direct(req: SoundSuggestRequest):
                                  wide=_is_long(req.draft))
 
 
+class StylePackRequest(SoundSuggestRequest):
+    pack: str = "wildlife_poster"
+    end_card: bool = True
+
+
+@app.post("/api/style/pack")
+def style_pack(req: StylePackRequest):
+    """A style pack's graphics for every scene, picked by its story beat (style_packs.py). Nothing is applied here:
+    the editor applies the ticked ones."""
+    from . import style_packs
+
+    if req.pack not in style_packs.PACKS:
+        raise HTTPException(400, f"Unknown style pack '{req.pack}'.")
+    return style_packs.propose(req.script, _draft_or_long_plan(req.draft), req.lengths, req.pack, req.end_card,
+                               wide=_is_long(req.draft))
+
+
 MAX_SFX_SEC = 120
 
 
@@ -1760,6 +1777,7 @@ class ScriptVideoRequest(BaseModel):
 
 RATES = ("-10%", "+0%", "+5%", "+15%")  # the editor's Speed choices
 MUSIC_LINE = re.compile(r"^\s*music\s*:\s*(\S.*)$", re.I | re.M)
+STYLE_LINE = re.compile(r"^\s*style(?: pack)?\s*:\s*(\S.*)$", re.I | re.M)  # a routine's "Style: history_paper"
 
 
 @app.post("/api/script-video")
@@ -1800,6 +1818,17 @@ def script_video(req: ScriptVideoRequest):
                 s.visual_notes = n.get("visual", s.visual_notes)
                 s.sounds = [w for w in re.split(r"[\s,]+", n.get("sound", "").lower()) if w in sfx.SOUNDS]
                 s.graphic = n.get("graphic", "")
+        if len(notes) == len(plan.scenes):  # a routine's "Beat:" lines: the story beats, free (no AI Director)
+            from . import style_packs
+
+            for s, n in zip(plan.scenes, notes):
+                if beat := style_packs.parse_beat(n.get("beat", "")):
+                    s.phase, s.beat_role, s.viewer_question = beat["phase"], beat["beat_role"], beat["viewer_question"]
+                    s.tension = beat["tension"] if beat["tension"] is not None else s.tension
+        if style := STYLE_LINE.search(raw):  # the editor fills every scene in this pack once the voiceover is made
+            from . import style_packs
+
+            plan.project.style_pack = style_packs.pack_name(style.group(1))
         if profile:
             plan.project.channel_profile_id, plan.project.channel_profile_version = profile.id, profile.version
         return plan
@@ -1840,6 +1869,7 @@ def script_video(req: ScriptVideoRequest):
     if profile:  # a new project starts in its channel's look; a general one keeps the general captions
         script.captions = profiles.theme_captions(profile, lang)
         script.look, script.motion, script.channel = profile.look, profile.motion, profile.id
+    script.style_pack = plan.project.style_pack
     if mood := MUSIC_LINE.search(text):  # a routine's "Music: dark tense ocean": the track is picked by these words
         script.mood = script.mood or mood.group(1).strip()
     if req.format == "long":  # the job directs it, so the plan shows up in its progress log

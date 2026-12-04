@@ -41,6 +41,14 @@ def _color(key="accent", default=ACCENT, label="Accent colour"):
     return _f(key, "color", default, label, group="style")
 
 
+def _paper() -> list[dict]:
+    return [_color(), _color("paper", "#F4F1EA", "Paper colour")]
+
+
+def _history() -> list[dict]:
+    return [_color(default="#B99A60"), _color("paper", "#EDE3CC", "Paper colour")]
+
+
 def placement(x=0.5, y=0.5, enter="pop", exit="fade") -> list[dict]:
     # at_x / at_y, not x / y: Fact has its own y (px, Shorts mode sets it)
     return [_num("at_x", x, 0, 1, "Across", 0.01, "position"), _num("at_y", y, 0, 1, "Down", 0.01, "position"),
@@ -112,7 +120,90 @@ TEMPLATES = {
     "SizeCompare": _t("Size comparison", "The subject's length next to a person (or a phone, under 40 cm).", 3.4, [
         _num("metres", 1.0, 0.005, 100, "Length (m)", 0.01), _text("shown", "1", 12, "As said", required=True),
         _text("unit", "metre", 16, "Unit")], fixed={"photo": ""}, place={"enter": "none", "exit": "none"}),
+    # a whole-frame closing card over the footage (the Canva animal template); covers the captions' band, so give it
+    # a stretch without narration, or the end
+    "WildlifePoster": _t("Wildlife poster", "Torn paper over the footage, a badge, a huge headline, leaves and a line under it.", 4.5, [
+        _text("badge", "Protect our", 24, "Badge"), _text("headline", "Wildlife", 16, "Headline", required=True),
+        _text("body", "", 120, "Line under it"), _text("footer", "", 40, "Footer (handle, link)"), _color(),
+        _color("paper", "#F4F1EA", "Paper colour")], place={"enter": "none", "exit": "fade"}),
+    # the Wildlife Poster style pack's beat graphics (remotion/src/Paper.tsx, style_packs.py); props named as the
+    # classic templates' (Fact, LowerThird, SplitCompare) so a script's Graphic: line maps straight onto them
+    "PaperHook": _t("Paper hook", "Two torn rips, the subject's badge and the headline, in the top half.", 4, [
+        _text("badge", "Cuttlefish", 24, "Badge"), _text("headline", "Faster than a blink", 60, "Headline", required=True),
+        *_paper()], place={"enter": "none", "exit": "fade"}),
+    "PaperQuestion": _t("Paper question", "The viewer's question on a torn paper note, with a ? sticker.", 3.5, [
+        _text("question", "How does it change colour?", 110, "Question", required=True), *_paper()],
+        place={"y": 0.3, "enter": "none", "exit": "fade"}),
+    "PaperTag": _t("Paper species tag", "The subject's name (and Latin name) on a paper tag, with a leaf.", 3, [
+        _text("title", "Common cuttlefish", 32, "Name", required=True), _text("subtitle", "Sepia officinalis", 48, "Line under it"),
+        *_paper()], place={"y": 0.58, "enter": "none", "exit": "fade"}),
+    "PaperBanner": _t("Paper banner", "What's at stake, in a few words, on a torn banner with a red marker line.", 3, [
+        _text("text", "Seen = eaten", 28, "Text", required=True), *_paper()], place={"y": 0.32, "enter": "none", "exit": "fade"}),
+    "PaperFact": _t("Paper fact sticker", "The number the voice says, on a torn paper sticker.", 3, [
+        _text("shown", "0.2 s", 16, "Number", required=True), _text("unit", "to change colour", 24, "Unit"), *_paper()],
+        place={"y": 0.3, "enter": "none", "exit": "fade"}),
+    "PaperMarker": _t("Marker circle", "A marker circle drawn round a detail, with a handwritten pointer.", 3, [
+        _text("label", "watch the skin!", 28, "Label"), _num("spot_x", 0.5, 0, 1, "Detail across", 0.01),
+        _num("spot_y", 0.4, 0, 1, "Detail down", 0.01), _num("size", 170, 60, 400, "Size", 5), *_paper()],
+        place={"enter": "none", "exit": "fade"}),
+    "PaperCompare": _t("Paper comparison", "Two things side by side on paper cards.", 3.5, [
+        _text("title", "", 40, "Title"), _text("left_label", "Human eye", 24, "Left", required=True),
+        _text("left_value", "3", 16, "Left value"), _text("right_label", "Cuttlefish", 24, "Right", required=True),
+        _text("right_value", "1", 16, "Right value"), *_paper()], place={"y": 0.32, "enter": "none", "exit": "fade"}),
+    "PaperClue": _t("Paper clue", "A small clue tag in the top corner: part of the answer.", 3, [
+        _text("label", "Clue 1", 20, "Label"), _text("text", "Its skin can sense light", 60, "Clue", required=True), *_paper()],
+        place={"enter": "none", "exit": "fade"}),
+    "PaperAnswer": _t("Answered stamp", "A stamp slams down over the answer to the hook's question.", 3.5, [
+        _text("stamp", "Answered", 16, "Stamp", required=True), _text("answer", "Its skin senses light", 80, "Answer"), *_paper()],
+        place={"y": 0.32, "enter": "none", "exit": "fade"}),
+    "PaperRip": _t("Paper rip", "A torn band sweeps across the cut into the next scene.", 0.8, [*_paper()],
+        place={"enter": "none", "exit": "none"}),
+    # the History Paper style pack (remotion/src/HistoryPaper.tsx): the Canva history pages in Hidden History Files'
+    # palette; it uses PaperMarker and PaperRip in gold and parchment too
+    "HistHook": _t("History hook page", "A case-file page with the title and a line drawing, that tears open onto the footage.", 4, [
+        _text("header", "Dec 1900 · Flannan Isles", 40, "Date · place"), _text("headline", "The Lighthouse That Went Dark", 70, "Title", required=True),
+        _text("tagline", "three men, gone", 40, "Handwritten line"), _text("stamp", "Case open", 24, "Stamp"),
+        _text("drawing", "", 40, "Line drawing (file)"), *_history()], place={"enter": "none", "exit": "none"}),
+    "HistQuestion": _t("History question", "The open question on a taped parchment note, with a ? seal.", 3.5, [
+        _text("question", "Why was the clock stopped?", 110, "Question", required=True), *_history()],
+        place={"y": 0.3, "enter": "none", "exit": "fade"}),
+    "HistTag": _t("Place and date tag", "The place and the date on a parchment tag with a gold edge.", 3, [
+        _text("title", "Eilean Mor", 32, "Place", required=True), _text("subtitle", "Flannan Isles · 1899", 48, "Region · date"),
+        *_history()], place={"y": 0.58, "enter": "none", "exit": "fade"}),
+    "HistBanner": _t("Red band", "What's at stake, in a few words, on a red band across the frame.", 3, [
+        _text("text", "No signal for 11 days", 32, "Text", required=True), *_history()], place={"y": 0.32, "enter": "none", "exit": "fade"}),
+    "HistEvidence": _t("Evidence card", "A figure the voice says on a file card, with its source (required).", 3.5, [
+        _text("shown", "11", 16, "Figure", required=True), _text("unit", "days without a light", 32, "Unit"),
+        _text("source", "Source needed", 80, "Source", required=True), *_history()], place={"y": 0.3, "enter": "none", "exit": "fade"}),
+    "HistCompare": _t("Legend vs record", "Two things side by side on paper cards: the legend and the record.", 3.5, [
+        _text("title", "", 40, "Title"), _text("left_label", "The legend", 24, "Left", required=True),
+        _text("left_value", "", 60, "Left text"), _text("right_label", "The record", 24, "Right", required=True),
+        _text("right_value", "", 60, "Right text"), *_history()], place={"y": 0.32, "enter": "none", "exit": "fade"}),
+    "HistClue": _t("Evidence tag", "A small evidence tag in the top corner: part of the answer.", 3, [
+        _text("label", "Evidence 1", 20, "Label"), _text("text", "One coat still hung inside", 60, "Text", required=True), *_history()],
+        place={"enter": "none", "exit": "fade"}),
+    "HistVerdict": _t("Verdict seal", "A red seal says how sure the answer is, the answer under it.", 3.5, [
+        _choice("verdict", "Most likely", ["Solved", "Most likely", "Still unsolved", "Theory"], "How sure"),
+        _text("answer", "A huge wave swept them away", 90, "Answer"), *_history()], place={"y": 0.4, "enter": "none", "exit": "fade"}),
+    "HistEndCard": _t("History end card", "The case-file page on gold paper as the closing card; captions step aside.", 4.5, [
+        _text("headline", "Discover the Files History Forgot", 70, "Title", required=True), _text("tagline", "follow for more", 40, "Handwritten line"),
+        _text("handle", "", 40, "Handle"), _text("drawing", "", 40, "Line drawing (file)"), *_history()],
+        place={"enter": "none", "exit": "none"}),
 }
+
+
+# whole-frame cards that cover the caption band: no captions while one is on screen (pipeline, LivePreview.tsx)
+FULL_CARDS = {"WildlifePoster", "HistEndCard"}
+# graphics that draw the scene's headline themselves (and full cards): the captions' headline steps aside
+OWN_HEADLINE = FULL_CARDS | {"PaperHook", "HistHook"}
+
+
+def card_windows(script, kinds: set[str] = FULL_CARDS) -> list[tuple[float, float]]:
+    """(start, end) of every graphic of `kinds` the render draws (none when the graphics lane is off)."""
+    lane = script.track("graphics")
+    if lane.hidden or lane.mute:
+        return []
+    return [(c.start, c.start + c.duration) for c in script.clips if c.track == "graphics" and c.template in kinds]
 
 
 def defaults(template: str) -> dict:
@@ -213,6 +304,9 @@ def _derived(template: str, props: dict) -> dict:
         return {"value": int(digits) if digits.isdigit() else None, "unit": str(props.get("unit", "")).upper()}
     if template == "Spotlight":
         return {"photo": ""}
+    if "drawing" in props:  # the history pages' line drawing (drawings.py), by name in the props
+        from . import drawings
+        return {"drawing_url": drawings.url(str(props["drawing"]))}
     return {}
 
 
