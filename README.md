@@ -170,6 +170,24 @@ keywords (drawn green in the captions) and **Delete** removes them from the narr
 Pauses of 0.3 s or more show as chips: click one to cut it to 0.12 s, or **Speech cleanup** cuts them all.
 Cuts belong to the voiceover they were made on, so editing a scene's narration or changing voice or speed drops them.
 
+**Editing habits built in** (no setting to turn on; the transcript, the live preview and the render all follow them):
+- *Cut the dead air*: until you edit a scene's pauses, the silence a TTS line opens and ends on is trimmed and any
+  pause over 0.42 s inside a line is shortened to a 0.28 s breath (`voiceover.auto_cuts`, found with FFmpeg's
+  silencedetect; a cut never takes a word). **Restore pauses** keeps every pause as recorded;
+  `CRCONTENT_AUTO_TIGHTEN=0` turns it off everywhere.
+- *Vary the rhythm*: the silence after each line follows what it says (`pacing.scene_pad`): 0.12 s out of the hook,
+  0.2 s through the build, 0.5 s after a question, a number or a reveal ("actually", "turns out", "that's why") so it
+  lands, 0.25 s after the last line.
+- *Cut on the beat*: the re-framing cuts inside a scene move onto the background track's beats when one is within
+  0.22 s, never onto a hit or within 0.6 s of another cut (`pacing.snap_to_beats`). The beat comes from librosa with
+  the AI add-on, otherwise from a built-in tempo estimate (`beats.track_beats`, cached in `cache/beats/`); a track with
+  no clear pulse leaves the cuts where they were. The preview snaps to a chosen track; a random one is picked at
+  render time, so its cuts snap there.
+- *Pre-render checks* (`quality_preview.editing_checks`): an opening that greets or introduces instead of hooking
+  ("Hey guys", "In this video", "សួស្តី"), scene lengths so even they feel like a metronome, heavy effects (glitch or
+  shockwave hits, glitch/flash/blur cuts) on more than a third of the scenes or three different hit looks, and small
+  captions. All advice; thresholds are in `quality_rules.json` like the others.
+
 **Live preview** (play button under the phone in the Preview pane) plays the whole draft before rendering: the
 voiceover, each scene's footage (for automatic scenes, the same stock clips the render will pick, fetched by
 `/api/footage/auto`), the headline and word-by-word captions drawn like the render's. Drag the bar to scrub; clicking a

@@ -927,7 +927,7 @@ export function PreviewPane({
   ) : showSong && detail ? (
     <SongPlayer detail={detail} />
   ) : scene && live?.timeline.active ? (
-    <LiveFrame timeline={live.timeline} lang={lang} edit={live.edit} />
+    <LiveFrame timeline={live.timeline} lang={lang} edit={live.edit} music={live.music} />
   ) : scene ? (
     <ScenePreview scene={scene} index={sceneIndex} total={sceneCount} lang={lang} />
   ) : (

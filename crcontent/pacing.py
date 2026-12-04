@@ -38,6 +38,33 @@ SOUND_GAP = 3.0  # hits with a sound effect are at least this far apart (the res
 MAX_SOUNDS = 4
 
 
+# Rhythm between scenes: the silence after each line (config.SCENE_PAD_SEC was one fixed 0.25 s). Fast out of the
+# hook and through the build, a beat longer where a point has to land: a question hanging, a number, a reveal.
+# lib/pacing.ts scenePad mirrors this for the live preview.
+PAD_HOOK = 0.12   # out of the opening line: keep the momentum
+PAD_FLOW = 0.2    # an ordinary line
+PAD_LAND = 0.5    # after a question, a number or a reveal: let it land
+PAD_END = 0.25    # the last line (a loop or the end card follows)
+QUESTION = re.compile(r"[?？]['\"”’)]*\s*$")
+NUMBER = re.compile(r"[0-9០-៩]")
+REVEAL = re.compile(r"\b(actually|turns out|in fact|the (real )?reason|that'?s why|the truth|secret|here'?s the "
+                    r"(thing|twist|catch)|no one knows|nobody knows|which means|it'?s not)\b", re.I)
+
+
+def scene_pad(narration: str, index: int, count: int) -> float:
+    """Seconds of silence after scene `index` (of `count`) before the next one starts."""
+    text = narration.strip()
+    if not text:
+        return 0.0  # a silent beat has its own length
+    if index >= count - 1:
+        return PAD_END
+    if index == 0:
+        return PAD_HOOK
+    if QUESTION.search(text) or NUMBER.search(text) or REVEAL.search(text):
+        return PAD_LAND
+    return PAD_FLOW
+
+
 def _edge(text: str) -> str:
     """voiceover.keyword() without the lowercasing: punctuation and symbols off the ends, Khmer vowel signs kept."""
     edge = lambda c: unicodedata.category(c)[0] in "PSZ"
@@ -125,6 +152,28 @@ def cuts(length: float, hits: list[float], every: float = CUT_EVERY) -> list[flo
             t = round(a + (b - a) * k / (n + 1), 2)
             if all(abs(t - h) >= CUT_CLEAR for h in hits) and CUT_CLEAR <= t <= length - CUT_CLEAR:
                 out.append(t)
+    return out
+
+
+BEAT_SNAP = 0.22  # a re-framing cut moves onto a music beat this close to it
+MIN_SHOT = 0.6    # ...but never so close to another cut that a framing flashes by
+
+
+def snap_to_beats(cuts: list[float], hits: list[float], beats: list[float], length: float,
+                  window: float = BEAT_SNAP) -> list[float]:
+    """The re-framing `cuts` (seconds into a scene) moved onto the music's `beats` (same clock) when one is within
+    `window`, so the edit lands with the track. A cut stays put when the nearest beat would bring it too close to a hit
+    (CUT_CLEAR: the hit is the change), the scene's ends, or the cut before it (MIN_SHOT). Hits stay on their words."""
+    out: list[float] = []
+    for c in cuts:
+        near = min(beats, key=lambda b: abs(b - c), default=None)
+        t = c
+        if near is not None and abs(near - c) <= window:
+            ok = (CUT_CLEAR <= near <= length - CUT_CLEAR and all(abs(near - h) >= CUT_CLEAR for h in hits)
+                  and (not out or near - out[-1] >= MIN_SHOT))
+            t = round(near, 2) if ok else c
+        if not out or t - out[-1] >= MIN_SHOT:
+            out.append(t)
     return out
 
 

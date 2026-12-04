@@ -4,6 +4,7 @@ export interface PlayerSegment {
   key: string | null;
   duration: number; // of the voiceover file
   cuts: [number, number][];
+  pad?: number; // seconds of silence after its voiceover (pacing.scene_pad); else the player's default
 }
 
 /**
@@ -110,7 +111,7 @@ export class TimelinePlayer {
         this.since = performance.now();
       }
     } else if (this.mode === "pad") {
-      if (performance.now() - this.since >= this.pad * 1000) this.startAt(this.i + 1, 0);
+      if (performance.now() - this.since >= (seg.pad ?? this.pad) * 1000) this.startAt(this.i + 1, 0);
     } else if (this.mode === "silent") {
       const t = (performance.now() - this.since) / 1000;
       this.onPos(this.i, Math.min(t, seg.length));

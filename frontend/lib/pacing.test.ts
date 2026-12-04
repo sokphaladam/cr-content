@@ -1,7 +1,7 @@
 // node --test: the preview's camera, mirroring crcontent/fx.py render_shot
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { shotAt } from "./pacing.ts";
+import { PAD, scenePad, shotAt } from "./pacing.ts";
 
 test("a hit punches in with a flash and is gone in under half a second", () => {
   const on = shotAt(0.6, 5, "", [0.6], []);
@@ -35,4 +35,15 @@ test("hit styles change only how a hit looks", () => {
   assert.ok(glitch.split === 40 && glitch.flash === 0);
   assert.ok(shotAt(0.65, 5, "", [0.6], [], "shockwave").ring > 0.12 && shotAt(0.65, 5, "", [0.6], [], "soft").ring === 0);
   assert.deepEqual(shotAt(0.6, 5, "", [0.6], [], "punch"), shotAt(0.6, 5, "", [0.6], [], "")); // "" = punch, as before
+});
+
+test("the breath after a line matches the engine's pacing.scene_pad", () => {
+  assert.equal(scenePad("Your cat is lying to you.", 0, 6), PAD.hook);
+  assert.equal(scenePad("It hunts at night.", 2, 6), PAD.flow);
+  assert.equal(scenePad("Why would it do that?", 2, 6), PAD.land);
+  assert.equal(scenePad("It sleeps 16 hours a day.", 2, 6), PAD.land);
+  assert.equal(scenePad("It actually sees in ultraviolet.", 2, 6), PAD.land);
+  assert.equal(scenePad("វាដេក ១៦ ម៉ោង។", 2, 6), PAD.land);
+  assert.equal(scenePad("And that's the loop.", 5, 6), PAD.end);
+  assert.equal(scenePad("  ", 2, 6), 0);
 });

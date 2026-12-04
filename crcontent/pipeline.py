@@ -2085,18 +2085,27 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
 
     # 2. Voiceover per scene (per-scene audio keeps visuals and narration aligned)
     log(f"[2/5] Voiceover ({voice})")
-    timed = []
+    timed, tightened = [], 0
     for i, scene in enumerate(script.scenes):
         if not scene.narration.strip():  # silent beat (sound cue): no voice, fixed length
             timed.append((None, [], scene.seconds or 3.0))
             continue
-        # the same cached audio the transcript editor played, with the pauses cut there removed
+        # the same cached audio the transcript editor played, with the pauses cut there removed (or, when nobody
+        # edited them, its dead air and over-long pauses: voiceover.auto_cuts)
         cached, words = voiceover.scene_voice(scene.narration, voice, rate)
         mp3 = work / f"voice_{i:02d}.mp3"
         shutil.copy(cached, mp3)
-        if scene.cuts and scene.cuts_key == voiceover.voice_key(scene.narration, voice, rate):
-            mp3, words = voiceover.apply_cuts(mp3, words, scene.cuts, work / f"voice_{i:02d}_cut.wav")
-        timed.append((mp3, voiceover.with_emoji(scene.narration, words), duration(mp3) + SCENE_PAD_SEC))
+        key = voiceover.voice_key(scene.narration, voice, rate)
+        cuts = voiceover.scene_cuts(scene, cached, words, key)
+        tightened += bool(cuts) and scene.cuts_key != key
+        if cuts:
+            mp3, words = voiceover.apply_cuts(mp3, words, cuts, work / f"voice_{i:02d}_cut.wav")
+        # the breath after the line varies with what it says (pacing.scene_pad): short out of the hook, longer
+        # after a question or a key fact so it lands
+        pad = pacing.scene_pad(scene.narration, i, len(script.scenes))
+        timed.append((mp3, voiceover.with_emoji(scene.narration, words), duration(mp3) + pad))
+    if tightened:
+        log(f"      dead air and long pauses trimmed in {tightened} scene(s) (Restore pauses in the transcript keeps them)")
 
     # 3. Footage (or AI pictures) + scene clips
     art_style = script.art_style if script.art_style and art_ready(script.art_style, log) else ""
@@ -2171,6 +2180,12 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
     second = {i: _existing(scene.media2) or picker.pick(scene.visual_query)
               for i, scene in enumerate(script.scenes) if scene.layout == "split"}
     base_fx = fx.default_effects(art_style, music=False) if art_style else ["vignette"]
+    # the background track is picked now (not at the final mix) so the re-framing cuts can land on its beats
+    from . import beats as music_beats, timeline
+
+    track = pick_music(music, script.mood)
+    lanes = timeline.mix(script)
+    grid, loop_len = music_beats.track_beats(track, log) if track and lanes["music_on"] else ([], 0.0)
     clips, hits, scene_at, cut_sounds = [], [], 0.0, []
     for i, (scene, (mp3, words, length)) in enumerate(zip(script.scenes, timed)):
         stretch = [length / b.basis if b.basis > 0 else 1.0 for b in scene.broll]  # planned on an estimate
@@ -2189,6 +2204,8 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
         calm = scene.calm in ("auto", "on") or (script.motion == "measured" and scene.calm != "off")
         impacts = pacing.impacts(words, scene.impacts, length, hook=i == 0, auto=not calm)
         cuts = pacing.cuts(length, impacts, (pacing.CUT_EVERY if still else 2.6) * (1.8 if calm else 1)) if not broll else []
+        if cuts and grid:  # cut to the music: each re-framing onto a nearby beat
+            cuts = pacing.snap_to_beats(cuts, impacts, music_beats.beats_between(grid, loop_len, scene_at, scene_at + length), length)
         if scene.hit_style != "none":  # "no hit": no hit sound either
             hits += [scene_at + t for t in impacts]
         scene_at += length
@@ -2235,7 +2252,7 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
     for family in {style.font, style.headline_font, style.emphasis_font} - {""}:
         _install_font(profile, work / "fonts", FONTS.get(lang, FONTS["en"]).get(family, ""))
     # the timeline's graphics clips (M4), laid over the picture at the times the editor shows them
-    from . import graphic_templates as gt, timeline
+    from . import graphic_templates as gt
     from .shorts import motion
 
     picture = "joined.mp4"
@@ -2265,8 +2282,6 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
     # 5. Final render + post metadata
     log("[5/5] Final render")
     final = job / "video.mp4"
-    track = pick_music(music, script.mood)
-    lanes = timeline.mix(script)
     finalize(work, picture, "captions.ass", final, track if lanes["music_on"] else None,
              music_volume=lanes["music_volume"], voice_gain=lanes["voice_gain"], music_duck=lanes["music_duck"],
              effects=sfx.impact_track(pacing.sound_times(hits)) + cut_sounds + timeline.sound_events(script, t, log, left_out),

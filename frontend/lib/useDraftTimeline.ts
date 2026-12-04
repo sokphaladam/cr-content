@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { DraftScene } from "@/components/SceneCard";
 import { api, type SceneVoice } from "./api";
+import { scenePad } from "./pacing";
 import { TimelinePlayer } from "./timelinePlayer";
 
 /** A scene's voiceover and what it was made from (it's stale once the narration, voice or speed changes). */
@@ -15,7 +16,8 @@ export interface Segment {
   start: number; // seconds into the video
   length: number; // 0 = not in the video (no voiceover yet, or nothing to say)
   voice: Voiced | null;
-  cuts: [number, number][]; // seconds of `voice` that the render cuts out
+  cuts: [number, number][]; // seconds of `voice` that the render cuts out (the creator's, else the automatic tightening)
+  pad: number; // seconds of silence after the voiceover (pacing.ts scenePad, as the render)
   footage: string | null; // the scene's own media, else the clip the render picks automatically (null = none found)
   footage2: string | null; // split layout: the clip below, chosen or picked automatically
 }
@@ -151,25 +153,29 @@ export function useDraftTimeline(scenes: DraftScene[] | null, voice: string, rat
   const segments = useMemo(() => {
     const out: Segment[] = [];
     let start = 0;
+    const kept = list.filter(rendered);
     for (const [index, scene] of list.entries()) {
       const v = voices[scene.uid];
       const voiceNow = scene.narration.trim() && v && v.narration === scene.narration && v.sig === sig ? v : null;
-      const cuts = voiceNow && scene.cuts_key === voiceNow.key ? (scene.cuts ?? []) : [];
-      const length = scene.narration.trim() ? (voiceNow ? voiceNow.duration - cutBefore(cuts, voiceNow.duration) + pad : 0) : (scene.seconds ?? 0);
+      // the creator's pause edits on this voiceover, else the engine's automatic tightening (voiceover.auto_cuts)
+      const cuts = !voiceNow ? [] : scene.cuts_key === voiceNow.key ? (scene.cuts ?? []) : (voiceNow.auto_cuts ?? []);
+      // the render numbers only the scenes it keeps, so the breath after each line is worked out among those
+      const after = voiceNow ? scenePad(scene.narration, kept.indexOf(scene), kept.length) : 0;
+      const length = scene.narration.trim() ? (voiceNow ? voiceNow.duration - cutBefore(cuts, voiceNow.duration) + after : 0) : (scene.seconds ?? 0);
       const footage = scene.media || auto.media[scene.uid] || null;
       const footage2 = scene.layout === "split" ? scene.media2 || auto.media[`${scene.uid}:2`] || null : null;
-      out.push({ index, scene, start, length, voice: voiceNow, cuts, footage, footage2 });
+      out.push({ index, scene, start, length, voice: voiceNow, cuts, pad: after, footage, footage2 });
       start += length;
     }
     return out;
-  }, [list, voices, sig, pad, auto]);
+  }, [list, voices, sig, auto]);
   const total = segments.reduce((sum, s) => sum + s.length, 0);
   const current = segments[pos.i];
   const now = current ? current.start + pos.t - cutBefore(current.cuts, pos.t) : 0;
 
   useEffect(() => {
     player.update(
-      segments.map((s) => ({ length: s.length, key: s.voice?.key ?? null, duration: s.voice?.duration ?? 0, cuts: s.cuts })),
+      segments.map((s) => ({ length: s.length, key: s.voice?.key ?? null, duration: s.voice?.duration ?? 0, cuts: s.cuts, pad: s.pad })),
       pad,
     );
   }, [player, segments, pad]);

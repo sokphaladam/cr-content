@@ -393,6 +393,7 @@ export interface SceneVoice {
   key: string; // the cached audio, at voiceoverUrl(key)
   duration: number;
   words: VoiceWord[];
+  auto_cuts?: [number, number][]; // dead air and over-long pauses, cut until the creator edits its pauses (missing on an older engine)
 }
 
 /** A word as Scene.keywords stores it (same as crcontent/voiceover.py keyword()). */
@@ -1939,8 +1940,8 @@ export const api = {
     request<{ plan: SongArtPlan }>(`/api/videos/${encodeURIComponent(name)}/art-plan`, { method: "PUT", json: body }),
   /** Each scene's hits and re-framing cuts (seconds into it), worked out as the render does (pacing.py). */
   pacing: (scenes: { words: { text: string; start: number }[]; impacts: string[]; length: number; calm: string; still: boolean; broll: boolean }[],
-    motion: string) =>
-    request<{ scenes: { impacts: number[]; cuts: number[] }[] }>("/api/pacing", { method: "POST", json: { scenes, motion } }),
+    motion: string, music = "") =>
+    request<{ scenes: { impacts: number[]; cuts: number[] }[] }>("/api/pacing", { method: "POST", json: { scenes, motion, music } }),
   /** A few seconds of a scene's photo with its camera move and effects, made by the render's own effects code. */
   previewSceneShot: (body: { media: string; motion: Motion | ""; effects: Effect[]; look?: string; first?: boolean; hit_style?: string }) =>
     request<MediaInfo>("/api/scene/preview-shot", { method: "POST", json: body, timeout: 300_000 }),

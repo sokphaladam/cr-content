@@ -1,0 +1,976 @@
+diff --git a/README.md b/README.md
+index c6c8368..0193570 100644
+--- a/README.md
++++ b/README.md
+@@ -170,6 +170,24 @@ keywords (drawn green in the captions) and **Delete** removes them from the narr
+ Pauses of 0.3 s or more show as chips: click one to cut it to 0.12 s, or **Speech cleanup** cuts them all.
+ Cuts belong to the voiceover they were made on, so editing a scene's narration or changing voice or speed drops them.
+ 
++**Editing habits built in** (no setting to turn on; the transcript, the live preview and the render all follow them):
++- *Cut the dead air*: until you edit a scene's pauses, the silence a TTS line opens and ends on is trimmed and any
++  pause over 0.42 s inside a line is shortened to a 0.28 s breath (`voiceover.auto_cuts`, found with FFmpeg's
++  silencedetect; a cut never takes a word). **Restore pauses** keeps every pause as recorded;
++  `CRCONTENT_AUTO_TIGHTEN=0` turns it off everywhere.
++- *Vary the rhythm*: the silence after each line follows what it says (`pacing.scene_pad`): 0.12 s out of the hook,
++  0.2 s through the build, 0.5 s after a question, a number or a reveal ("actually", "turns out", "that's why") so it
++  lands, 0.25 s after the last line.
++- *Cut on the beat*: the re-framing cuts inside a scene move onto the background track's beats when one is within
++  0.22 s, never onto a hit or within 0.6 s of another cut (`pacing.snap_to_beats`). The beat comes from librosa with
++  the AI add-on, otherwise from a built-in tempo estimate (`beats.track_beats`, cached in `cache/beats/`); a track with
++  no clear pulse leaves the cuts where they were. The preview snaps to a chosen track; a random one is picked at
++  render time, so its cuts snap there.
++- *Pre-render checks* (`quality_preview.editing_checks`): an opening that greets or introduces instead of hooking
++  ("Hey guys", "In this video", "សួស្តី"), scene lengths so even they feel like a metronome, heavy effects (glitch or
++  shockwave hits, glitch/flash/blur cuts) on more than a third of the scenes or three different hit looks, and small
++  captions. All advice; thresholds are in `quality_rules.json` like the others.
++
+ **Live preview** (play button under the phone in the Preview pane) plays the whole draft before rendering: the
+ voiceover, each scene's footage (for automatic scenes, the same stock clips the render will pick, fetched by
+ `/api/footage/auto`), the headline and word-by-word captions drawn like the render's. Drag the bar to scrub; clicking a
+diff --git a/crcontent/beats.py b/crcontent/beats.py
+index e1ab896..24c26ea 100644
+--- a/crcontent/beats.py
++++ b/crcontent/beats.py
+@@ -79,3 +79,144 @@ def plan_shots(song: SongScript, spans: list[tuple[float, float]], beats: list[f
+         section = next((i for i, (s, e) in enumerate(spans) if s <= mid < e), len(spans) - 1)
+         shots.append(Shot(section, a / FPS, b / FPS))
+     return shots
++
++
++# ---------- a background track's beat, for Shorts (pacing.snap_to_beats) ----------
++# The re-framing cuts inside a scene land on the music's beats, so the edit feels cut to the track. librosa (the AI
++# add-on) when it's installed; otherwise a small onset-envelope tempo estimate in plain Python (the installed app
++# doesn't bundle librosa or numpy). A track with no clear pulse (ambient pads) gets no beats, and nothing snaps.
++BEAT_HOP = 0.01          # seconds per onset frame (plain-Python estimate)
++BEAT_RATE = 8000         # samples a second it decodes at
++BEAT_SECONDS = 180       # of the track analysed (a Short loops a track this long at most a few times)
++BPM_RANGE = (70, 180)
++MIN_PULSE = 1.35         # the tempo's autocorrelation over the average: weaker = no clear beat
++BEATS_VERSION = 1
++
++
++def _decode(path, seconds: float = BEAT_SECONDS):
++    import subprocess
++    from array import array
++
++    raw = subprocess.run(["ffmpeg", "-v", "error", "-t", str(seconds), "-i", str(path), "-ac", "1", "-ar",
++                          str(BEAT_RATE), "-f", "s16le", "-"], stdin=subprocess.DEVNULL, capture_output=True,
++                         check=True).stdout
++    return array("h", raw[: len(raw) // 2 * 2])
++
++
++def estimate_beats(samples, rate: int = BEAT_RATE) -> list[float]:
++    """Beat times (seconds) from mono 16-bit samples: an onset envelope (rises in loudness), its strongest repeat
++    between BPM_RANGE as the tempo, and the grid offset that lands on the most onsets. [] without a clear pulse."""
++    import math
++    from operator import mul
++
++    hop = max(int(rate * BEAT_HOP), 1)
++    energy = [math.log10(1 + sum(map(mul, chunk, chunk)) / hop)
++              for chunk in (samples[k:k + hop] for k in range(0, len(samples) - hop + 1, hop))]
++    onset = [max(b - a, 0.0) for a, b in zip(energy, energy[1:])]
++    if len(onset) < 4 / BEAT_HOP or not any(onset):
++        return []
++    lo, hi = round(60 / BPM_RANGE[1] / BEAT_HOP), round(60 / BPM_RANGE[0] / BEAT_HOP)
++    acf = {lag: sum(map(mul, onset[lag:], onset[:-lag])) / (len(onset) - lag) for lag in range(lo, hi + 1)}
++    mean = sum(acf.values()) / len(acf)
++    # prefer tempos near 120 bpm (a lag and its double both repeat; the musical one is usually the quicker)
++    weight = lambda lag: math.exp(-0.5 * (math.log2(60 / (lag * BEAT_HOP) / 120) / 0.9) ** 2)  # noqa: E731
++    lag = max(acf, key=lambda k: acf[k] * weight(k))
++    if mean <= 0 or acf[lag] / mean < MIN_PULSE:
++        return []
++    # a fractional period (parabola through the peak and its neighbours) keeps a long grid from drifting
++    period = float(lag)
++    if lo < lag < hi:
++        a, b, c = acf[lag - 1], acf[lag], acf[lag + 1]
++        if a - 2 * b + c < 0:
++            period += 0.5 * (a - c) / (a - 2 * b + c)
++    phase = max(range(lag), key=lambda p: sum(onset[round(p + n * period)]
++                                                for n in range(int((len(onset) - 1 - p) / period) + 1)))
++    # refine: each beat's strongest onset within a few frames of the grid, and a straight line fitted through them
++    count = int((len(onset) - 1 - phase) / period) + 1
++    found = []
++    for n in range(count):
++        guess = round(phase + n * period)
++        window = range(max(guess - 3, 0), min(guess + 4, len(onset)))
++        best = max(window, key=lambda k: onset[k])
++        if onset[best] > 0:
++            found.append((n, best))
++    if len(found) >= 4:
++        mn = sum(n for n, _ in found) / len(found)
++        mk = sum(k for _, k in found) / len(found)
++        var = sum((n - mn) ** 2 for n, _ in found)
++        if var > 0:
++            slope = sum((n - mn) * (k - mk) for n, k in found) / var
++            if abs(slope - period) < 0.1 * period:
++                period, phase = slope, mk - slope * mn
++    while phase - period >= 0:
++        phase -= period
++    while phase < 0:
++        phase += period
++    count = int((len(onset) - 1 - phase) / period) + 1
++    return [round((phase + n * period + 1) * BEAT_HOP, 3) for n in range(count)]  # +1: onset[k] is frame k+1's rise
++
++
++def track_beats(path, log=print) -> tuple[list[float], float]:
++    """(beat times in seconds, the track's length) of a music file, cached by file. ([], 0) when it can't be read."""
++    import hashlib
++    import json
++    from pathlib import Path
++
++    from .config import CACHE_DIR
++    from .render import duration
++
++    path = Path(path)
++    try:
++        st = path.stat()
++    except OSError:
++        return [], 0.0
++    key = hashlib.sha1(f"{path.resolve()}|{st.st_size}|{st.st_mtime}|{BEATS_VERSION}".encode()).hexdigest()[:20]
++    cached = CACHE_DIR / "beats" / f"{key}.json"
++    try:
++        data = json.loads(cached.read_text(encoding="utf-8"))
++        return data["beats"], data["length"]
++    except (OSError, ValueError, KeyError):
++        pass
++    try:
++        length = duration(path)
++        try:
++            import librosa
++
++            y, sr = librosa.load(str(path), sr=22050, mono=True, duration=BEAT_SECONDS)
++            _, found = librosa.beat.beat_track(y=y, sr=sr, units="time")
++            beats, method = [round(float(b), 3) for b in found], "librosa"
++        except ImportError:
++            beats, method = estimate_beats(_decode(path)), "estimate"
++    except Exception as e:
++        log(f"      ! couldn't find the music's beat ({type(e).__name__}); cuts keep their own timing")
++        return [], 0.0
++    if beats:
++        span = min(length, BEAT_SECONDS)
++        beats = [b for b in beats if b < span]
++        # the analysed part repeats only when the whole track was analysed (a longer one loops from its start anyway)
++        length = length if length <= BEAT_SECONDS else 0.0
++    log(f"      music beat ({method}): " + (f"{len(beats)} beats, ~{60 * (len(beats) - 1) / (beats[-1] - beats[0]):.0f} bpm"
++                                           if len(beats) > 1 else "no clear pulse, cuts keep their own timing"))
++    try:
++        cached.parent.mkdir(parents=True, exist_ok=True)
++        cached.write_text(json.dumps({"beats": beats, "length": length}), encoding="utf-8")
++    except OSError:
++        pass
++    return beats, length
++
++
++def beats_between(beats: list[float], length: float, start: float, end: float) -> list[float]:
++    """The beats of a looping track (it restarts every `length` seconds; 0 = it doesn't loop) that fall between
++    `start` and `end` seconds of the video, as seconds from `start`."""
++    if not beats:
++        return []
++    out, k = [], int(start // length) if length > 0 else 0
++    while True:
++        offset = k * length
++        if offset > end or (length <= 0 and k):
++            break
++        out += [round(offset + b - start, 3) for b in beats if start <= offset + b < end]
++        if length <= 0:
++            break
++        k += 1
++    return out
+diff --git a/crcontent/pacing.py b/crcontent/pacing.py
+index c50f2df..865a4dd 100644
+--- a/crcontent/pacing.py
++++ b/crcontent/pacing.py
+@@ -38,6 +38,33 @@ SOUND_GAP = 3.0  # hits with a sound effect are at least this far apart (the res
+ MAX_SOUNDS = 4
+ 
+ 
++# Rhythm between scenes: the silence after each line (config.SCENE_PAD_SEC was one fixed 0.25 s). Fast out of the
++# hook and through the build, a beat longer where a point has to land: a question hanging, a number, a reveal.
++# lib/pacing.ts scenePad mirrors this for the live preview.
++PAD_HOOK = 0.12   # out of the opening line: keep the momentum
++PAD_FLOW = 0.2    # an ordinary line
++PAD_LAND = 0.5    # after a question, a number or a reveal: let it land
++PAD_END = 0.25    # the last line (a loop or the end card follows)
++QUESTION = re.compile(r"[?？]['\"”’)]*\s*$")
++NUMBER = re.compile(r"[0-9០-៩]")
++REVEAL = re.compile(r"\b(actually|turns out|in fact|the (real )?reason|that'?s why|the truth|secret|here'?s the "
++                    r"(thing|twist|catch)|no one knows|nobody knows|which means|it'?s not)\b", re.I)
++
++
++def scene_pad(narration: str, index: int, count: int) -> float:
++    """Seconds of silence after scene `index` (of `count`) before the next one starts."""
++    text = narration.strip()
++    if not text:
++        return 0.0  # a silent beat has its own length
++    if index >= count - 1:
++        return PAD_END
++    if index == 0:
++        return PAD_HOOK
++    if QUESTION.search(text) or NUMBER.search(text) or REVEAL.search(text):
++        return PAD_LAND
++    return PAD_FLOW
++
++
+ def _edge(text: str) -> str:
+     """voiceover.keyword() without the lowercasing: punctuation and symbols off the ends, Khmer vowel signs kept."""
+     edge = lambda c: unicodedata.category(c)[0] in "PSZ"
+@@ -128,6 +155,28 @@ def cuts(length: float, hits: list[float], every: float = CUT_EVERY) -> list[flo
+     return out
+ 
+ 
++BEAT_SNAP = 0.22  # a re-framing cut moves onto a music beat this close to it
++MIN_SHOT = 0.6    # ...but never so close to another cut that a framing flashes by
++
++
++def snap_to_beats(cuts: list[float], hits: list[float], beats: list[float], length: float,
++                  window: float = BEAT_SNAP) -> list[float]:
++    """The re-framing `cuts` (seconds into a scene) moved onto the music's `beats` (same clock) when one is within
++    `window`, so the edit lands with the track. A cut stays put when the nearest beat would bring it too close to a hit
++    (CUT_CLEAR: the hit is the change), the scene's ends, or the cut before it (MIN_SHOT). Hits stay on their words."""
++    out: list[float] = []
++    for c in cuts:
++        near = min(beats, key=lambda b: abs(b - c), default=None)
++        t = c
++        if near is not None and abs(near - c) <= window:
++            ok = (CUT_CLEAR <= near <= length - CUT_CLEAR and all(abs(near - h) >= CUT_CLEAR for h in hits)
++                  and (not out or near - out[-1] >= MIN_SHOT))
++            t = round(near, 2) if ok else c
++        if not out or t - out[-1] >= MIN_SHOT:
++            out.append(t)
++    return out
++
++
+ def sound_times(hits: list[float]) -> list[float]:
+     """Of all the video's hits (seconds from its start), the ones that also get a sound effect: the hook's, then
+     others SOUND_GAP apart, MAX_SOUNDS in all (a boom on every word would be noise)."""
+diff --git a/crcontent/pipeline.py b/crcontent/pipeline.py
+index c5169a3..734db3e 100644
+--- a/crcontent/pipeline.py
++++ b/crcontent/pipeline.py
+@@ -2085,18 +2085,27 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
+ 
+     # 2. Voiceover per scene (per-scene audio keeps visuals and narration aligned)
+     log(f"[2/5] Voiceover ({voice})")
+-    timed = []
++    timed, tightened = [], 0
+     for i, scene in enumerate(script.scenes):
+         if not scene.narration.strip():  # silent beat (sound cue): no voice, fixed length
+             timed.append((None, [], scene.seconds or 3.0))
+             continue
+-        # the same cached audio the transcript editor played, with the pauses cut there removed
++        # the same cached audio the transcript editor played, with the pauses cut there removed (or, when nobody
++        # edited them, its dead air and over-long pauses: voiceover.auto_cuts)
+         cached, words = voiceover.scene_voice(scene.narration, voice, rate)
+         mp3 = work / f"voice_{i:02d}.mp3"
+         shutil.copy(cached, mp3)
+-        if scene.cuts and scene.cuts_key == voiceover.voice_key(scene.narration, voice, rate):
+-            mp3, words = voiceover.apply_cuts(mp3, words, scene.cuts, work / f"voice_{i:02d}_cut.wav")
+-        timed.append((mp3, voiceover.with_emoji(scene.narration, words), duration(mp3) + SCENE_PAD_SEC))
++        key = voiceover.voice_key(scene.narration, voice, rate)
++        cuts = voiceover.scene_cuts(scene, cached, words, key)
++        tightened += bool(cuts) and scene.cuts_key != key
++        if cuts:
++            mp3, words = voiceover.apply_cuts(mp3, words, cuts, work / f"voice_{i:02d}_cut.wav")
++        # the breath after the line varies with what it says (pacing.scene_pad): short out of the hook, longer
++        # after a question or a key fact so it lands
++        pad = pacing.scene_pad(scene.narration, i, len(script.scenes))
++        timed.append((mp3, voiceover.with_emoji(scene.narration, words), duration(mp3) + pad))
++    if tightened:
++        log(f"      dead air and long pauses trimmed in {tightened} scene(s) (Restore pauses in the transcript keeps them)")
+ 
+     # 3. Footage (or AI pictures) + scene clips
+     art_style = script.art_style if script.art_style and art_ready(script.art_style, log) else ""
+@@ -2171,6 +2180,12 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
+     second = {i: _existing(scene.media2) or picker.pick(scene.visual_query)
+               for i, scene in enumerate(script.scenes) if scene.layout == "split"}
+     base_fx = fx.default_effects(art_style, music=False) if art_style else ["vignette"]
++    # the background track is picked now (not at the final mix) so the re-framing cuts can land on its beats
++    from . import beats as music_beats, timeline
++
++    track = pick_music(music, script.mood)
++    lanes = timeline.mix(script)
++    grid, loop_len = music_beats.track_beats(track, log) if track and lanes["music_on"] else ([], 0.0)
+     clips, hits, scene_at, cut_sounds = [], [], 0.0, []
+     for i, (scene, (mp3, words, length)) in enumerate(zip(script.scenes, timed)):
+         stretch = [length / b.basis if b.basis > 0 else 1.0 for b in scene.broll]  # planned on an estimate
+@@ -2189,6 +2204,8 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
+         calm = scene.calm in ("auto", "on") or (script.motion == "measured" and scene.calm != "off")
+         impacts = pacing.impacts(words, scene.impacts, length, hook=i == 0, auto=not calm)
+         cuts = pacing.cuts(length, impacts, (pacing.CUT_EVERY if still else 2.6) * (1.8 if calm else 1)) if not broll else []
++        if cuts and grid:  # cut to the music: each re-framing onto a nearby beat
++            cuts = pacing.snap_to_beats(cuts, impacts, music_beats.beats_between(grid, loop_len, scene_at, scene_at + length), length)
+         if scene.hit_style != "none":  # "no hit": no hit sound either
+             hits += [scene_at + t for t in impacts]
+         scene_at += length
+@@ -2235,7 +2252,7 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
+     for family in {style.font, style.headline_font, style.emphasis_font} - {""}:
+         _install_font(profile, work / "fonts", FONTS.get(lang, FONTS["en"]).get(family, ""))
+     # the timeline's graphics clips (M4), laid over the picture at the times the editor shows them
+-    from . import graphic_templates as gt, timeline
++    from . import graphic_templates as gt
+     from .shorts import motion
+ 
+     picture = "joined.mp4"
+@@ -2265,8 +2282,6 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
+     # 5. Final render + post metadata
+     log("[5/5] Final render")
+     final = job / "video.mp4"
+-    track = pick_music(music, script.mood)
+-    lanes = timeline.mix(script)
+     finalize(work, picture, "captions.ass", final, track if lanes["music_on"] else None,
+              music_volume=lanes["music_volume"], voice_gain=lanes["voice_gain"], music_duck=lanes["music_duck"],
+              effects=sfx.impact_track(pacing.sound_times(hits)) + cut_sounds + timeline.sound_events(script, t, log, left_out),
+diff --git a/crcontent/quality_preview.py b/crcontent/quality_preview.py
+index 9d2d1db..2a965f9 100644
+--- a/crcontent/quality_preview.py
++++ b/crcontent/quality_preview.py
+@@ -32,7 +32,16 @@ SHORT_RULES["caption_changes_per_sec"] = 3.5  # faster than this, captions flick
+ # retention heuristics (editorial advice, not platform rules; quality_rules.json can change them)
+ SHORT_RULES |= {"hook_sec": 4.0,       # the first shot held this long before any cut or cutaway
+                 "repeat_overlap": 0.7,  # share of content words two sentences have in common to count as a repeat
+-                "still_run": 3}         # this many still pictures in a row reads as a slideshow
++                "still_run": 3,         # this many still pictures in a row reads as a slideshow
++                "flat_rhythm": 0.15,    # scene lengths varying less than this (spread / mean) feel metronomic
++                "loud_effects": 0.34,   # share of scenes with a heavy hit (glitch, shockwave) or styled cut before it's noise
++                "hit_styles": 3}        # this many different hit looks in one video reads as a demo reel
++# an opening that warms up instead of starting: a greeting, a channel intro, a "today we..." (English and Khmer)
++SLOW_OPEN = re.compile(r"^\W*(hi|hey|hello|welcome|what'?s up|good (morning|evening)|in (this|today'?s) (video|short|episode)|"
++                       r"today,? (we|i)('?re| are| will|'?ll)|before we (start|begin)|don'?t forget to|let'?s get (started|into)|"
++                       r"so,? (today|guys)|សួស្តី|ជំរាបសួរ|ថ្ងៃនេះ(យើង|ខ្ញុំ))(?![a-z])", re.I)
++HEAVY_HITS = {"glitch", "shockwave"}
++HEAVY_CUTS = {"glitch", "flash", "blur"}
+ HEADLINE_H, CAPTION_HALF = 0.11, 0.05  # the headline card's height (2 lines), half a caption's: shares of the height
+ DEFAULT_CAPTION_Y, DEFAULT_HEADLINE_Y = 0.62, 0.13  # styles.CaptionStyle's
+ STOP = set("a an the and or but of to in on at is are was were be it its this that these those for with as by from "
+@@ -275,6 +284,8 @@ def retention_checks(checks: list, scenes: list, lengths: list[float], starts: l
+                           "Swap one for a video clip, or add a moving cutaway in the middle.",
+                           starts[first], starts[i] + lengths[i]), first)
+ 
++    editing_checks(checks, scenes, lengths, starts, cs, rules)
++
+     caption_y = cs.y
+     clash = _collides(caption_y, cs.headline_y)
+     # the safe way out: captions back to their default, or (when that's where the headline was moved) the headline
+@@ -305,6 +316,58 @@ def retention_checks(checks: list, scenes: list, lengths: list[float], starts: l
+                           "A headline earns its place with what the voice doesn't say: a number, a twist, a question."), i)
+ 
+ 
++def editing_checks(checks: list, scenes: list, lengths: list[float], starts: list[float], cs, rules: dict) -> None:
++    """Editing habits that hold attention, from the project alone: open on the strongest line (no greeting or intro),
++    vary the rhythm, keep the effects simple, captions big enough to read on mute. All advice."""
++    # start strong: the first words are the hook, not a hello
++    first = scenes[0].narration.strip() if scenes else ""
++    if first and SLOW_OPEN.search(first):
++        _scene(_check(checks, "pacing.slow_open", "storytelling", "warning", "The video opens with an intro, not the hook",
++                      f"“{first[:60]}”: a greeting or “in this video” spends the first seconds, when viewers decide "
++                      "whether to stay, on nothing.", "medium",
++                      "Open on the most surprising fact, image or question; greet later, or not at all.", 0,
++                      lengths[0] if lengths else 0), 0)
++    elif first:
++        _check(checks, "pacing.slow_open", "storytelling", "pass", "The first line goes straight to the point")
++
++    # vary the rhythm: every scene the same length feels like a metronome
++    voiced = [n for sc, n in zip(scenes, lengths) if sc.narration.strip() and n > 0]
++    if len(voiced) >= 4:
++        mean = sum(voiced) / len(voiced)
++        spread = (sum((n - mean) ** 2 for n in voiced) / len(voiced)) ** 0.5 / mean
++        if spread < rules["flat_rhythm"]:
++            _check(checks, "pacing.rhythm", "storytelling", "warning", f"Every scene runs about {mean:.1f} s",
++                   f"The lengths vary by only {spread:.0%}: an even beat lulls viewers.", "low",
++                   "Make the build-up lines short and quick, and give the key point a longer scene (or mark it calm) "
++                   "so it lands.")
++        else:
++            _check(checks, "pacing.rhythm", "storytelling", "pass", "Scene lengths vary (fast and slow beats)")
++
++    # keep effects simple: heavy hits and styled cuts lose their punch when they're everywhere
++    heavy = [i for i, sc in enumerate(scenes)
++             if sc.hit_style in HEAVY_HITS or (i and getattr(sc, "transition", "") in HEAVY_CUTS)]
++    styles = {sc.hit_style or "punch" for sc in scenes if sc.hit_style != "none"}
++    if len(scenes) >= 3 and len(heavy) / len(scenes) > rules["loud_effects"]:
++        _check(checks, "visual.effects", "visual", "warning",
++               f"Heavy effects on {len(heavy)} of {len(scenes)} scenes",
++               "Glitches, shockwaves and flashy cuts on most scenes read as noise; clean cuts with a few accents "
++               "look more professional.", "low",
++               "Keep the heavy effects for one or two moments (the hook, the reveal) and use plain cuts elsewhere.",
++               starts[heavy[0]] if heavy and starts else None)
++    elif len(styles) >= rules["hit_styles"]:
++        _check(checks, "visual.effects", "visual", "warning", f"{len(styles)} different hit looks in one video",
++               f"{', '.join(sorted(styles))}: switching styles makes the edit feel random.", "info",
++               "Pick one hit look for the video (two at most) so it feels like one edit.")
++    else:
++        _check(checks, "visual.effects", "visual", "pass", "Effects stay consistent and simple")
++
++    # captions people can read on mute in a scrolling feed
++    if getattr(cs, "size", "m") == "s":
++        _check(checks, "captions.size", "captions", "warning", "Captions are set to small",
++               "Most people watch Shorts on mute on a phone: small captions get skipped.", "low",
++               "Use medium or large captions.")
++
++
+ def plan_story_checks(checks: list, plan, scenes: list, starts: list[float], lengths: list[float]) -> None:
+     """The Director Plan's Setup / Tension / Payoff findings (director_plan.story_findings), tied to the editor's
+     scenes by their narration. Rules over the beats the AI Director labelled, so they're marked "inferred"."""
+diff --git a/crcontent/voiceover.py b/crcontent/voiceover.py
+index fec2627..3c85971 100644
+--- a/crcontent/voiceover.py
++++ b/crcontent/voiceover.py
+@@ -1,8 +1,11 @@
+ """Draft voiceovers: each scene's narration is synthesized once, cached by (voice, rate, text) with its word timings,
+-so the transcript editor plays exactly the audio the render uses. Pauses cut in the editor are removed at render time.
++so the transcript editor plays exactly the audio the render uses. Pauses cut in the editor are removed at render time;
++until the creator edits a scene's pauses, its dead air and over-long pauses are cut automatically (auto_cuts).
+ """
+ import hashlib
+ import json
++import os
++import re
+ import subprocess
+ from array import array
+ from pathlib import Path
+@@ -87,7 +90,8 @@ def transcript(text: str, voice: str, rate: str) -> dict:
+             cursor = span[1]
+         out.append({"text": w.text, "start": round(w.start, 3), "end": round(w.end, 3), "at": span,
+                     "caption": shown.text})
+-    return {"key": voice_key(text, voice, rate), "duration": round(duration(mp3), 3), "words": out}
++    return {"key": voice_key(text, voice, rate), "duration": round(duration(mp3), 3), "words": out,
++            "auto_cuts": auto_cuts(mp3, words)}  # used until the creator edits this voiceover's pauses
+ 
+ 
+ def _merged(cuts: list[tuple[float, float]], length: float) -> list[tuple[float, float]]:
+@@ -119,6 +123,91 @@ def apply_cuts(mp3: Path, words: list[Word], cuts: list[tuple[float, float]], ou
+     return out, moved
+ 
+ 
++# Automatic speech tightening ("cut aggressively"): the dead air a TTS file opens and ends on, and pauses inside a line
++# longer than a breath, found in the audio itself. They're the scene's cuts until the creator edits its pauses in the
++# transcript (Scene.cuts_key set), so the editor, the live preview and the render all play the same tightened voice.
++# CRCONTENT_AUTO_TIGHTEN=0 turns it off.
++AUTO_TIGHTEN = os.getenv("CRCONTENT_AUTO_TIGHTEN", "1") != "0"
++SILENCE_DB = -45     # quieter than this counts as silence (TTS speech sits around -20 dB)
++LEAD_KEEP = 0.04     # silence kept before the first word...
++TAIL_KEEP = 0.06     # ...and after the last (the scene's breath, pacing.scene_pad, follows it)
++MAX_PAUSE = 0.42     # a pause inside the line longer than this...
++PAUSE_KEEP = 0.28    # ...is shortened to this: a breath, not a gap
++MIN_CUT = 0.03       # shorter stretches aren't worth a cut
++EDGE = 0.12          # silence this close to the file's start or end counts as at it
++MOSTLY_SILENT = 0.7  # a file this silent is a quiet recording, not dead air: nothing is cut
++AUTO_VERSION = 2     # bump when the rules change: cached results are worked out again
++
++
++def silences(audio: Path, length: float, db: float = SILENCE_DB) -> list[tuple[float, float]]:
++    """Stretches (seconds) quieter than `db` for at least 50 ms, from FFmpeg's silencedetect."""
++    out = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", str(audio), "-af",
++                          f"silencedetect=n={db}dB:d=0.05", "-f", "null", "-"],
++                         stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
++    spans, start = [], None
++    for line in out.stderr.splitlines():
++        if (m := re.search(r"silence_start: (-?[\d.]+)", line)):
++            start = max(float(m.group(1)), 0.0)
++        elif (m := re.search(r"silence_end: ([\d.]+)", line)) and start is not None:
++            spans.append((start, min(float(m.group(1)), length)))
++            start = None
++    if start is not None:  # silent to the end: no silence_end line
++        spans.append((start, length))
++    return spans
++
++
++def tighten_cuts(spans: list[tuple[float, float]], length: float, words: list[Word] = ()) -> list[list[float]]:
++    """The cuts that tighten a voiceover with these silences: the dead air before the first word and after the last
++    down to LEAD_KEEP / TAIL_KEEP, and pauses over MAX_PAUSE down to PAUSE_KEEP. A cut never takes a word with it (one
++    with its middle inside is dropped), and a mostly silent file gets none."""
++    if length <= 0 or sum(b - a for a, b in spans) > MOSTLY_SILENT * length:
++        return []
++    mids = [(w.start + w.end) / 2 for w in words]
++    cuts = []
++    for a, b in spans:
++        if a <= EDGE:                    # opening dead air
++            cut = (0.0, b - LEAD_KEEP)
++        elif b >= length - EDGE:         # the silence the file ends on (an mp3's last frame can read a bit short)
++            cut = (a + TAIL_KEEP, length)
++        elif b - a > MAX_PAUSE:          # a long pause mid-line
++            cut = (a + PAUSE_KEEP / 2, b - PAUSE_KEEP / 2)
++        else:
++            continue
++        if cut[1] - cut[0] >= MIN_CUT and not any(cut[0] <= m < cut[1] for m in mids):
++            cuts.append([round(cut[0], 3), round(cut[1], 3)])
++    return cuts
++
++
++def auto_cuts(mp3: Path, words: list[Word] = ()) -> list[list[float]]:
++    """tighten_cuts() for a cached voiceover, worked out once and kept next to it ([] when AUTO_TIGHTEN is off or
++    FFmpeg can't read it)."""
++    if not AUTO_TIGHTEN:
++        return []
++    cached = mp3.with_suffix(".auto.json")
++    try:
++        data = json.loads(cached.read_text(encoding="utf-8"))
++        if data.get("v") == AUTO_VERSION:
++            return data["cuts"]
++    except (OSError, ValueError, KeyError, AttributeError):
++        pass
++    try:
++        length = duration(mp3)
++        cuts = tighten_cuts(silences(mp3, length), length, words)
++    except (OSError, ValueError, subprocess.SubprocessError):
++        return []
++    try:
++        cached.write_text(json.dumps({"v": AUTO_VERSION, "cuts": cuts}), encoding="utf-8")
++    except OSError:
++        pass  # a read-only folder: worked out again next time
++    return cuts
++
++
++def scene_cuts(scene, mp3: Path, words: list[Word], key: str) -> list:
++    """The stretches of a scene's voiceover the render cuts: the creator's own pause edits when they were made on
++    this voiceover (cuts_key), else the automatic tightening."""
++    return list(scene.cuts) if scene.cuts_key == key else auto_cuts(mp3, words)
++
++
+ PEAKS_PER_SEC = 50
+ 
+ 
+diff --git a/crcontent/web.py b/crcontent/web.py
+index 3d15caf..1141171 100644
+--- a/crcontent/web.py
++++ b/crcontent/web.py
+@@ -3175,6 +3175,7 @@ class PacingScene(BaseModel):
+ class PacingRequest(BaseModel):
+     scenes: list[PacingScene] = Field(default_factory=list, max_length=200)
+     motion: str = ""  # the project's motion style ("measured": every scene calm unless switched off)
++    music: str = ""   # the chosen background track (a file in the music library): cuts land on its beats
+ 
+ 
+ @app.post("/api/pacing")
+@@ -3185,13 +3186,20 @@ def scene_pacing(req: PacingRequest):
+ 
+     from . import pacing
+ 
+-    out = []
++    from . import beats
++
++    track = ASSETS_DIR / "music" / Path(req.music).name if req.music not in ("", "none") else None
++    grid, loop_len = beats.track_beats(track, log=lambda _: None) if track and track.is_file() else ([], 0.0)
++    out, at = [], 0.0
+     for i, s in enumerate(req.scenes):
+         words = [SimpleNamespace(text=str(w.get("text", "")), start=float(w.get("start") or 0)) for w in s.words]
+         calm = s.calm in ("auto", "on") or (req.motion == "measured" and s.calm != "off")
+         impacts = pacing.impacts(words, s.impacts, s.length, hook=i == 0, auto=not calm)
+         cuts = [] if s.broll else pacing.cuts(s.length, impacts, (pacing.CUT_EVERY if s.still else 2.6) * (1.8 if calm else 1))
++        if cuts and grid:  # as the render: onto the track's beats
++            cuts = pacing.snap_to_beats(cuts, impacts, beats.beats_between(grid, loop_len, at, at + s.length), s.length)
+         out.append({"impacts": impacts, "cuts": cuts})
++        at += s.length
+     return {"scenes": out}
+ 
+ 
+diff --git a/frontend/components/LivePreview.tsx b/frontend/components/LivePreview.tsx
+index 7e13b76..9f80e6f 100644
+--- a/frontend/components/LivePreview.tsx
++++ b/frontend/components/LivePreview.tsx
+@@ -244,8 +244,9 @@ export interface FrameEdits {
+ type Pace = { impacts: number[]; cuts: number[] };
+ 
+ /** Each scene's hits and re-framing cuts, asked of the engine (pacing.py, as the render works them out) shortly
+- *  after the words, lengths or calm settings change; by segment index. */
+-function usePacing(segments: Segment[], motion: string): Pace[] {
++ *  after the words, lengths or calm settings change; by segment index. `music`: the chosen track, whose beats the
++ *  cuts land on (a random pick is only known at render time, so its cuts snap there). */
++function usePacing(segments: Segment[], motion: string, music = ""): Pace[] {
+   const [pace, setPace] = useState<Pace[]>([]);
+   const body = segments.map((s) => ({
+     words: (s.voice?.words ?? []).map((w) => ({ text: w.text, start: w.start })),
+@@ -255,11 +256,11 @@ function usePacing(segments: Segment[], motion: string): Pace[] {
+     still: !!s.footage && isImagePath(s.footage),
+     broll: (s.scene.broll ?? []).length > 0,
+   }));
+-  const key = JSON.stringify([body, motion]);
++  const key = JSON.stringify([body, motion, music]);
+   useEffect(() => {
+     let alive = true;
+     const timer = window.setTimeout(() => {
+-      api.pacing(body, motion).then((r) => alive && setPace(r.scenes)).catch(() => {}); // without it: no hits, as before
++      api.pacing(body, motion, music).then((r) => alive && setPace(r.scenes)).catch(() => {}); // without it: no hits, as before
+     }, 600);
+     return () => {
+       alive = false;
+@@ -271,13 +272,14 @@ function usePacing(segments: Segment[], motion: string): Pace[] {
+ }
+ 
+ /** The frame at the playhead, drawn like the render. With `edit`, captions, headline and text can be dragged. */
+-export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; lang: Lang; edit?: FrameEdits }) {
++export function LiveFrame({ timeline, lang, edit, music = "" }: { timeline: DraftTimeline; lang: Lang; edit?: FrameEdits; music?: string }) {
+   const frame = useRef<HTMLDivElement>(null);
+   const [safe] = useSafeZone();
+   const stills = useGraphicStills(edit?.clips ?? [], lang, { ...DEFAULT_CAPTIONS, ...edit?.captions });
+   const live = useLiveGraphics(edit?.clips ?? [], lang, houseOf({ ...DEFAULT_CAPTIONS, ...edit?.captions }));
+   const { segments, pos, playing } = timeline;
+-  const pace = usePacing(segments, edit?.motion ?? "");
++  const musicOn = !trackOf(edit?.tracks, "music").mute; // a muted music lane: the render mixes no track, so no beats
++  const pace = usePacing(segments, edit?.motion ?? "", musicOn ? music : "");
+   const seg = segments[pos.i] ?? segments[0];
+   const style = { ...DEFAULT_CAPTIONS, ...edit?.captions };
+   if (!seg) return null;
+diff --git a/frontend/components/PreviewPane.tsx b/frontend/components/PreviewPane.tsx
+index 0ba944b..51a9635 100644
+--- a/frontend/components/PreviewPane.tsx
++++ b/frontend/components/PreviewPane.tsx
+@@ -927,7 +927,7 @@ export function PreviewPane({
+   ) : showSong && detail ? (
+     <SongPlayer detail={detail} />
+   ) : scene && live?.timeline.active ? (
+-    <LiveFrame timeline={live.timeline} lang={lang} edit={live.edit} />
++    <LiveFrame timeline={live.timeline} lang={lang} edit={live.edit} music={live.music} />
+   ) : scene ? (
+     <ScenePreview scene={scene} index={sceneIndex} total={sceneCount} lang={lang} />
+   ) : (
+diff --git a/frontend/components/Transcript.tsx b/frontend/components/Transcript.tsx
+index 98259a8..efc0e22 100644
+--- a/frontend/components/Transcript.tsx
++++ b/frontend/components/Transcript.tsx
+@@ -156,7 +156,11 @@ export function Transcript({
+   }
+ 
+   const anyCuts = segments.some((s) => s.cuts.length);
+-  const restore = () => setDraft((d) => ({ ...d, scenes: d.scenes.map((s) => ({ ...s, cuts: [], cuts_key: "" })) }));
++  // every pause back, the automatic tightening included: an empty edit on each voiceover (cuts_key set) keeps it off
++  const restore = () => {
++    const keys = new Map(segments.filter((s) => s.voice).map((s) => [s.scene.uid, s.voice!.key]));
++    setDraft((d) => ({ ...d, scenes: d.scenes.map((s) => ({ ...s, cuts: [], cuts_key: keys.get(s.uid) ?? "" })) }));
++  };
+ 
+   function select(seg: Segment, j: number, extend: boolean) {
+     setSelection(
+diff --git a/frontend/lib/api.ts b/frontend/lib/api.ts
+index 627b8a1..fab9dbe 100644
+--- a/frontend/lib/api.ts
++++ b/frontend/lib/api.ts
+@@ -393,6 +393,7 @@ export interface SceneVoice {
+   key: string; // the cached audio, at voiceoverUrl(key)
+   duration: number;
+   words: VoiceWord[];
++  auto_cuts?: [number, number][]; // dead air and over-long pauses, cut until the creator edits its pauses (missing on an older engine)
+ }
+ 
+ /** A word as Scene.keywords stores it (same as crcontent/voiceover.py keyword()). */
+@@ -1939,8 +1940,8 @@ export const api = {
+     request<{ plan: SongArtPlan }>(`/api/videos/${encodeURIComponent(name)}/art-plan`, { method: "PUT", json: body }),
+   /** Each scene's hits and re-framing cuts (seconds into it), worked out as the render does (pacing.py). */
+   pacing: (scenes: { words: { text: string; start: number }[]; impacts: string[]; length: number; calm: string; still: boolean; broll: boolean }[],
+-    motion: string) =>
+-    request<{ scenes: { impacts: number[]; cuts: number[] }[] }>("/api/pacing", { method: "POST", json: { scenes, motion } }),
++    motion: string, music = "") =>
++    request<{ scenes: { impacts: number[]; cuts: number[] }[] }>("/api/pacing", { method: "POST", json: { scenes, motion, music } }),
+   /** A few seconds of a scene's photo with its camera move and effects, made by the render's own effects code. */
+   previewSceneShot: (body: { media: string; motion: Motion | ""; effects: Effect[]; look?: string; first?: boolean; hit_style?: string }) =>
+     request<MediaInfo>("/api/scene/preview-shot", { method: "POST", json: body, timeout: 300_000 }),
+diff --git a/frontend/lib/pacing.test.ts b/frontend/lib/pacing.test.ts
+index 6a478f3..4397f07 100644
+--- a/frontend/lib/pacing.test.ts
++++ b/frontend/lib/pacing.test.ts
+@@ -1,7 +1,7 @@
+ // node --test: the preview's camera, mirroring crcontent/fx.py render_shot
+ import assert from "node:assert/strict";
+ import { test } from "node:test";
+-import { shotAt } from "./pacing.ts";
++import { PAD, scenePad, shotAt } from "./pacing.ts";
+ 
+ test("a hit punches in with a flash and is gone in under half a second", () => {
+   const on = shotAt(0.6, 5, "", [0.6], []);
+@@ -36,3 +36,14 @@ test("hit styles change only how a hit looks", () => {
+   assert.ok(shotAt(0.65, 5, "", [0.6], [], "shockwave").ring > 0.12 && shotAt(0.65, 5, "", [0.6], [], "soft").ring === 0);
+   assert.deepEqual(shotAt(0.6, 5, "", [0.6], [], "punch"), shotAt(0.6, 5, "", [0.6], [], "")); // "" = punch, as before
+ });
++
++test("the breath after a line matches the engine's pacing.scene_pad", () => {
++  assert.equal(scenePad("Your cat is lying to you.", 0, 6), PAD.hook);
++  assert.equal(scenePad("It hunts at night.", 2, 6), PAD.flow);
++  assert.equal(scenePad("Why would it do that?", 2, 6), PAD.land);
++  assert.equal(scenePad("It sleeps 16 hours a day.", 2, 6), PAD.land);
++  assert.equal(scenePad("It actually sees in ultraviolet.", 2, 6), PAD.land);
++  assert.equal(scenePad("វាដេក ១៦ ម៉ោង។", 2, 6), PAD.land);
++  assert.equal(scenePad("And that's the loop.", 5, 6), PAD.end);
++  assert.equal(scenePad("  ", 2, 6), 0);
++});
+diff --git a/frontend/lib/pacing.ts b/frontend/lib/pacing.ts
+index 134fcfe..762ae23 100644
+--- a/frontend/lib/pacing.ts
++++ b/frontend/lib/pacing.ts
+@@ -87,3 +87,19 @@ export function shotAt(t: number, length: number, motion: string, impacts: numbe
+ 
+ /** CSS for a picture filling the frame (object-cover), seen through that camera. */
+ export const shotTransform = (s: Shot) => `scale(${s.zoom}) translate(${-s.x * 50}%, ${-s.y * 50}%)`;
++
++/** crcontent/pacing.py scene_pad: the silence after a scene's line, so the edit breathes unevenly like a person's.
++ *  Fast out of the hook, a beat longer after a question, a number or a reveal so it lands. Same numbers as the engine. */
++export const PAD = { hook: 0.12, flow: 0.2, land: 0.5, end: 0.25 };
++const QUESTION = /[?？]['"”’)]*\s*$/;
++const NUMBER = /[0-9០-៩]/;
++const REVEAL = /\b(actually|turns out|in fact|the (real )?reason|that'?s why|the truth|secret|here'?s the (thing|twist|catch)|no one knows|nobody knows|which means|it'?s not)\b/i;
++
++/** Seconds of silence after scene `index` (among the `count` scenes the render keeps). */
++export function scenePad(narration: string, index: number, count: number): number {
++  const text = narration.trim();
++  if (!text) return 0;
++  if (index >= count - 1) return PAD.end;
++  if (index === 0) return PAD.hook;
++  return QUESTION.test(text) || NUMBER.test(text) || REVEAL.test(text) ? PAD.land : PAD.flow;
++}
+diff --git a/frontend/lib/timelinePlayer.ts b/frontend/lib/timelinePlayer.ts
+index 50785cb..0750f18 100644
+--- a/frontend/lib/timelinePlayer.ts
++++ b/frontend/lib/timelinePlayer.ts
+@@ -4,6 +4,7 @@ export interface PlayerSegment {
+   key: string | null;
+   duration: number; // of the voiceover file
+   cuts: [number, number][];
++  pad?: number; // seconds of silence after its voiceover (pacing.scene_pad); else the player's default
+ }
+ 
+ /**
+@@ -110,7 +111,7 @@ export class TimelinePlayer {
+         this.since = performance.now();
+       }
+     } else if (this.mode === "pad") {
+-      if (performance.now() - this.since >= this.pad * 1000) this.startAt(this.i + 1, 0);
++      if (performance.now() - this.since >= (seg.pad ?? this.pad) * 1000) this.startAt(this.i + 1, 0);
+     } else if (this.mode === "silent") {
+       const t = (performance.now() - this.since) / 1000;
+       this.onPos(this.i, Math.min(t, seg.length));
+diff --git a/frontend/lib/useDraftTimeline.ts b/frontend/lib/useDraftTimeline.ts
+index 7068e84..5286172 100644
+--- a/frontend/lib/useDraftTimeline.ts
++++ b/frontend/lib/useDraftTimeline.ts
+@@ -3,6 +3,7 @@
+ import { useCallback, useEffect, useMemo, useState } from "react";
+ import type { DraftScene } from "@/components/SceneCard";
+ import { api, type SceneVoice } from "./api";
++import { scenePad } from "./pacing";
+ import { TimelinePlayer } from "./timelinePlayer";
+ 
+ /** A scene's voiceover and what it was made from (it's stale once the narration, voice or speed changes). */
+@@ -15,7 +16,8 @@ export interface Segment {
+   start: number; // seconds into the video
+   length: number; // 0 = not in the video (no voiceover yet, or nothing to say)
+   voice: Voiced | null;
+-  cuts: [number, number][]; // seconds of `voice` that the render cuts out
++  cuts: [number, number][]; // seconds of `voice` that the render cuts out (the creator's, else the automatic tightening)
++  pad: number; // seconds of silence after the voiceover (pacing.ts scenePad, as the render)
+   footage: string | null; // the scene's own media, else the clip the render picks automatically (null = none found)
+   footage2: string | null; // split layout: the clip below, chosen or picked automatically
+ }
+@@ -151,25 +153,29 @@ export function useDraftTimeline(scenes: DraftScene[] | null, voice: string, rat
+   const segments = useMemo(() => {
+     const out: Segment[] = [];
+     let start = 0;
++    const kept = list.filter(rendered);
+     for (const [index, scene] of list.entries()) {
+       const v = voices[scene.uid];
+       const voiceNow = scene.narration.trim() && v && v.narration === scene.narration && v.sig === sig ? v : null;
+-      const cuts = voiceNow && scene.cuts_key === voiceNow.key ? (scene.cuts ?? []) : [];
+-      const length = scene.narration.trim() ? (voiceNow ? voiceNow.duration - cutBefore(cuts, voiceNow.duration) + pad : 0) : (scene.seconds ?? 0);
++      // the creator's pause edits on this voiceover, else the engine's automatic tightening (voiceover.auto_cuts)
++      const cuts = !voiceNow ? [] : scene.cuts_key === voiceNow.key ? (scene.cuts ?? []) : (voiceNow.auto_cuts ?? []);
++      // the render numbers only the scenes it keeps, so the breath after each line is worked out among those
++      const after = voiceNow ? scenePad(scene.narration, kept.indexOf(scene), kept.length) : 0;
++      const length = scene.narration.trim() ? (voiceNow ? voiceNow.duration - cutBefore(cuts, voiceNow.duration) + after : 0) : (scene.seconds ?? 0);
+       const footage = scene.media || auto.media[scene.uid] || null;
+       const footage2 = scene.layout === "split" ? scene.media2 || auto.media[`${scene.uid}:2`] || null : null;
+-      out.push({ index, scene, start, length, voice: voiceNow, cuts, footage, footage2 });
++      out.push({ index, scene, start, length, voice: voiceNow, cuts, pad: after, footage, footage2 });
+       start += length;
+     }
+     return out;
+-  }, [list, voices, sig, pad, auto]);
++  }, [list, voices, sig, auto]);
+   const total = segments.reduce((sum, s) => sum + s.length, 0);
+   const current = segments[pos.i];
+   const now = current ? current.start + pos.t - cutBefore(current.cuts, pos.t) : 0;
+ 
+   useEffect(() => {
+     player.update(
+-      segments.map((s) => ({ length: s.length, key: s.voice?.key ?? null, duration: s.voice?.duration ?? 0, cuts: s.cuts })),
++      segments.map((s) => ({ length: s.length, key: s.voice?.key ?? null, duration: s.voice?.duration ?? 0, cuts: s.cuts, pad: s.pad })),
+       pad,
+     );
+   }, [player, segments, pad]);
+diff --git a/tests/test_editing_pace.py b/tests/test_editing_pace.py
+new file mode 100644
+index 0000000..b1e64d6
+--- /dev/null
++++ b/tests/test_editing_pace.py
+@@ -0,0 +1,175 @@
++"""Editing habits built into the Shorts render: dead air trimmed automatically, a varied rhythm between scenes,
++re-framing cuts on the music's beat, and the pre-render checks that flag a slow open, a flat rhythm and effect
++overload."""
++import subprocess
++from types import SimpleNamespace
++
++import pytest
++
++from crcontent import beats, pacing, voiceover
++from crcontent.quality_preview import SHORT_RULES, editing_checks
++from crcontent.script import Scene
++from crcontent.styles import CaptionStyle
++from crcontent.tts import Word
++
++
++def _tone(path, parts):
++    """A WAV of tone (seconds > 0) and silence (seconds < 0) pieces."""
++    inputs, labels = [], []
++    for k, sec in enumerate(parts):
++        src = f"sine=f=440:d={sec}" if sec > 0 else f"anullsrc=r=24000:cl=mono:d={-sec}"
++        inputs += ["-f", "lavfi", "-i", src]
++        labels.append(f"[{k}:a]aformat=sample_rates=24000:channel_layouts=mono[a{k}]")
++    chain = ";".join(labels) + ";" + "".join(f"[a{k}]" for k in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1"
++    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", chain, str(path)], check=True)
++    return path
++
++
++# ---------- cut aggressively: dead air ----------
++
++def test_tighten_trims_the_ends_and_shortens_long_pauses_only():
++    spans = [(0.0, 0.3), (1.0, 1.2), (2.0, 2.9), (4.0, 4.5)]  # lead, a breath, a long pause, the tail
++    cuts = voiceover.tighten_cuts(spans, 4.5)
++    assert cuts[0] == [0.0, round(0.3 - voiceover.LEAD_KEEP, 3)]
++    assert [2.14, 2.76] in cuts                      # 0.9 s pause -> 0.28 s
++    assert cuts[-1] == [round(4.0 + voiceover.TAIL_KEEP, 3), 4.5]
++    assert not any(a >= 1.0 and b <= 1.2 for a, b in cuts)  # a 0.2 s breath stays
++
++
++def test_tighten_never_cuts_a_word_and_leaves_a_quiet_recording_alone():
++    word = Word("um", 2.3, 2.6)  # silencedetect called the soft word silence: its middle is inside the cut
++    assert voiceover.tighten_cuts([(2.0, 2.9)], 4.0, [word]) == []
++    assert voiceover.tighten_cuts([(0.0, 3.0)], 4.0) == []  # 75 % "silence": not dead air
++
++
++def test_auto_cuts_read_the_audio_and_are_cached(tmp_path, monkeypatch):
++    monkeypatch.setattr(voiceover, "AUTO_TIGHTEN", True)
++    audio = _tone(tmp_path / "v.wav", [-0.4, 1.0, -0.8, 1.0, -0.5])
++    cuts = voiceover.auto_cuts(audio)
++    assert len(cuts) == 3
++    assert cuts[0][0] == 0 and 0.3 < cuts[0][1] < 0.4
++    kept = 2.2 + 0.4 + 0.8 + 0.5 - sum(b - a for a, b in cuts)
++    assert 2.4 < kept < 2.7                           # the speech plus ~0.4 s of breath in all
++    assert (tmp_path / "v.auto.json").is_file()
++    monkeypatch.setattr(voiceover, "silences", lambda *a, **k: pytest.fail("not read again"))
++    assert voiceover.auto_cuts(audio) == cuts
++
++
++def test_a_scene_uses_its_own_pause_edits_once_made(tmp_path, monkeypatch):
++    monkeypatch.setattr(voiceover, "auto_cuts", lambda mp3, words=(): [[0.0, 0.2]])
++    scene = Scene(narration="Hello there.", visual_query="x")
++    assert voiceover.scene_cuts(scene, tmp_path / "a.mp3", [], "k1") == [[0.0, 0.2]]       # nobody edited: automatic
++    scene.cuts, scene.cuts_key = [], "k1"                                                 # "Restore pauses"
++    assert voiceover.scene_cuts(scene, tmp_path / "a.mp3", [], "k1") == []
++    assert voiceover.scene_cuts(scene, tmp_path / "a.mp3", [], "k2") == [[0.0, 0.2]]      # a new voiceover: automatic again
++
++
++def test_auto_cuts_can_be_switched_off(tmp_path, monkeypatch):
++    monkeypatch.setattr(voiceover, "AUTO_TIGHTEN", False)
++    assert voiceover.auto_cuts(_tone(tmp_path / "v.wav", [-0.4, 1.0, -0.5])) == []
++
++
++# ---------- vary the rhythm ----------
++
++def test_the_breath_after_a_line_follows_what_it_says():
++    pad = lambda text, i=2: pacing.scene_pad(text, i, 6)  # noqa: E731
++    assert pad("Your cat is lying to you.", 0) == pacing.PAD_HOOK
++    assert pad("It hunts at night.") == pacing.PAD_FLOW
++    assert pad("Why would it do that?") == pacing.PAD_LAND
++    assert pad("It sleeps 16 hours a day.") == pacing.PAD_LAND
++    assert pad("It actually sees in ultraviolet.") == pacing.PAD_LAND
++    assert pad("វាដេក ១៦ ម៉ោង។") == pacing.PAD_LAND        # Khmer digits
++    assert pad("And that's the loop.", 5) == pacing.PAD_END
++    assert pad("") == 0.0
++    assert pacing.PAD_HOOK < pacing.PAD_FLOW < pacing.PAD_LAND
++
++
++# ---------- sync to the beat ----------
++
++def test_the_beat_of_a_track_is_found_without_librosa(tmp_path):
++    click = tmp_path / "click.wav"
++    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=100:d=0.05", "-af",
++                    "apad=pad_dur=0.55", str(click)], check=True)  # one click every 0.6 s = 100 bpm
++    track = tmp_path / "track.wav"
++    subprocess.run(["ffmpeg", "-v", "error", "-y", "-stream_loop", "40", "-i", str(click), "-af", "adelay=150|150",
++                    "-t", "20", str(track)], check=True)
++    found = beats.estimate_beats(beats._decode(track))
++    assert len(found) > 25
++    bpm = 60 * (len(found) - 1) / (found[-1] - found[0])
++    assert abs(bpm - 100) < 1.5
++    assert all(min(abs(b - (0.15 + 0.6 * n)) for n in range(40)) < 0.04 for b in found)
++
++
++def test_a_track_without_a_pulse_has_no_beats(tmp_path):
++    noise = tmp_path / "noise.wav"
++    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anoisesrc=d=12:a=0.3", str(noise)], check=True)
++    assert beats.estimate_beats(beats._decode(noise)) == []
++
++
++def test_beats_of_a_looping_track_by_scene():
++    grid = [0.5, 1.5, 2.5, 3.5]  # a 4 s track that loops
++    assert beats.beats_between(grid, 4.0, 3.0, 6.0) == [0.5, 1.5, 2.5]   # 3.5, then 4.5 and 5.5 of the second loop
++    assert beats.beats_between(grid, 0.0, 3.0, 9.0) == [0.5]             # not looping: just the track's own
++    assert beats.beats_between([], 4.0, 0, 9) == []
++
++
++def test_reframing_cuts_land_on_nearby_beats_but_never_on_a_hit():
++    assert pacing.snap_to_beats([1.8, 3.6], [], [1.95, 3.0], 5.0) == [1.95, 3.6]  # 3.0 is too far from 3.6
++    assert pacing.snap_to_beats([1.8], [2.0], [2.0], 5.0) == [1.8]                # the beat is on a hit
++    assert pacing.snap_to_beats([0.5], [], [0.3], 5.0) == [0.5]                   # too close to the scene's start
++    assert pacing.snap_to_beats([1.8, 3.6], [], [], 5.0) == [1.8, 3.6]
++
++
++def test_the_pacing_preview_snaps_to_the_chosen_track(monkeypatch, tmp_path):
++    from fastapi.testclient import TestClient
++
++    from crcontent import web
++
++    music = tmp_path / "music"
++    music.mkdir()
++    (music / "song.mp3").write_bytes(b"x")
++    monkeypatch.setattr(web, "ASSETS_DIR", tmp_path)
++    monkeypatch.setattr(beats, "track_beats", lambda path, log=print: ([1.15, 3.45], 0.0))
++    body = {"scenes": [{"words": [], "length": 2.0, "still": True}, {"words": [], "length": 4.0, "still": True}]}
++    plain = TestClient(web.app).post("/api/pacing", json=body).json()["scenes"]
++    synced = TestClient(web.app).post("/api/pacing", json={**body, "music": "song.mp3"}).json()["scenes"]
++    assert [s["cuts"] for s in plain] == [[], [1.33, 2.67]]
++    assert [s["cuts"] for s in synced] == [[], [1.45, 2.67]]  # scene 2 starts at 2 s: the beat at 3.45
++
++
++# ---------- checks before rendering ----------
++
++def _scenes(*texts, **kw):
++    return [Scene(narration=t, visual_query="x", **kw) for t in texts]
++
++
++def _run(scenes, lengths, cs=CaptionStyle()):
++    checks = []
++    starts = [sum(lengths[:k]) for k in range(len(lengths))]
++    editing_checks(checks, scenes, lengths, starts, cs, SHORT_RULES)
++    return {c["detector"]: c for c in checks}
++
++
++def test_a_greeting_instead_of_a_hook_is_flagged():
++    found = _run(_scenes("Hey guys, welcome back to the channel!", "Cats see in the dark."), [3, 3])
++    assert found["pacing.slow_open"]["status"] == "warning" and found["pacing.slow_open"]["scene"] == 0
++    assert _run(_scenes("Hippos sweat red.", "Here's why."), [3, 3])["pacing.slow_open"]["status"] == "pass"
++
++
++def test_a_metronome_rhythm_and_effect_overload_are_flagged():
++    flat = _run(_scenes("a.", "b.", "c.", "d.", "e."), [3.0, 3.1, 2.9, 3.0, 3.05])
++    assert flat["pacing.rhythm"]["status"] == "warning"
++    varied = _run(_scenes("a.", "b.", "c.", "d.", "e."), [1.5, 4.0, 2.2, 5.5, 2.0])
++    assert varied["pacing.rhythm"]["status"] == "pass"
++    loud = _run(_scenes("a.", "b.", "c.", hit_style="glitch"), [2, 2, 2])
++    assert loud["visual.effects"]["status"] == "warning"
++    mixed = _scenes("a.", "b.", "c.", "d.")
++    for sc, style in zip(mixed, ["punch", "soft", "shake", "flash"]):
++        sc.hit_style = style
++    assert "different hit looks" in _run(mixed, [2, 3, 2, 4])["visual.effects"]["title"]
++    assert _run(_scenes("a.", "b.", "c."), [2, 3, 2])["visual.effects"]["status"] == "pass"
++
++
++def test_small_captions_are_flagged():
++    assert _run(_scenes("a."), [2], CaptionStyle(size="s"))["captions.size"]["status"] == "warning"
++    assert "captions.size" not in _run(_scenes("a."), [2])

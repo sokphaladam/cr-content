@@ -156,7 +156,11 @@ export function Transcript({
   }
 
   const anyCuts = segments.some((s) => s.cuts.length);
-  const restore = () => setDraft((d) => ({ ...d, scenes: d.scenes.map((s) => ({ ...s, cuts: [], cuts_key: "" })) }));
+  // every pause back, the automatic tightening included: an empty edit on each voiceover (cuts_key set) keeps it off
+  const restore = () => {
+    const keys = new Map(segments.filter((s) => s.voice).map((s) => [s.scene.uid, s.voice!.key]));
+    setDraft((d) => ({ ...d, scenes: d.scenes.map((s) => ({ ...s, cuts: [], cuts_key: keys.get(s.uid) ?? "" })) }));
+  };
 
   function select(seg: Segment, j: number, extend: boolean) {
     setSelection(

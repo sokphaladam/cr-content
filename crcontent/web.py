@@ -3175,6 +3175,7 @@ class PacingScene(BaseModel):
 class PacingRequest(BaseModel):
     scenes: list[PacingScene] = Field(default_factory=list, max_length=200)
     motion: str = ""  # the project's motion style ("measured": every scene calm unless switched off)
+    music: str = ""   # the chosen background track (a file in the music library): cuts land on its beats
 
 
 @app.post("/api/pacing")
@@ -3185,13 +3186,20 @@ def scene_pacing(req: PacingRequest):
 
     from . import pacing
 
-    out = []
+    from . import beats
+
+    track = ASSETS_DIR / "music" / Path(req.music).name if req.music not in ("", "none") else None
+    grid, loop_len = beats.track_beats(track, log=lambda _: None) if track and track.is_file() else ([], 0.0)
+    out, at = [], 0.0
     for i, s in enumerate(req.scenes):
         words = [SimpleNamespace(text=str(w.get("text", "")), start=float(w.get("start") or 0)) for w in s.words]
         calm = s.calm in ("auto", "on") or (req.motion == "measured" and s.calm != "off")
         impacts = pacing.impacts(words, s.impacts, s.length, hook=i == 0, auto=not calm)
         cuts = [] if s.broll else pacing.cuts(s.length, impacts, (pacing.CUT_EVERY if s.still else 2.6) * (1.8 if calm else 1))
+        if cuts and grid:  # as the render: onto the track's beats
+            cuts = pacing.snap_to_beats(cuts, impacts, beats.beats_between(grid, loop_len, at, at + s.length), s.length)
         out.append({"impacts": impacts, "cuts": cuts})
+        at += s.length
     return {"scenes": out}
 
 

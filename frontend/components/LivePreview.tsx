@@ -244,8 +244,9 @@ export interface FrameEdits {
 type Pace = { impacts: number[]; cuts: number[] };
 
 /** Each scene's hits and re-framing cuts, asked of the engine (pacing.py, as the render works them out) shortly
- *  after the words, lengths or calm settings change; by segment index. */
-function usePacing(segments: Segment[], motion: string): Pace[] {
+ *  after the words, lengths or calm settings change; by segment index. `music`: the chosen track, whose beats the
+ *  cuts land on (a random pick is only known at render time, so its cuts snap there). */
+function usePacing(segments: Segment[], motion: string, music = ""): Pace[] {
   const [pace, setPace] = useState<Pace[]>([]);
   const body = segments.map((s) => ({
     words: (s.voice?.words ?? []).map((w) => ({ text: w.text, start: w.start })),
@@ -255,11 +256,11 @@ function usePacing(segments: Segment[], motion: string): Pace[] {
     still: !!s.footage && isImagePath(s.footage),
     broll: (s.scene.broll ?? []).length > 0,
   }));
-  const key = JSON.stringify([body, motion]);
+  const key = JSON.stringify([body, motion, music]);
   useEffect(() => {
     let alive = true;
     const timer = window.setTimeout(() => {
-      api.pacing(body, motion).then((r) => alive && setPace(r.scenes)).catch(() => {}); // without it: no hits, as before
+      api.pacing(body, motion, music).then((r) => alive && setPace(r.scenes)).catch(() => {}); // without it: no hits, as before
     }, 600);
     return () => {
       alive = false;
@@ -271,13 +272,14 @@ function usePacing(segments: Segment[], motion: string): Pace[] {
 }
 
 /** The frame at the playhead, drawn like the render. With `edit`, captions, headline and text can be dragged. */
-export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; lang: Lang; edit?: FrameEdits }) {
+export function LiveFrame({ timeline, lang, edit, music = "" }: { timeline: DraftTimeline; lang: Lang; edit?: FrameEdits; music?: string }) {
   const frame = useRef<HTMLDivElement>(null);
   const [safe] = useSafeZone();
   const stills = useGraphicStills(edit?.clips ?? [], lang, { ...DEFAULT_CAPTIONS, ...edit?.captions });
   const live = useLiveGraphics(edit?.clips ?? [], lang, houseOf({ ...DEFAULT_CAPTIONS, ...edit?.captions }));
   const { segments, pos, playing } = timeline;
-  const pace = usePacing(segments, edit?.motion ?? "");
+  const musicOn = !trackOf(edit?.tracks, "music").mute; // a muted music lane: the render mixes no track, so no beats
+  const pace = usePacing(segments, edit?.motion ?? "", musicOn ? music : "");
   const seg = segments[pos.i] ?? segments[0];
   const style = { ...DEFAULT_CAPTIONS, ...edit?.captions };
   if (!seg) return null;

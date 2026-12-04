@@ -32,7 +32,16 @@ SHORT_RULES["caption_changes_per_sec"] = 3.5  # faster than this, captions flick
 # retention heuristics (editorial advice, not platform rules; quality_rules.json can change them)
 SHORT_RULES |= {"hook_sec": 4.0,       # the first shot held this long before any cut or cutaway
                 "repeat_overlap": 0.7,  # share of content words two sentences have in common to count as a repeat
-                "still_run": 3}         # this many still pictures in a row reads as a slideshow
+                "still_run": 3,         # this many still pictures in a row reads as a slideshow
+                "flat_rhythm": 0.15,    # scene lengths varying less than this (spread / mean) feel metronomic
+                "loud_effects": 0.34,   # share of scenes with a heavy hit (glitch, shockwave) or styled cut before it's noise
+                "hit_styles": 3}        # this many different hit looks in one video reads as a demo reel
+# an opening that warms up instead of starting: a greeting, a channel intro, a "today we..." (English and Khmer)
+SLOW_OPEN = re.compile(r"^\W*(hi|hey|hello|welcome|what'?s up|good (morning|evening)|in (this|today'?s) (video|short|episode)|"
+                       r"today,? (we|i)('?re| are| will|'?ll)|before we (start|begin)|don'?t forget to|let'?s get (started|into)|"
+                       r"so,? (today|guys)|សួស្តី|ជំរាបសួរ|ថ្ងៃនេះ(យើង|ខ្ញុំ))(?![a-z])", re.I)
+HEAVY_HITS = {"glitch", "shockwave"}
+HEAVY_CUTS = {"glitch", "flash", "blur"}
 HEADLINE_H, CAPTION_HALF = 0.11, 0.05  # the headline card's height (2 lines), half a caption's: shares of the height
 DEFAULT_CAPTION_Y, DEFAULT_HEADLINE_Y = 0.62, 0.13  # styles.CaptionStyle's
 STOP = set("a an the and or but of to in on at is are was were be it its this that these those for with as by from "
@@ -275,6 +284,8 @@ def retention_checks(checks: list, scenes: list, lengths: list[float], starts: l
                           "Swap one for a video clip, or add a moving cutaway in the middle.",
                           starts[first], starts[i] + lengths[i]), first)
 
+    editing_checks(checks, scenes, lengths, starts, cs, rules)
+
     caption_y = cs.y
     clash = _collides(caption_y, cs.headline_y)
     # the safe way out: captions back to their default, or (when that's where the headline was moved) the headline
@@ -303,6 +314,58 @@ def retention_checks(checks: list, scenes: list, lengths: list[float], starts: l
                           f"Scene {i + 1}: the headline only repeats the narration",
                           f"“{head[:40]}” is said word for word.", "info",
                           "A headline earns its place with what the voice doesn't say: a number, a twist, a question."), i)
+
+
+def editing_checks(checks: list, scenes: list, lengths: list[float], starts: list[float], cs, rules: dict) -> None:
+    """Editing habits that hold attention, from the project alone: open on the strongest line (no greeting or intro),
+    vary the rhythm, keep the effects simple, captions big enough to read on mute. All advice."""
+    # start strong: the first words are the hook, not a hello
+    first = scenes[0].narration.strip() if scenes else ""
+    if first and SLOW_OPEN.search(first):
+        _scene(_check(checks, "pacing.slow_open", "storytelling", "warning", "The video opens with an intro, not the hook",
+                      f"“{first[:60]}”: a greeting or “in this video” spends the first seconds, when viewers decide "
+                      "whether to stay, on nothing.", "medium",
+                      "Open on the most surprising fact, image or question; greet later, or not at all.", 0,
+                      lengths[0] if lengths else 0), 0)
+    elif first:
+        _check(checks, "pacing.slow_open", "storytelling", "pass", "The first line goes straight to the point")
+
+    # vary the rhythm: every scene the same length feels like a metronome
+    voiced = [n for sc, n in zip(scenes, lengths) if sc.narration.strip() and n > 0]
+    if len(voiced) >= 4:
+        mean = sum(voiced) / len(voiced)
+        spread = (sum((n - mean) ** 2 for n in voiced) / len(voiced)) ** 0.5 / mean
+        if spread < rules["flat_rhythm"]:
+            _check(checks, "pacing.rhythm", "storytelling", "warning", f"Every scene runs about {mean:.1f} s",
+                   f"The lengths vary by only {spread:.0%}: an even beat lulls viewers.", "low",
+                   "Make the build-up lines short and quick, and give the key point a longer scene (or mark it calm) "
+                   "so it lands.")
+        else:
+            _check(checks, "pacing.rhythm", "storytelling", "pass", "Scene lengths vary (fast and slow beats)")
+
+    # keep effects simple: heavy hits and styled cuts lose their punch when they're everywhere
+    heavy = [i for i, sc in enumerate(scenes)
+             if sc.hit_style in HEAVY_HITS or (i and getattr(sc, "transition", "") in HEAVY_CUTS)]
+    styles = {sc.hit_style or "punch" for sc in scenes if sc.hit_style != "none"}
+    if len(scenes) >= 3 and len(heavy) / len(scenes) > rules["loud_effects"]:
+        _check(checks, "visual.effects", "visual", "warning",
+               f"Heavy effects on {len(heavy)} of {len(scenes)} scenes",
+               "Glitches, shockwaves and flashy cuts on most scenes read as noise; clean cuts with a few accents "
+               "look more professional.", "low",
+               "Keep the heavy effects for one or two moments (the hook, the reveal) and use plain cuts elsewhere.",
+               starts[heavy[0]] if heavy and starts else None)
+    elif len(styles) >= rules["hit_styles"]:
+        _check(checks, "visual.effects", "visual", "warning", f"{len(styles)} different hit looks in one video",
+               f"{', '.join(sorted(styles))}: switching styles makes the edit feel random.", "info",
+               "Pick one hit look for the video (two at most) so it feels like one edit.")
+    else:
+        _check(checks, "visual.effects", "visual", "pass", "Effects stay consistent and simple")
+
+    # captions people can read on mute in a scrolling feed
+    if getattr(cs, "size", "m") == "s":
+        _check(checks, "captions.size", "captions", "warning", "Captions are set to small",
+               "Most people watch Shorts on mute on a phone: small captions get skipped.", "low",
+               "Use medium or large captions.")
 
 
 def plan_story_checks(checks: list, plan, scenes: list, starts: list[float], lengths: list[float]) -> None:

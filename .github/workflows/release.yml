@@ -104,6 +104,11 @@ jobs:
           if [ -x .venv/Scripts/python.exe ]; then PY=.venv/Scripts/python.exe; else PY=.venv/bin/python; fi
           "$PY" scripts/fetch_ffmpeg.py
 
+      - name: Bundle the Remotion graphics
+        run: |
+          if [ -x .venv/Scripts/python.exe ]; then PY=.venv/Scripts/python.exe; else PY=.venv/bin/python; fi
+          "$PY" scripts/build_remotion.py
+
       - name: Build the installer (and attach it to the release)
         uses: tauri-apps/tauri-action@v0
         env:

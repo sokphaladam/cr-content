@@ -87,3 +87,19 @@ export function shotAt(t: number, length: number, motion: string, impacts: numbe
 
 /** CSS for a picture filling the frame (object-cover), seen through that camera. */
 export const shotTransform = (s: Shot) => `scale(${s.zoom}) translate(${-s.x * 50}%, ${-s.y * 50}%)`;
+
+/** crcontent/pacing.py scene_pad: the silence after a scene's line, so the edit breathes unevenly like a person's.
+ *  Fast out of the hook, a beat longer after a question, a number or a reveal so it lands. Same numbers as the engine. */
+export const PAD = { hook: 0.12, flow: 0.2, land: 0.5, end: 0.25 };
+const QUESTION = /[?？]['"”’)]*\s*$/;
+const NUMBER = /[0-9០-៩]/;
+const REVEAL = /\b(actually|turns out|in fact|the (real )?reason|that'?s why|the truth|secret|here'?s the (thing|twist|catch)|no one knows|nobody knows|which means|it'?s not)\b/i;
+
+/** Seconds of silence after scene `index` (among the `count` scenes the render keeps). */
+export function scenePad(narration: string, index: number, count: number): number {
+  const text = narration.trim();
+  if (!text) return 0;
+  if (index >= count - 1) return PAD.end;
+  if (index === 0) return PAD.hook;
+  return QUESTION.test(text) || NUMBER.test(text) || REVEAL.test(text) ? PAD.land : PAD.flow;
+}
