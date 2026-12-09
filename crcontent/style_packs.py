@@ -138,6 +138,7 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
     taken = [(c.start, c.start + c.duration, c.template) for c in mine]
     if wide:  # a chapter's title card ("#3 SHARK") fills its scene's first seconds
         taken += [(starts[i], starts[i] + c, "card") for i, sc in enumerate(script.scenes) if (c := ed.card_seconds(sc.on_screen_text))]
+        taken += ed.end_screen(sum(lengths))
         end_card = False
     decisions, rows, tagged = [], [], False
 
@@ -188,7 +189,7 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
         elif role == "context" and not tagged and hist and place_name:
             d = g("HistTag", {"title": ed._fit(place_name, 32), "subtitle": ed._fit(period, 48)}, "Places the story: where and when, once.")
             tagged = bool(d)
-        elif role == "context" and not tagged and not hist and name:
+        elif role == "context" and not tagged and not hist and name and not wide:  # long: chapter cards name each one
             d = g("PaperTag", {"title": ed._fit(name, 32), "subtitle": ed._fit(latin, 48)}, "Names the subject once, early.")
             tagged = bool(d)
         elif role in ("evidence", "stakes", "mini_payoff") and (m := ed.NUMBER.search(sc.narration)) and m.group(1).rstrip(".,") not in text:
@@ -200,12 +201,13 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
                     row["skipped"] = "the figure has no source in the plan, so no evidence card"
             else:
                 d = g("PaperFact", fact, f"The number the voice says in this {role.replace('_', ' ')} beat, as evidence on screen.")
-        elif role == "stakes" and text:
+        elif role == "stakes" and text and len(text) <= 28:  # cut shorter it'd read "Its neighbours learn the"
             d = g(look["banner"], {"text": ed._fit(text, 28)}, "What's at stake, in a few words.")
         elif role == "escalation" and b["tension"] < HIGH:
             d = g("PaperMarker", {"label": ed._fit(text or "watch this!", 28)}, "Points at the detail as the tension rises.")
         elif role == "mini_payoff":
-            d = g(look["clue"], {**({"label": "Evidence"} if hist else {}), "text": ed._fit(text or _first_sentence(sc.narration, 60), 60)}, "Answers part of the question, small.")
+            clue_n = 1 + sum(x["clip"]["template"] == look["clue"] for x in decisions)
+            d = g(look["clue"], {"label": "Evidence" if hist else f"Clue {clue_n}", "text": ed._fit(text or _first_sentence(sc.narration, 60), 60)}, "Answers part of the question, small.")
         elif role == "final_payoff" and not (last and end_card and L < POSTER_SEC + 2.5):
             answer = {"answer": ed._fit(text or _first_sentence(sc.narration, 80), 80)}
             if hist:  # never SOLVED on its own: the creator raises it when the research says so
@@ -229,7 +231,9 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
         if last and end_card:
             sec = min(POSTER_SEC, L)
             end = ({"headline": "Discover the Files History Forgot", "tagline": "follow for more", "handle": "", "drawing": drawing}
-                   if hist else {"badge": "Protect our", "headline": "Wildlife"})
+                   if hist else {"badge": "Protect our", "headline": "Wildlife", "footer": "Follow for more",
+                                 # the caption's closing question fills the space under the headline (captions are off)
+                                 "body": ed._fit(qs[-1].strip(), 90) if (qs := QUESTION.findall(script.caption)) else ""})
             p = make(look["end"], s0 + L - sec, sec, end, i,
                      "The end card: the last seconds, captions step aside.")
             if p:

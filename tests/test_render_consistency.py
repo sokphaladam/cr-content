@@ -104,3 +104,30 @@ def test_a_scenes_hit_style_changes_how_its_hits_look():
     assert "1+0.07*" in render._pace_filter(1080, 1920, [0.6], [])  # unchanged without a style
     assert "1+0.04*" in render._pace_filter(1080, 1920, [0.6], [], "soft") and "brightness='0'" in render._pace_filter(1080, 1920, [0.6], [], "soft")
     assert "1+0.0*" in render._pace_filter(1080, 1920, [0.6], [], "none")
+
+
+def test_a_video_clips_punch_ins_zoom_toward_its_subject():
+    """Like face tracking: a 16:9 clip cropped to 9:16 around a subject high in the picture punches in on it."""
+    from crcontent import render
+
+    aim = render._aim((1920, 1080), (1080, 1920), (0.7, 0.25))
+    assert aim == (0.5, 0.25)  # the crop centred it sideways; height isn't cropped, so it stays high
+    assert render._aim((1920, 1080), (1080, 1920), (0.98, 0.5))[0] > 0.8  # at the edge: the crop can't centre it
+    assert "iw*0.500-iw/zoom/2" in render._pace_filter(1080, 1920, [0.6], [])  # no focus: centred, as before
+    assert "ih*0.250-ih/zoom/2" in render._pace_filter(1080, 1920, [0.6], [], "", aim)
+
+
+def test_a_shorts_beat_punches_in_on_its_words_but_a_card_never_does(monkeypatch, tmp_path):
+    from crcontent.shorts import render as shorts_render
+    from crcontent.tts import Word
+
+    seen = {}
+    monkeypatch.setattr(shorts_render, "render_scene", lambda *a, **kw: seen.update(kw))
+    words = [Word("sharks", 0.2, 0.6), Word("strike", 1.5, 1.9), Word("fast", 3.0, 3.3)]
+    photo = tmp_path / "shark.jpg"
+    shorts_render.beat_clip({"file": str(photo), "source": "stock"}, 6.0, tmp_path / "o.mp4", (1080, 1920), "",
+                            words=words, hook=True)
+    assert seen["impacts"] and seen["impacts"][0] <= 2.0 and seen["cuts"]  # the hook hits early; re-framed after
+    shorts_render.beat_clip({"file": str(photo), "source": "card"}, 6.0, tmp_path / "o.mp4", (1080, 1920), "",
+                            words=words, hook=True)
+    assert seen["impacts"] == [] and seen["cuts"] == []

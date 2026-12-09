@@ -28,8 +28,18 @@ def _start(chosen: dict, length: float) -> float:
 
 
 def beat_clip(chosen: dict, length: float, out: Path, size: tuple[int, int], look: str, start: float | None = None,
-              bright: bool = False, push: bool = True) -> None:
-    """`push`: a video clip with no camera move of its own gets a slow push-in (photos always get one)."""
+              bright: bool = False, push: bool = True, words: list[Word] = (), hook: bool = False,
+              enter: tuple[float, float] | None = None, track: bool = True) -> tuple[float, float] | None:
+    """`push`: a video clip with no camera move of its own gets a slow push-in (photos always get one).
+    `words`: the beat's voice (times from its start): punch-ins on its punchy words (one in the hook) and a new
+    framing every few seconds, aimed at the animal (pacing.impacts / pacing.cuts). Cards are never punched.
+    `enter` / `track` / returns: render_scene's eye trace."""
+    from .. import pacing
+
+    impacts = cuts = []
+    if words and chosen.get("source") not in ("card", "placeholder"):
+        impacts = pacing.impacts(words, None, length, hook=hook)
+        cuts = pacing.cuts(length, impacts, 2.6)
     focus = tuple(chosen["focus"]) if chosen.get("focus") else None
     path = Path(chosen["file"])
     start = _start(chosen, length) if start is None else start
@@ -37,8 +47,9 @@ def beat_clip(chosen: dict, length: float, out: Path, size: tuple[int, int], loo
     if push and path.suffix.lower() not in IMAGE_EXTS and chosen.get("source") not in ("card", "placeholder"):
         from . import hook
         push = not hook.has_camera_move(path, start, length * speed)
-    render_scene(path, None, length, out, start=start, size=size, look=look, bright=bright, focus=focus, push=push,
-                 speed=speed, layout=chosen.get("layout", "fill"))
+    return render_scene(path, None, length, out, start=start, size=size, look=look, bright=bright, focus=focus, push=push,
+                 speed=speed, layout=chosen.get("layout", "fill"), impacts=impacts, cuts=cuts, enter=enter,
+                        track=track and chosen.get("source") not in ("card", "placeholder"))
 
 
 def frame_lengths(ends: list[float]) -> list[float]:
@@ -85,17 +96,18 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
         f"captions {choice['caption']}, cuts {choice['transition']}, graphics {','.join(choice['graphics']) or 'none'}")
     lengths = frame_lengths([s.end for s in tl.slots[:-1]] + [tl.total - tail, tl.total])
     tail = lengths.pop()
-    clips = []
+    clips, eye = [], None
     for k, (entry, slot, length) in enumerate(zip(entries, tl.slots, lengths)):
         clip = work / f"beat_{slot.scene:02d}.mp4"
-        beat_clip(entry["chosen"], length, clip, size, editor.for_beat(choice, slot.scene, "look"), bright=k == 0,
-                  push=choice["push"])  # the opening frame is lifted for the feed
+        eye = beat_clip(entry["chosen"], length, clip, size, editor.for_beat(choice, slot.scene, "look"), bright=k == 0,
+                        push=choice["push"], words=voices.get(slot.scene) or [], hook=k == 0,  # opening frame lifted
+                        enter=eye)  # eye trace: this beat opens where the last one left the eye
         clips.append(clip)
     hook = entries[0]["chosen"]
     if hook["source"] not in ("card", "placeholder") and tail > 0:
         clip = work / "loop_tail.mp4"
         beat_clip(hook, tail, clip, size, look, start=loop_tail(hook, tail), bright=True,
-                  push=False)  # ends on the hook's first frame: a push would jump back at the loop
+                  push=False, track=False)  # ends on the hook's first frame: a push or a moving crop would jump at the loop
         clips.append(clip)
     else:  # no hook clip to loop into: the last beat runs to the end
         render_scene(Path(entries[-1]["chosen"]["file"]), None, tail, work / "loop_tail.mp4", size=size, look=look)
@@ -149,7 +161,11 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     log(f"      encoding ({'NVENC' if enc == 'nvenc' else 'x264'}), -14 LUFS, captions burned in")
     final = job / "video.mp4"
     volume = choice["music_volume"] if choice["music_volume"] is not None else float(cfg["music"]["volume"])
-    kw = dict(music=bed, music_volume=volume, fade_out=0.0, progress=progress_reporter(log))
+    from .. import sfx
+
+    # a soft whoosh that lands on each cut between beats (not the loop tail's: that join must stay unnoticed)
+    whooshes = [(sfx.sound("whoosh"), e - sfx.WHOOSH_LEAD, 0.3) for e in ends if e >= sfx.WHOOSH_LEAD]
+    kw = dict(music=bed, music_volume=volume, fade_out=0.0, progress=progress_reporter(log), effects=whooshes)
     try:
         finalize(work, picture, "text.ass", final, encoder=enc, **kw)
     except RuntimeError as e:

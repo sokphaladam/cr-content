@@ -11,6 +11,7 @@ make_storyboard() runs everything up to the storyboard and stops; render_video()
 import json
 import shutil
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -140,7 +141,14 @@ def _write(path: Path, data) -> None:
     """Write JSON whole or not at all (the editor may be reading it at the same moment)."""
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    for attempt in range(40):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:  # Windows: the editor is reading it this moment (it stopped a whole make once)
+            if attempt == 39:
+                raise
+            time.sleep(0.05)
 
 
 def render_video(job: Path, log=print) -> Path:

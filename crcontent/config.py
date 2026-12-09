@@ -71,7 +71,9 @@ LANGS: dict[str, LangProfile] = {
     "km": LangProfile(
         code="km",
         name="Khmer",
-        voices=("km-KH-PisethNeural", "km-KH-SreymomNeural"),
+        # Sami (low, confident) is the Khmer narrator a channel's Gemini voice becomes; it reads Khmer most naturally
+        voices=("km-KH-PisethNeural", "km-KH-SreymomNeural", "km-KH-Sami-Gemini")
+        + tuple(f"km-KH-{v}-Gemini" for v in GEMINI_VOICES if v != "Sami"),
         # Khmer OS comes with Windows; macOS has Khmer Sangam MN instead
         font_file="Khmer Sangam MN.ttf" if sys.platform == "darwin" else "KhmerOSbattambang.ttf",
         font_name="Khmer Sangam MN" if sys.platform == "darwin" else "Khmer OS Battambang",

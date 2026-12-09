@@ -28,6 +28,12 @@ CARD_SEC = 3.3
 CARD = re.compile(r"^#\d{1,3}\s")
 
 
+def end_screen(total: float) -> list[tuple]:
+    """A long video's end screen (longform/package.py) as a taken span: no graphic goes under it."""
+    from .longform.package import END_SECONDS  # lazy: longform imports this module
+    return [(max(total - END_SECONDS, 0.0), total, "end")] if total > 30 else []
+
+
 def card_seconds(on_screen_text: str) -> float:
     return CARD_SEC if CARD.match(on_screen_text.strip()) else 0.0
 
@@ -92,7 +98,7 @@ def script_graphic(spec: str, start: float, seconds: float, scene: int, captions
         return {}
     why = f"Your script asks for this graphic in scene {scene + 1}."
     if kind in ("fact", "number"):
-        m = re.match(r"([\d][\d,.]*)\s*(.*)", value)
+        m = re.match(r"(\d[\d,.]*(?:\s*[–-]\s*\d[\d,.]*)?)\s*(.*)", value)  # a range ("15–20 minutes") stays one number
         props = {"shown": m.group(1)[:16], "unit": m.group(2)[:24]} if m else {"shown": value[:16], "unit": ""}
         return make("Fact", start + 0.2, min(2.5, seconds - 0.2), props, scene, why)
     if kind in ("label", "name", "subject"):
@@ -159,6 +165,8 @@ def propose(script, plan, lengths: list[float], use_ai: bool = False, client=Non
     # a long video's chapter cards are taken; graphics a scene asks for start after its card
     card = [card_seconds(sc.on_screen_text) if wide else 0.0 for sc in script.scenes]
     taken += [(starts[i], starts[i] + c, "card") for i, c in enumerate(card) if c]
+    if wide:
+        taken += end_screen(sum(lengths))
 
     def free(start: float, seconds: float, template: str) -> bool:
         return (not any(a < start + seconds and start < b for a, b, _ in taken)

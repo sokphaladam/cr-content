@@ -67,6 +67,13 @@ export function useSafeZone() {
   return [on, set] as const;
 }
 
+/** Show eye track on the preview: the crop follows the subject as in the render, with a marker on it. */
+export function useEyeTrack() {
+  const on = usePref("shorts-studio.eyetrack", "0") === "1";
+  const set = useCallback((v: boolean) => write("shorts-studio.eyetrack", v ? "1" : "0"), []);
+  return [on, set] as const;
+}
+
 /** A pane width the user can drag, remembered between sessions. Mid-drag (done = false) only the live width changes;
  *  letting go saves it. */
 export function usePaneWidth(name: string, initial: number, min: number, max: number) {

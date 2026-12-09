@@ -1,7 +1,7 @@
 "use client";
 
-import { Pause, Play, RotateCcw, SquareDashed } from "lucide-react";
-import { useSafeZone } from "@/lib/appearance";
+import { Crosshair, Pause, Play, RotateCcw, SquareDashed } from "lucide-react";
+import { useEyeTrack, useSafeZone } from "@/lib/appearance";
 import { LiveGraphic, liveProps, useLiveGraphics } from "./LiveGraphic";
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { API_BASE, api, DEFAULT_CAPTIONS, TRANSITIONS, fileUrl, keyword, type CaptionStyle, type ChannelProfile, type Clip, type Lang, type Look, type Options, type Scene, type TextOverlay, type TrackName, type TrackState } from "@/lib/api";
@@ -72,7 +72,7 @@ function captionAt(seg: Segment, t: number, perGroup: number, hold: boolean) {
 }
 
 /** One clip or photo, kept at `time` seconds in (looped) while the timeline plays or is scrubbed. */
-function Media({ src, time, playing, className = "", zoom = 1, rate = 1 }: { src: string; time: number; playing: boolean; className?: string; zoom?: number; rate?: number }) {
+function Media({ src, time, playing, className = "", zoom = 1, rate = 1, position }: { src: string; time: number; playing: boolean; className?: string; zoom?: number; rate?: number; position?: string }) {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const el = video.current;
@@ -97,20 +97,49 @@ function Media({ src, time, playing, className = "", zoom = 1, rate = 1 }: { src
       playsInline
       preload="auto"
       onLoadedMetadata={(e) => (e.currentTarget.currentTime = time % e.currentTarget.duration)}
+      style={position ? { objectPosition: position } : undefined}
       className={`h-full w-full ${className}`}
     />
   );
 }
 
+type EyePoint = [number, number, number, number, number];
+
+/** Eye track for a fill video clip (render_scene's tracked crop), fetched when `on`; [] while it loads or when off. */
+function useEyePoints(on: boolean, src: string, start: number, length: number, speed: number, landscape: boolean) {
+  const key = on && src && !isImagePath(src) ? `${src}|${start}|${length}|${speed}|${landscape}` : "";
+  const [got, setGot] = useState<{ key: string; points: EyePoint[] }>({ key: "", points: [] });
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    const [w, h] = landscape ? [1920, 1080] : [1080, 1920];
+    api.eyeTrack(src, start, length, speed, w, h).then((r) => live && setGot({ key, points: r.points }), () => live && setGot({ key, points: [] }));
+    return () => { live = false; };
+  }, [key, src, start, length, speed, landscape]);
+  return got.key === key ? got.points : null; // null: still tracking
+}
+
+/** The point at `t` seconds into the shot, in straight lines between samples (like eye_track.expr). */
+function eyeAt(points: EyePoint[], t: number): EyePoint {
+  const k = points.findIndex((p) => p[0] > t);
+  if (k <= 0) return k === 0 ? points[0] : points[points.length - 1];
+  const [a, b] = [points[k - 1], points[k]];
+  const f = (t - a[0]) / (b[0] - a[0]);
+  return a.map((v, i) => v + (b[i] - v) * f) as EyePoint;
+}
+
 /** The scene's footage in its layout: fill (cropped), fit (whole clip over a blurred copy) or split (two clips). */
-function Footage({ seg, offset, playing, look = "", pace, measured = false }: {
-  seg: Segment; offset: number; playing: boolean; look?: Look | ""; pace?: Pace; measured?: boolean;
+function Footage({ seg, offset, playing, look = "", pace, measured = false, eye = false, landscape = false }: {
+  seg: Segment; offset: number; playing: boolean; look?: Look | ""; pace?: Pace; measured?: boolean; eye?: boolean; landscape?: boolean;
 }) {
   const scene = seg.scene;
   const src = seg.footage;
   // the render retimes fill / fit footage only (render_scene's setpts), so a split plays at normal speed
   const rate = scene.layout === "split" ? 1 : scene.speed || 1;
   const time = offset * rate + (scene.media_start ?? 0);
+  const tracked = scene.layout !== "split" && scene.layout !== "fit" && !(scene.broll ?? []).length;
+  const points = useEyePoints(eye && tracked, src ?? "", scene.media_start ?? 0, Math.round(seg.length * 100) / 100, rate, landscape);
+  const at = points?.length ? eyeAt(points, offset) : null;
   // like crcontent/render.py: the opening scene is lifted (it's the frame people see in the feed), the rest darkened
   // a little so white captions stay readable
   // a project's colour grade (a channel look) replaces both, as render_scene's `look` does
@@ -148,8 +177,21 @@ function Footage({ seg, offset, playing, look = "", pace, measured = false }: {
         transform: shotTransform(shot),
         filter: split ? `drop-shadow(${split} 0 0 rgb(255 0 0 / 0.55)) drop-shadow(-${split} 0 0 rgb(0 140 255 / 0.55))` : undefined,
       }}>
-        <Media src={src} time={time} rate={rate} playing={playing} className={`object-cover ${grade}`} />
+        <Media src={src} time={time} rate={rate} playing={playing} className={`object-cover ${grade}`} position={at ? `${at[1]}% ${at[2]}%` : undefined} />
       </div>
+      {eye && tracked && !photo && (
+        at ? (
+          // where the tracker has the subject: the render's crop keeps it here
+          <span aria-hidden="true" className="pointer-events-none absolute size-[9cqw] -translate-x-1/2 -translate-y-1/2 rounded-full border-[0.6cqw] border-caption shadow-[0_0_0_0.4cqw_rgb(0_0_0/0.5)]"
+            style={{ left: `${at[3] * 100}%`, top: `${at[4] * 100}%` }}>
+            <span className="absolute top-1/2 left-1/2 size-[1.6cqw] -translate-x-1/2 -translate-y-1/2 rounded-full bg-caption" />
+          </span>
+        ) : (
+          <span className="pointer-events-none absolute top-2 left-2 rounded bg-black/60 px-1.5 text-[3cqw] text-white">
+            {points ? "Eye track: nothing to follow here" : "Eye track: following the subject…"}
+          </span>
+        )
+      )}
       {photo && shot.ringAlpha > 0.02 && (
         // the shockwave ring racing out from the subject (a little above the middle, as the preview has no depth map)
         <div aria-hidden="true" className="pointer-events-none absolute inset-0" style={{
@@ -283,6 +325,7 @@ function usePacing(segments: Segment[], motion: string): Pace[] {
 export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; lang: Lang; edit?: FrameEdits }) {
   const frame = useRef<HTMLDivElement>(null);
   const [safe] = useSafeZone();
+  const [eye] = useEyeTrack();
   const stills = useGraphicStills(edit?.clips ?? [], lang, { ...DEFAULT_CAPTIONS, ...edit?.captions });
   const live = useLiveGraphics(edit?.clips ?? [], lang, houseOf({ ...DEFAULT_CAPTIONS, ...edit?.captions }), edit?.longPackage?.id);
   const { segments, pos, playing } = timeline;
@@ -322,7 +365,8 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
       <div className="absolute inset-0" style={cutLook}>
       {seg.footage || scene.layout === "split" ? (
         <div className="absolute inset-0" style={edit?.look ? { filter: LOOK_CSS[edit.look] } : undefined}>
-          <Footage seg={seg} offset={offset} playing={playing} look={edit?.look} pace={pace[seg.index]} measured={edit?.motion === "measured"} />
+          <Footage seg={seg} offset={offset} playing={playing} look={edit?.look} pace={pace[seg.index]} measured={edit?.motion === "measured"}
+            eye={!!edit && eye} landscape={!!edit?.landscape} />
         </div>
       ) : (
         <div className="absolute inset-0 bg-[linear-gradient(160deg,#1e3c72,#2a5298_45%,#6a11cb)]">
@@ -468,7 +512,7 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
                   key={j}
                   style={{
                     // a clean look (the mockups): only the spoken word lights up (captions.build_ass)
-                    color: j === caption.spoken && (playing || pos.t >= w.start) ? style.highlight : !clean && keys.has(keyword(w.text)) ? style.keyword : undefined,
+                    color: j === caption.spoken && (playing || pos.t >= w.start) ? style.highlight : keys.has(keyword(w.text)) ? style.keyword : undefined,
                     fontFamily: !clean && style.emphasis_font && keys.has(keyword(w.text)) ? `"${style.emphasis_font}"` : undefined,
                   }}
                 >
@@ -481,7 +525,7 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
         </Draggable>
       )}
       {long && (
-        <LongPackageOverlay pkg={long} segments={segments} seg={seg} offset={offset} now={timeline.now}
+        <LongPackageOverlay pkg={long} segments={segments} seg={seg} offset={offset} now={timeline.now} graphics={lane}
           caption={spoken ? spoken.words.map((w) => w.caption ?? w.text).join(" ") : null} />
       )}
       {edit && safe && !long && <SafeZone />}
@@ -692,6 +736,7 @@ export function LiveControls({ timeline, music, edit }: { timeline: DraftTimelin
   useEffect(() => setVoiceVolume(voiceLevel), [setVoiceVolume, voiceLevel]);
   const { playing, now, total, loading, pending, error } = timeline;
   const [safe, setSafe] = useSafeZone();
+  const [eye, setEye] = useEyeTrack();
   return (
     <div className="grid gap-2">
       <div className="flex items-center gap-2">
@@ -721,6 +766,12 @@ export function LiveControls({ timeline, music, edit }: { timeline: DraftTimelin
           <IconButton label={safe ? "Hide the safe zone" : "Show the safe zone (where the apps draw over the video)"} aria-pressed={safe} onClick={() => setSafe(!safe)}
             className={safe ? "text-caption" : ""}>
             <SquareDashed className="size-4" />
+          </IconButton>
+        )}
+        {edit && (
+          <IconButton label={eye ? "Hide eye track" : "Show eye track (where the render's crop follows the subject)"} aria-pressed={eye} onClick={() => setEye(!eye)}
+            className={eye ? "text-caption" : ""}>
+            <Crosshair className="size-4" />
           </IconButton>
         )}
       </div>

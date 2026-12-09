@@ -34,7 +34,7 @@ LIBRARY = "your library"  # the query a clip from your footage library was found
 MOMENTS = 6             # moments of a clip the check looks at, in a 3 x 2 grid (8.1: an action needs time)
 CHECK_VERSION = 2       # 2: six moments, look-alikes, objects, moment, crop, confidence; older verdicts are redone
 MIN_SHOW = lf.MIN_SHOW  # 5: under it, never used
-TRIES = 3               # candidates downloaded and checked per search before moving on
+TRIES = 3               # candidates downloaded and checked per search before moving on (footage.tries)
 KEEP = 4                # alternatives kept per shot
 MOVING = {"tracking", "aerial", "handheld", "slow_motion"}  # camera moves a still photo can't fake
 SIZES = {"short": (1080, 1920), "long": (1920, 1080)}
@@ -189,6 +189,67 @@ def match_of(shot: Shot, v: dict | None) -> str:
             return "exact"
         return "subject_only" if v["subject"] >= PASS else "weak"
     return "good" if v["subject"] >= PASS else "weak"
+
+
+# ---------- relevance before paying for a check ----------
+# Words that say nothing about what is in a clip. A result's tags/title/page name is matched against the shot's
+# subject and action, so the few candidates downloaded and checked are the ones most likely to be right.
+STOP = {"the", "and", "with", "into", "onto", "from", "its", "his", "her", "their", "this", "that", "for", "off", "out",
+        "over", "under", "near", "very", "close", "shot", "wide", "view", "slow", "motion", "footage", "video", "clip",
+        "stock", "free", "photo", "image", "picture", "background", "nature", "animal", "animals", "wildlife", "beautiful"}
+
+
+def _stem(w: str) -> str:
+    """"catching" / "catches" / "caught"-less simple stem: enough to match "eating" to "eats" and "swimming" to "swim"."""
+    for end in ("ing", "ies", "es", "ed", "s"):
+        if w.endswith(end) and len(w) - len(end) >= 3:
+            w = w[: -len(end)] + ("y" if end == "ies" else "")
+            break
+    if len(w) > 3 and w[-1] == w[-2] and w[-1] not in "aeiouls":  # swimm -> swim
+        w = w[:-1]
+    return w
+
+
+def _terms(*texts: str) -> set[str]:
+    return {_stem(w) for t in texts for w in re.findall(r"[a-z]{3,}", re.sub(r"\(.*?\)", " ", (t or "").lower()))
+            if w not in STOP}
+
+
+def relevance(item: dict, shot: Shot) -> float | None:
+    """How well a search result's own words (Pixabay tags, a Pexels page name, a Commons title) name the shot's
+    subject and action; None when the result carries no words. The subject's head noun ("octopus" of "Common
+    octopus") counts most: a clip tagged as another animal is the commonest wrong pick."""
+    said = _terms(item.get("tags", ""), item.get("title", ""), item.get("description", ""))
+    if not said:
+        return None
+    name = " ".join(re.sub(r"\(.*?\)", " ", shot.subject).split()) or shot.visual_description
+    head = _terms(name.split()[-1]) if name.split() else set()
+    subject = _terms(name, *re.findall(r"\(([A-Z][a-z]+ [a-z]+)\)", shot.subject))
+    if not subject:
+        return None
+    hit = said & subject
+    if not hit:
+        return 0.0  # it says what it is, and it isn't this
+    score = 1.0 + (2.0 if head & said else 0.0) + min(len(hit - head), 2) * 0.5
+    if shot.action:
+        doing = _terms(shot.action, *shot.required_objects[:4]) - subject
+        weight = 2.0 if shot.evidence == "exact_action" else 0.5
+        score += min(len(said & doing), 3) * weight
+    return score
+
+
+def by_relevance(found: list[dict], shot: Shot) -> list[dict]:
+    """Search results reordered so the likeliest right ones are checked first. A result with no words of its own
+    sits between those that name the subject and those that name something else. For a shot that must show an
+    action, videos stay ahead of photos (a photo can't show it). Ties keep the library's own order."""
+    exact = shot.evidence == "exact_action" and bool(shot.action)
+
+    def key(pair):
+        k, m = pair
+        r = relevance(m, shot)
+        return (exact and m.get("kind") == "photo", -(0.9 if r is None else r), k)
+
+    return [m for _, m in sorted(enumerate(found), key=key)]
 
 
 # ---------- technical pre-check (visual intelligence 7) ----------
@@ -522,6 +583,7 @@ def find(plan: DirectorPlan, media: Path | None, cfg: dict, shot_ids: list[str] 
     known = entities(plan) if history else []
     fc = cfg["footage"]
     check = bool(fc.get("check_subject", True)) and bool(os.getenv("GEMINI_API_KEY") or client)
+    tries = max(int(fc.get("tries", TRIES)), 1)  # Settings: candidates checked per search (more: better odds, more cost)
     firsts = {s.scene_id: s.id for s in reversed(out.shots)}
     scene_refs = {s.id: s.references for s in out.scenes}
     nth, count = {}, {}  # a shot's place in its scene: each cut of a beat tries a different script reference first
@@ -588,11 +650,12 @@ def find(plan: DirectorPlan, media: Path | None, cfg: dict, shot_ids: list[str] 
                 found = [m for m in (mine if query is LIBRARY else
                                      lf.search(query, libs, width, shot.duration_seconds or 3, log, portrait, report))
                          if lf.key(m) not in used]
+                found = by_relevance(found, shot)  # tags naming the subject and action are checked first
                 if history:  # the sources' priority beats size: an archive scan of the real thing over sharp stock
                     found.sort(key=lambda m: libs.index(m["source"]) if m["source"] in libs else len(libs))
                 checked, satisfied, pending, trusted = 0, False, [], not check
                 for item in lf.spread(found):
-                    if satisfied or checked >= (TRIES if check else 1):
+                    if satisfied or checked >= (tries if check else 1):
                         pending.append(_footage(item, query))  # an alternative, not downloaded yet
                         continue
                     if not claim(item):

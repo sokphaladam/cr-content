@@ -2,7 +2,23 @@
 import re
 from typing import TYPE_CHECKING
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 from .config import HEIGHT, WIDTH, LangProfile
+
+# the frame a Short's captions are laid out on: 9:16, or 16:9 when its uploads are landscape (pipeline.script_aspect)
+_FRAME: ContextVar[tuple[int, int]] = ContextVar("caption_frame", default=(WIDTH, HEIGHT))
+
+
+@contextmanager
+def frame(size: tuple[int, int]):
+    """build_ass / overlay_lines inside the block lay out on a `size` frame."""
+    token = _FRAME.set(size)
+    try:
+        yield
+    finally:
+        _FRAME.reset(token)
 from .tts import Word
 
 if TYPE_CHECKING:
@@ -115,8 +131,8 @@ def build_ass(scenes: list[tuple], profile: LangProfile, style: "CaptionStyle | 
     hook_ink = ass_color("#141414" if is_light(style.hook_fill) else "#F8FAFC")
     header = f"""[Script Info]
 ScriptType: v4.00+
-PlayResX: {WIDTH}
-PlayResY: {HEIGHT}
+PlayResX: {_FRAME.get()[0]}
+PlayResY: {_FRAME.get()[1]}
 WrapStyle: 0
 ScaledBorderAndShadow: yes
 
@@ -132,12 +148,12 @@ Style: OverlayBox,{style.font or profile.font_name},{profile.font_size},&H00FFFF
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines: list[str] = []
-    cap_y = round(HEIGHT * style.y)
-    head_y = round(HEIGHT * style.headline_y)
+    cap_y = round(_FRAME.get()[1] * style.y)
+    head_y = round(_FRAME.get()[1] * style.headline_y)
     n = style.words or profile.words_per_caption
     base_font = style.font or profile.font_name
-    # a channel's clean look (the approved mockups): only the spoken word lights up; no keyword colour or emphasis
-    # face in the captions (the keyword colour is the headline label's there)
+    # a channel's clean look (the approved mockups): no emphasis face in the captions; keywords keep their colour
+    # (the editor marks and shows them, and they give a muted viewer something to track)
     clean = style.headline_style != "box"
     emph = style.emphasis_font if style.emphasis_font not in ("", base_font) and not clean else ""
     cap_px = round(profile.font_size * {"s": 0.8, "m": 1.0, "l": 1.25}[style.size])  # caption_styles' size
@@ -152,7 +168,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                                   fill=style.hook_fill)
         elif headline:
             lines.append(f"Dialogue: 1,{_ts(scene_start)},{_ts(scene_end)},Headline,,0,0,0,,"
-                         f"{{\\an8\\pos({WIDTH // 2},{head_y})}}{_esc(headline.upper())}")
+                         f"{{\\an8\\pos({_FRAME.get()[0] // 2},{head_y})}}{_esc(headline.upper())}")
 
         groups = [words[i:i + n] for i in range(0, len(words), n)]
         for gi, group in enumerate(groups):
@@ -162,14 +178,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             if style.outline == "soft_box":
                 box, breaks = _soft_box(group, style, profile, cap_px, base_font)
                 lines.append(f"Dialogue: 0,{_ts(scene_start + group[0].start)},{_ts(scene_start + group_end)},Clean,,0,0,0,,"
-                             f"{{\\an5\\pos({WIDTH // 2},{cap_y})\\bord0\\shad0\\1c&H100B08&\\1a&H57&"
+                             f"{{\\an5\\pos({_FRAME.get()[0] // 2},{cap_y})\\bord0\\shad0\\1c&H100B08&\\1a&H57&"
                              f"\\fscx80\\fscy80\\t(0,80,0.7,\\fscx108\\fscy108)\\t(80,130,\\fscx100\\fscy100)\\p1}}{box}")
             for wi, word in enumerate(group):
                 start = scene_start + word.start
                 end = scene_start + (group[wi + 1].start if wi + 1 < len(group) else group_end)
                 parts = []
                 for wj, w in enumerate(group):
-                    color = high if wj == wi else key_c if keyword(w.text) in keywords and not clean else base
+                    color = high if wj == wi else key_c if keyword(w.text) in keywords else base
                     # the word being spoken gets a quick 106% bump as it lights up (the group's first word rides the
                     # group's pop instead); the word after it is set back to 100% so the bump stays on that word
                     scale = (r"\fscx100\fscy100\t(0,60,\fscx106\fscy106)\t(60,160,0.6,\fscx100\fscy100)"
@@ -185,17 +201,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 # each group pops in: 80% -> 108% -> 100% over 130 ms
                 pop = (r"{\fscx80\fscy80\t(0,80,0.7,\fscx108\fscy108)\t(80,130,\fscx100\fscy100)}"
                        if wi == 0 else "")
-                text = f"{{\\pos({WIDTH // 2},{cap_y}){blur}}}{pop}" + "".join(
+                text = f"{{\\pos({_FRAME.get()[0] // 2},{cap_y}){blur}}}{pop}" + "".join(
                     ("\\N" if j in breaks else " " if j else "") + part for j, part in enumerate(parts))
                 lines.append(f"Dialogue: 0,{_ts(start)},{_ts(end)},Caption,,0,0,0,,{text}")
     if scenes and style.headline_style != "box":
         # the clean look's dark fade from a little above the captions to the bottom (0 -> 70%), under the captions
-        top, strips, t1, fade = cap_y - round(HEIGHT * 0.1), 10, _ts(scenes[-1][1]), []
+        top, strips, t1, fade = cap_y - round(_FRAME.get()[1] * 0.1), 10, _ts(scenes[-1][1]), []
         for k in range(strips):
             alpha = 255 - round(0.7 * 255 * (k + 1) / strips)
-            y0, y1 = top + (HEIGHT - top) * k // strips - 2, top + (HEIGHT - top) * (k + 1) // strips
+            y0, y1 = top + (_FRAME.get()[1] - top) * k // strips - 2, top + (_FRAME.get()[1] - top) * (k + 1) // strips
             fade.append(f"Dialogue: 0,{_ts(0)},{t1},Clean,,0,0,0,,{{\\an7\\pos(0,0)\\bord0\\shad0\\blur24\\1c&H0C0805&"
-                        f"\\1a&H{alpha:02X}&\\p1}}m 0 {y0} l {WIDTH} {y0} {WIDTH} {y1} 0 {y1}")
+                        f"\\1a&H{alpha:02X}&\\p1}}m 0 {y0} l {_FRAME.get()[0]} {y0} {_FRAME.get()[0]} {y1} 0 {y1}")
         lines[:0] = fade  # first: drawn under the captions on the same layer
     return header + "\n".join(lines + (extra or [])) + "\n"
 
@@ -229,7 +245,7 @@ def _soft_box(group, style, profile: LangProfile, px: int, family: str) -> tuple
     pad_x, pad_y = round(px * 0.7), round(px * 0.3)
     # the box spans the frame between the clean headline's side margins, so its edges line up with the headline,
     # the subject pill and the source tag (CLEAN_SIDE); the text is centred in it
-    room = WIDTH - 2 * CLEAN_SIDE
+    room = _FRAME.get()[0] - 2 * CLEAN_SIDE
     for n in (1, 2, 3):
         rows = _balance(words, n, width)
         if max(width(r) for r in rows) * 1.04 <= room - 2 * pad_x:  # 1.04: room for the spoken word's 106% bump
@@ -298,7 +314,7 @@ def _clean_headline(text: str, start: float, end: float, top: int, style, profil
     # the same size on the web, so the kicker's big title gets more (matched by eye to the approved mockup)
     px = round(base_px * ((1.95, 1.55) if left_aligned else (1.35, 1.1))[0 if hook else 1])
     small = max(36, round(base_px * 0.72))
-    room = WIDTH - 2 * CLEAN_SIDE - (120 if left_aligned else 0)  # a left one also keeps off the right-side buttons
+    room = _FRAME.get()[0] - 2 * CLEAN_SIDE - (120 if left_aligned else 0)  # a left one also keeps off the right-side buttons
     rows, size = _fit_rows(_esc(title), family, px, profile.code, room)
     # one word in the highlight colour (the approved Wildlife mockup's "ITS BLOOD DISAPPEARS": a keyword, else the
     # longest); the History mockup's centred title has none
@@ -311,7 +327,7 @@ def _clean_headline(text: str, start: float, end: float, top: int, style, profil
     label_rows, small = _fit_label(_esc(label), label_font, small, profile.code, room) if label else ([], small)
     t0, t1 = _ts(start), _ts(end)
     fade = r"\fad(180,0)" if start > 0.05 else ""
-    an, x = (7, CLEAN_SIDE) if left_aligned else (8, WIDTH // 2)
+    an, x = (7, CLEAN_SIDE) if left_aligned else (8, _FRAME.get()[0] // 2)
     label_face = f"\\fn{label_font}\\b1\\fs{small}\\fsp{round(small * LABEL_SPACING)}\\c{ass_color(style.keyword)}\\q2"
     label_text = "\\N".join(label_rows)
     title_tags = (f"\\fn{family}\\b{ass_weight(family)}\\fs{size}\\c{ass_color(style.headline_color)}"
@@ -323,7 +339,7 @@ def _clean_headline(text: str, start: float, end: float, top: int, style, profil
     out.append(f"Dialogue: 3,{t0},{t1},Clean,,0,0,0,,{{\\an{an}\\pos({x},{y}){fade}{title_tags}}}" + "\\N".join(rows))
     y += round(len(rows) * size * 1.08)
     if style.headline_style == "rule":
-        rule_w, gap = round(WIDTH * 0.155), round(small * 0.6)
+        rule_w, gap = round(_FRAME.get()[0] * 0.155), round(small * 0.6)
         out.append(f"Dialogue: 3,{t0},{t1},Clean,,0,0,0,,{{\\an7\\pos({x - rule_w // 2},{y + gap}){fade}\\bord0\\shad0"
                    f"\\1c{ass_color(style.highlight)}\\p1}}m 0 0 l {rule_w} 0 {rule_w} 3 0 3")
         y += 2 * gap
@@ -336,7 +352,7 @@ def _clean_headline(text: str, start: float, end: float, top: int, style, profil
         alpha = 255 - round(0.85 * 255 * (1 - k / strips))
         y0, y1 = round(bottom * k / strips), round(bottom * (k + 1) / strips) + 2
         out.append(f"Dialogue: 1,{t0},{t1},Clean,,0,0,0,,{{\\an7\\pos(0,0){fade}\\bord0\\shad0\\blur24\\1c&H0C0805&"
-                   f"\\1a&H{alpha:02X}&\\p1}}m 0 {y0} l {WIDTH} {y0} {WIDTH} {y1} 0 {y1}")
+                   f"\\1a&H{alpha:02X}&\\p1}}m 0 {y0} l {_FRAME.get()[0]} {y0} {_FRAME.get()[0]} {y1} 0 {y1}")
     return out
 
 
@@ -345,12 +361,14 @@ HOOK_TOP = 130  # the box never starts above this: the platforms' top bar
 
 
 def _hook_events(text: str, start: float, end: float, top: int, family: str, px: int, lang: str,
-                 left: int = HOOK_SIDE, right: int = WIDTH - HOOK_SIDE, fill: str = "#FFFFFF") -> list[str]:
+                 left: int = HOOK_SIDE, right: int | None = None, fill: str = "#FFFFFF") -> list[str]:
     """The hook: dark (light on a dark `fill`) words on one tidy rounded card in `fill` (instead of the ragged per-line boxes BorderStyle 3
     draws), the same padding on every side, at most 2 lines (3 only when even a smaller size can't fit 2), a soft
     shadow under the card. Top edge at `top`; fades in over its first 0.15 s. The card stays between x = `left` and
     `right` (Shorts keep it off the right side's buttons), centred between them."""
     from .styles import ass_color
+
+    right = _FRAME.get()[0] - HOOK_SIDE if right is None else right
 
     words = text.split()
     pad_x, pad_y = round(px * 0.42), round(px * 0.26)
@@ -401,7 +419,7 @@ def overlay_lines(texts: list, scene_start: float, scene_end: float, profile: La
         end = min(start + max(t.duration, 0.1), scene_end)
         if not text or end <= start:
             continue
-        x, y = round(WIDTH * min(max(t.x, 0), 1)), round(HEIGHT * min(max(t.y, 0), 1))
+        x, y = round(_FRAME.get()[0] * min(max(t.x, 0), 1)), round(_FRAME.get()[1] * min(max(t.y, 0), 1))
         fs = round(profile.font_size * OVERLAY_SIZES.get(t.size, OVERLAY_SIZES["m"]))
         color = ass_color(_hex(t.color, "#FFFFFF"))
         lines.append(f"Dialogue: 2,{_ts(start)},{_ts(end)},{'OverlayBox' if t.box else 'Overlay'},,0,0,0,,"

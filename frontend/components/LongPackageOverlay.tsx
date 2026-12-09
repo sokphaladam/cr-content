@@ -1,7 +1,7 @@
 "use client";
 
 import type { CSSProperties, ReactNode } from "react";
-import type { LongPackage } from "@/lib/api";
+import type { Clip, LongPackage } from "@/lib/api";
 import type { Segment } from "@/lib/useDraftTimeline";
 
 /** Sizes as the render draws them on a 1920 x 1080 frame (crcontent/longform/package.py), in container units. */
@@ -43,8 +43,9 @@ const Frame = ({ pkg }: { pkg: LongPackage }) => <div aria-hidden="true" style={
  * chapter label, lower thirds, captions and the end card, placed and timed like the render (package.package_ass).
  * Motion (fades, rises, rules drawing in) plays only in the render.
  */
-export function LongPackageOverlay({ pkg, segments, seg, offset, now, caption }: {
+export function LongPackageOverlay({ pkg, segments, seg, offset, now, caption, graphics = [] }: {
   pkg: LongPackage;
+  graphics?: Clip[]; // the graphics lane: one showing the scene's words replaces its lower third (video.said_by_graphic)
   segments: Segment[];
   seg: Segment;
   offset: number; // seconds into this scene
@@ -150,7 +151,8 @@ export function LongPackageOverlay({ pkg, segments, seg, offset, now, caption }:
   } else if (!rank) {
     const text = seg.scene.on_screen_text.trim();
     const from = Math.max(0.45, seg.start < titleEnd ? titleEnd + 0.3 - seg.start : 0);
-    const lower = text && offset >= from && offset < from + pkg.lower_third_seconds;
+    const said = graphics.some((c) => c.start < seg.start + seg.length && seg.start < c.start + c.duration && Object.values(c.props).map(String).includes(text));
+    const lower = text && !said && offset >= from && offset < from + pkg.lower_third_seconds;
     layer = (
       <div style={box}>
         {chapter && (

@@ -260,7 +260,7 @@ export interface PackBeat {
   phase: "" | "setup" | "tension" | "payoff";
   role: string;
   tension: number;
-  source: "plan" | "guess";
+  source: "plan" | "guess" | "video"; // video: a tutorial pack (marks from the scene's own video)
   gets: string;
   skipped: string;
 }
@@ -268,6 +268,9 @@ export type PackPlan = Omit<EditPlan, "sound_source"> & { beats: PackBeat[] };
 export const STYLE_PACKS = [
   { value: "wildlife_poster", label: "Wildlife Poster", hint: "Torn rips, badge, paper stickers, end card", channel: "wildlife_facts" },
   { value: "history_paper", label: "History Paper", hint: "Case-file page, line drawing, red and gold seals", channel: "hidden_history_files" },
+  // crcontent/tutorial.py: marks what changes in each scene's own video (a click, a menu), not story beats
+  { value: "tutorial_clean", label: "Tutorial Clean", hint: "Screen recording: blue box, zoom, arrow, step pills", channel: "tutorial" },
+  { value: "tutorial_marker", label: "Tutorial Marker", hint: "Screen recording: red marker circle, arrow, sticky notes", channel: "tutorial" },
 ] as const;
 
 /** Looks the local AI scene art can draw in (crcontent/imagegen.py STYLES). */
@@ -2024,7 +2027,8 @@ export const api = {
     captions?: Partial<CaptionStyle>, // kept for the editor (the long render draws its package's text)
     facts?: string[], // the Post tab's Fact check notes
     post?: { caption: string; hashtags: string[]; sources: string; pinned_comment: string }) => // the rest of the Post tab
-    request<{ notes: string[] }>(`/api/longform/${encodeURIComponent(name)}/draft`, { method: "PUT", json: { scenes, clips, tracks, choice, captions, facts, post } }),
+    // split: scenes split in the editor, by their old number: the new numbers of their later pieces, in order
+    request<{ notes: string[]; split?: Record<string, number[]> }>(`/api/longform/${encodeURIComponent(name)}/draft`, { method: "PUT", json: { scenes, clips, tracks, choice, captions, facts, post } }),
   /** Approve the long video as it is and render it (the job's id). */
   renderLong: (name: string) => request<{ id: string }>(`/api/longform/${encodeURIComponent(name)}/approve`, { method: "POST" }),
   /** Each channel with a long-video package and its end card layout. */
@@ -2064,6 +2068,10 @@ export const api = {
   /** The voiceover's loudness: `rate` values per second, 0-1. */
   voiceoverPeaks: (key: string) => request<{ rate: number; peaks: number[] }>(`/api/voiceover/${key}/peaks`),
   /** A strip of `frames` frames across a clip (project path of one image) and the clip's length (0 for a photo). */
+  /** Where eye track follows the subject in a clip: [t, crop x %, crop y %, subject x, subject y on screen (0-1)]. */
+  eyeTrack: (path: string, start: number, length: number, speed: number, w: number, h: number) =>
+    request<{ points: [number, number, number, number, number][] }>(
+      `/api/eye-track?path=${encodeURIComponent(path)}&start=${start}&length=${length}&speed=${speed}&w=${w}&h=${h}`, { timeout: 120_000 }),
   filmstrip: (path: string) => request<{ duration: number; frames: number; sprite: string }>(`/api/filmstrip?path=${encodeURIComponent(path)}`, { timeout: 60_000 }),
   /** The clips the render will pick for scenes with automatic footage (project paths; null = none found). */
   /** `hook`: the first query is the video's opening scene (the engine picks the brightest, liveliest clip for it). */

@@ -394,3 +394,68 @@ def test_an_interrupted_make_is_finished_from_its_saved_progress(tmp_path, monke
     assert longform.finish_interrupted(job)
     assert [e["scene"] for e in json.loads((job / "footage.json").read_text(encoding="utf-8"))] == [1, 2, 3]
     assert not (job / longform.FOOTAGE_PARTIAL).exists() and editor.draft(job)["building"] is False
+
+
+def test_a_scene_split_in_the_editor_becomes_two_scenes(tmp_path, monkeypatch):
+    job, _ = _job(tmp_path, monkeypatch)
+    one, card, eel = editor.draft(job)["script"]["scenes"]
+    one["narration"] = "It"
+    second = {**one, "narration": "gags.", "on_screen_text": "", "media_start": 3.0, "broll": [], "transition": "cut"}
+    assert editor.apply(job, [one, second, card, eel]) == []
+
+    scenes = Script.load(job / "scenes.json").scenes
+    assert [(s.n, s.voiceover) for s in scenes] == [(1, "It"), (4, "gags."), (2, ""), (3, "An eel.")]
+    entries = json.loads((job / "footage.json").read_text(encoding="utf-8"))
+    assert [e["scene"] for e in entries] == [1, 4, 2, 3] and entries[1]["chosen"]["start"] == 3.0
+    assert entries[0]["transition"] == "cut"  # a hard cut between the halves
+    voices = {v["scene"]: v for v in json.loads((job / "voice.json").read_text(encoding="utf-8"))}
+    assert voices[4]["text"] == "It gags." and voices[1]["text"] == "It gags."  # both halves voiced again at render
+    d = editor.draft(job)
+    assert d["voices"][0] is None and d["voices"][1] is None
+    assert [s["source_n"] for s in d["script"]["scenes"]] == [1, 4, 2, 3]
+
+
+def test_a_split_scene_keeps_its_take_cut_in_the_pause(tmp_path, monkeypatch):
+    import subprocess
+
+    job, _ = _job(tmp_path, monkeypatch)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=3", str(job / "voice" / "scene-01.mp3")], check=True)
+    voices = json.loads((job / "voice.json").read_text(encoding="utf-8"))
+    voices[0].update(seconds=3.0, text="It gags.", words=[{"text": "It", "start": 0.2, "end": 0.6},
+                                                         {"text": "gags.", "start": 1.4, "end": 2.6}])
+    (job / "voice.json").write_text(json.dumps(voices), encoding="utf-8")
+    one, card, eel = editor.draft(job)["script"]["scenes"]
+    split = {}
+    editor.apply(job, [{**one, "narration": "It"}, {**one, "narration": "gags.", "on_screen_text": ""}, card, eel], split=split)
+
+    assert split == {1: [4]}
+    v = {x["scene"]: x for x in json.loads((job / "voice.json").read_text(encoding="utf-8"))}
+    assert (v[1]["seconds"], v[1]["text"], [w["text"] for w in v[1]["words"]]) == (1.0, "It", ["It"])  # cut at 1.0 s
+    assert (v[4]["seconds"], v[4]["text"], v[4]["words"][0]["start"]) == (2.0, "gags.", 0.4)
+    from crcontent.render import duration
+    assert abs(duration(job / "voice" / v[4]["audio"]) - 2.0) < 0.1
+    assert editor.revoice(job, log=lambda *_: None) == 0  # both halves keep the take: nothing to voice again
+
+
+def test_a_split_in_the_silence_after_the_words_makes_a_silent_scene(tmp_path, monkeypatch):
+    import subprocess
+
+    job, _ = _job(tmp_path, monkeypatch)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=6", str(job / "voice" / "scene-01.mp3")], check=True)
+    voices = json.loads((job / "voice.json").read_text(encoding="utf-8"))
+    voices[0].update(seconds=6.0, text="It gags.", words=[{"text": "It", "start": 0.2, "end": 0.6},
+                                                         {"text": "gags.", "start": 1.4, "end": 2.6}])
+    (job / "voice.json").write_text(json.dumps(voices), encoding="utf-8")
+    one, card, eel = editor.draft(job)["script"]["scenes"]
+    split = {}
+    # the playhead at 3.5 s, after the last word: the second half is the 2.5 s of silence (+ the 0.4 s pad)
+    editor.apply(job, [one, {**one, "narration": "", "seconds": 2.9, "on_screen_text": ""}, card, eel], split=split)
+
+    assert split == {1: [4]}
+    scenes = Script.load(job / "scenes.json").scenes
+    assert [(s.n, s.voiceover) for s in scenes] == [(1, "It gags."), (4, ""), (2, ""), (3, "An eel.")]
+    v = {x["scene"]: x for x in json.loads((job / "voice.json").read_text(encoding="utf-8"))}
+    assert (v[1]["seconds"], v[1]["text"]) == (3.5, "It gags.") and (v[4]["seconds"], v[4]["words"]) == (2.5, [])
+    assert editor.revoice(job, log=lambda *_: None) == 0
+    d = editor.draft(job)
+    assert d["voices"][1] is None and d["script"]["scenes"][1]["seconds"] == 2.9  # silent: 2.5 s + the 0.4 s pad

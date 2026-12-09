@@ -35,6 +35,7 @@ export function StylePackPanel({
   const [pack, setPack] = useState<string>((STYLE_PACKS.find((p) => p.channel === script.channel) ?? STYLE_PACKS[0]).value);
   const [endCard, setEndCard] = useState(true);
   const [busy, setBusy] = useState(false);
+  const tutorial = pack.startsWith("tutorial"); // marks what changes in the scene's video, not story beats
   const [plan, setPlan] = useState<PackPlan | null>(null);
   const [off, setOff] = useState<Set<number>>(new Set()); // scenes unticked
 
@@ -62,7 +63,8 @@ export function StylePackPanel({
     <section aria-label="Style pack" className="grid gap-2 border-t border-line pt-3">
       <h3 className="block-title">Style pack</h3>
       <p className="m-0 text-xs text-ink-soft">
-        One look for the whole Short. Each scene gets the graphic its story beat calls for, filled with its own words.
+        {tutorial ? "For screen recordings and how-tos: each scene's video is scanned for what changes (a click, a menu), and that spot gets a zoom, circle, box or arrow with a step number."
+          : "One look for the whole Short. Each scene gets the graphic its story beat calls for, filled with its own words."}
         Your own graphics are never changed.
       </p>
       <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Pack">
@@ -78,10 +80,10 @@ export function StylePackPanel({
         <Button size="sm" variant="secondary" loading={busy} icon={<Palette className="size-3.5" />} onClick={() => void run()}>
           {hasPackEdits ? "Fill every scene again" : "Fill every scene"}
         </Button>
-        <label className="flex items-center gap-1.5 text-xs text-ink-soft">
+        {!tutorial && <label className="flex items-center gap-1.5 text-xs text-ink-soft">
           <input type="checkbox" className="size-3.5 accent-cobalt" checked={endCard} onChange={(e) => setEndCard(e.target.checked)} />
           End card poster
-        </label>
+        </label>}
         {hasPackEdits && !plan && (
           <Button size="sm" variant="ghost" onClick={() => apply(new Set(), "The pack's graphics were removed (Ctrl+Z brings them back).")}>
             Remove its graphics
@@ -103,8 +105,10 @@ export function StylePackPanel({
                   <button type="button" onClick={() => onScene(b.scene)} className="grid flex-1 cursor-pointer gap-0.5 bg-transparent p-0 text-left">
                     <span className="flex flex-wrap items-center gap-1.5 text-xs">
                       <b className="text-ink">Scene {b.scene + 1}</b>
-                      <span className={`rounded px-1.5 py-px text-2xs font-bold uppercase tracking-wide ${PHASE[b.phase]}`}>{b.phase || "?"}</span>
-                      <span className="text-ink-soft">{roleName(b.role)} · tension {b.tension}{b.source === "guess" ? " · guessed" : ""}</span>
+                      {b.source !== "video" && <>
+                        <span className={`rounded px-1.5 py-px text-2xs font-bold uppercase tracking-wide ${PHASE[b.phase]}`}>{b.phase || "?"}</span>
+                        <span className="text-ink-soft">{roleName(b.role)} · tension {b.tension}{b.source === "guess" ? " · guessed" : ""}</span>
+                      </>}
                     </span>
                     <span className="text-sm font-semibold text-cobalt">{b.gets || "No graphic"}</span>
                     <span className="text-2xs text-ink-soft">{b.skipped ? `Skipped: ${b.skipped}` : mine[0]?.reason ?? ""}</span>

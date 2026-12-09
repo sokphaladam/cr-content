@@ -114,7 +114,7 @@ STYLE PACK & BEAT LINES (required, the app's editor fills every scene's graphics
   - Typical 5 beats: "hook 60", "question 55 | <what the viewer now wonders>", "evidence 70" or "stakes 70", "escalation 85", "payoff 40".
   - Tension 70 or more adds a torn-paper rip on that beat; use it on 1-2 TENSION beats only.
   - History: give a beat "evidence" only when its voiceover states a number backed by a source in the Research section (the evidence card shows "SOURCE · ..."). If the mystery is not solved, the last beat stays "payoff" – the app writes "Still unsolved", never "Solved".
-- A "Graphic:" line still wins on its beat (it is redrawn in the pack's look); "Graphic: none" keeps that beat clean.
+- A "Graphic:" line still wins on its beat (it is redrawn in the pack's look); "Graphic: none" keeps that beat clean. So with a Style: line, leave the Graphic: line out of a beat (do NOT write "none") so the pack can fill it: beat 1 gets the pack's hook page (the subject's name is already on it, so no Label there), the question beat its question card. Keep only "Graphic: Fact | ..." on the number beat.
 
 PRE-RENDER CHECK (the app's checks, read from the script; write so every one passes):
 - Description: the script has a "Caption:" line (never "Description:"), a title with no "#", and a Hashtags line. Empty caption, empty title or no hashtags are warnings.

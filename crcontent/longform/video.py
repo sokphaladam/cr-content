@@ -104,6 +104,14 @@ def _box(x: float, y: float, w: float, h: float) -> str:
     return f"m {x:.0f} {y:.0f} l {x + w:.0f} {y:.0f} l {x + w:.0f} {y + h:.0f} l {x:.0f} {y + h:.0f}"
 
 
+def said_by_graphic(script: Script, tl: Timeline, clips) -> set[int]:
+    """Scenes whose on-screen text a graphic over them already shows (a style pack's clue): no lower third too.
+    Same rule as LongPackageOverlay.tsx."""
+    gfx = [c for c in clips if c.track == "graphics"]
+    return {sc.n for sc, sl in zip(script.scenes, tl.slots) if sc.text.strip() and any(
+        c.start < sl.end and sl.start < c.start + c.duration and sc.text.strip() in map(str, c.props.values()) for c in gfx)}
+
+
 def text_ass(script: Script, tl: Timeline, cfg: dict, cue_list: list | None, carded: set[int] = frozenset()) -> str:
     """The on-screen text as ASS. `carded`: scenes showing a card that already has their text on it (no lower third)."""
     rc = cfg["render"]
@@ -426,7 +434,8 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     profile = channel_profiles.PROFILES.get(pkg["id"]) if pkg else None
     house = packages.graphics_house(pkg) if pkg else gt.house(
         channel_profiles.theme_captions(profile, script.lang), script.lang, LANGS[script.lang].font_file)
-    todo = tl_edits.graphic_clips(timeline_edits(job), tl.total, house, log=log)
+    todo = tl_edits.graphic_clips(timeline_edits(job), tl.total, house, log=log,
+                                  frame_at=tl_edits.frame_taker(work, "joined.mp4", log))  # tutorial zooms, spotlights
     if todo:
         drawn = motion.overlay(work, picture, todo, log, panel=size)
         if drawn:
@@ -449,6 +458,7 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     cue_list = cues(script, tl, voices)
     burn = bool(rc["captions"])
     carded = {e["scene"] for e in entries if e["chosen"]["source"] == "card"}
+    carded |= said_by_graphic(script, tl, timeline_edits(job).clips)
     if pkg:
         layout = packages.end_layout(cfg, pkg["id"])
         ass = packages.package_ass(script, tl, cfg, cue_list if burn else None, carded, pkg, layout)

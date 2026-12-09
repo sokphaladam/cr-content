@@ -217,6 +217,13 @@ export function useDraftTimeline(
       else setPlayWhenReady((p) => !p);
     },
     stop: () => player.stop(),
+    pad,
+    /** Voiceovers made already, by scene uid (a split scene's halves keep their pieces of its take: no new voice). */
+    adoptVoices: useCallback(
+      (given: Record<string, Omit<Voiced, "sig">>) =>
+        setVoices((all) => ({ ...all, ...Object.fromEntries(Object.entries(given).map(([uid, v]) => [uid, { ...v, sig }])) })),
+      [sig],
+    ),
     /** The voice lane's preview level, 0-1. */
     setVoiceVolume: useCallback((v: number) => player.setVolume(v), [player]),
     /** Jump to `t` seconds into scene `i`'s voiceover (keeps playing if it was). */

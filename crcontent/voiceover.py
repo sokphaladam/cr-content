@@ -10,7 +10,7 @@ from pathlib import Path
 from . import emoji
 from .config import CACHE_DIR
 from .render import duration, run
-from .tts import Word, synthesize
+from .tts import EXTRA_SPEECH_SEC, Word, synthesize
 
 VOICE_CACHE = CACHE_DIR / "voiceover"
 
@@ -62,7 +62,11 @@ def scene_voice(text: str, voice: str, rate: str) -> tuple[Path, list[Word]]:
     key = voice_key(text, voice, rate)
     mp3, words_file = VOICE_CACHE / f"{key}.mp3", VOICE_CACHE / f"{key}.json"
     if mp3.exists() and words_file.exists():
-        return mp3, [Word(**w) for w in json.loads(words_file.read_text(encoding="utf-8"))]
+        words = [Word(**w) for w in json.loads(words_file.read_text(encoding="utf-8"))]
+        # a Gemini take kept before tts checked them that says more than its line (read twice, its notes read
+        # aloud) is made again
+        if not (voice.endswith("-Gemini") and words and duration(mp3) - words[-1].end > EXTRA_SPEECH_SEC):
+            return mp3, words
     VOICE_CACHE.mkdir(parents=True, exist_ok=True)
     tmp = mp3.with_suffix(".part")
     try:

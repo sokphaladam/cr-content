@@ -2052,6 +2052,21 @@ def song_versions(song_dir: Path, output_dir: Path = OUTPUT_DIR) -> list[Path]:
     return sorted(found, key=lambda f: _meta(f).get("created", ""), reverse=True)
 
 
+def script_aspect(script: VideoScript) -> str:
+    """"16:9" when most of the scenes' uploaded clips and photos are landscape (a screen recording, a YouTube clip),
+    else "9:16": the Short takes its shape from your own files. Stock and AI pictures don't count, they're picked to fit."""
+    from .visuals import media_size
+
+    wide = tall = 0
+    for f in dict.fromkeys(s.media for s in script.scenes if s.media.startswith("uploads/")):
+        try:
+            w, h = media_size(ROOT / f)
+        except Exception:  # missing or unreadable: the render picks something else for it anyway
+            continue
+        wide, tall = wide + (w > h * 1.05), tall + (h > w * 1.05)
+    return "16:9" if wide > tall else "9:16"
+
+
 def make_video(topic: str | None = None, *, script_path: Path | None = None, lang: str = "en",
                voice: str | None = None, scenes: int = 6, seconds: int = 45, style: str = "",
                music: str | None = None, rate: str = "+5%", script_only: bool = False,
@@ -2075,8 +2090,11 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
     work = job / "work"
     work.mkdir(parents=True)
     script.save(job / "script.json")
+    aspect = script_aspect(script)
+    size = frame_size(aspect)
     (job / "meta.json").write_text(json.dumps(
-        {"lang": lang, "voice": voice, "topic": topic or "", "created": datetime.now().isoformat(timespec="seconds")},
+        {"lang": lang, "voice": voice, "topic": topic or "", "created": datetime.now().isoformat(timespec="seconds"),
+         **({"aspect": aspect} if aspect != "9:16" else {})},
         ensure_ascii=False, indent=2), encoding="utf-8")
     if script_only:
         log(f"Script saved: {job / 'script.json'}")
@@ -2151,7 +2169,7 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
                 try:
                     log(f"      scene {i + 1}/{len(script.scenes)}: drawing")
                     footage, scene.art_seed, score, _ = draw_checked(
-                        prompt, art_style, frame_size(None), seed=scene.art_seed or None,
+                        prompt, art_style, size, seed=scene.art_seed or None,
                         subject=subject, avoid=script.art_avoid, log=log)
                     if score is not None:
                         log(f"      scene {i + 1}: {name} check {score}/10")
@@ -2162,7 +2180,7 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
             if not footage:  # the opening scene is the frame people see in the feed: the brightest, liveliest clip
                 footage = picker.pick(scene.visual_query, hook=i == 0)
             if not footage:  # no stock clip: Gemini draws the scene instead of a plain gradient
-                footage = art.try_background(f"{scene.visual_query}\n{scene.narration}", frame_size(None), log)
+                footage = art.try_background(f"{scene.visual_query}\n{scene.narration}", size, log)
             log(f"      scene {i + 1}: {scene.visual_query!r} -> {footage.name if footage else 'gradient'}")
         picked.append(footage)
     if art_style:
@@ -2179,7 +2197,10 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
                        if b.sound in sfx.SOUNDS and _existing(b.media) and b.at * f < length]
         if scene.sound in sfx.SOUNDS:  # the plan's sound on the cut into the scene
             cut_sounds.append((sfx.sound(scene.sound), scene_at, 0.5))
+        elif i > 0 and scene_at >= sfx.WHOOSH_LEAD:  # no planned sound: a soft whoosh that lands on the cut
+            cut_sounds.append((sfx.sound("whoosh"), scene_at - sfx.WHOOSH_LEAD, 0.3))
         clip = work / f"scene_{i:02d}.mp4"
+        eye = eye if i else None  # where the last shot left the viewer's eye (render_scene's eye trace)
         still = picked[i] is not None and picked[i].suffix.lower() in IMAGE_EXTS
         # pacing: a hit on the punchy words (and always one in the hook, within its first 2 s), and cuts to new
         # framings so a picture never sits unchanged for more than ~2 s (moving footage needs fewer)
@@ -2201,16 +2222,19 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
                 # picture and eats the encoder's bitrate)
                 effects = [e for e in scene.effects if e == "flash"]
             cycle = MEASURED_CYCLE if script.motion == "measured" else MOTION_CYCLE
-            fx.render_shot(picked[i], length, clip, motion=scene.motion or cycle[i % len(cycle)],
+            fx.render_shot(picked[i], length, clip, size=size, motion=scene.motion or cycle[i % len(cycle)],
                            effects=effects,
                            voice=mp3, seed=i, impacts=impacts, cuts=cuts, focus=subject_focus(picked[i]),
                            # flash = a hard cut into the scene; never on the opening frame (it's what the feed shows)
                            beats=[0.0] if "flash" in scene.effects and i > 0 and not calm else [], look=script.look,
                            hit_style=scene.hit_style)
+            eye = None
         else:
-            render_scene(picked[i], mp3, length, clip, start=max(scene.media_start, 0.0), layout=scene.layout,
+            eye = render_scene(picked[i], mp3, length, clip, size=size, start=max(scene.media_start, 0.0), layout=scene.layout,
                          footage2=second.get(i), broll=broll, bright=i == 0, impacts=impacts, cuts=cuts,
-                         speed=scene.speed, look=script.look, hit_style=scene.hit_style)
+                         speed=scene.speed, look=script.look, hit_style=scene.hit_style,
+                         focus=((g[0] + 1) / 2, (g[1] + 1) / 2) if (g := subject_focus(picked[i])) else None,
+                         enter=eye)
         clips.append(clip)
     if hits:
         log(f"      {len(hits)} hits, {len(pacing.sound_times(hits))} with a sound")
@@ -2220,18 +2244,20 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
 
     # 4. Captions (timings are offset by each scene's start in the joined video)
     log("[4/5] Captions")
-    caption_scenes, overlays, t = [], [], 0.0
-    from .graphic_templates import OWN_HEADLINE, card_windows
-    cards = card_windows(script)  # a full-frame card (wildlife poster) owns the caption band while it's on
-    heads = card_windows(script, OWN_HEADLINE)  # a paper hook draws the scene's headline itself
-    for scene, (_, words, length) in zip(script.scenes, timed):
-        words = [w for w in words if not any(a <= t + (w.start + w.end) / 2 < b for a, b in cards)]
-        headline = "" if any(a < t + length and t < b for a, b in heads) else scene.on_screen_text
-        caption_scenes.append((t, t + length, words, headline, set(scene.keywords)))
-        overlays += overlay_lines(scene.texts, t, t + length, profile)
-        t += length
-    style = script.captions.clean(lang)
-    (work / "captions.ass").write_text(build_ass(caption_scenes, profile, style, overlays), encoding="utf-8")
+    from .captions import frame as caption_frame
+    with caption_frame(size):
+        caption_scenes, overlays, t = [], [], 0.0
+        from .graphic_templates import OWN_HEADLINE, card_windows
+        cards = card_windows(script)  # a full-frame card (wildlife poster) owns the caption band while it's on
+        heads = card_windows(script, OWN_HEADLINE)  # a paper hook draws the scene's headline itself
+        for scene, (_, words, length) in zip(script.scenes, timed):
+            words = [w for w in words if not any(a <= t + (w.start + w.end) / 2 < b for a, b in cards)]
+            headline = "" if any(a < t + length and t < b for a, b in heads) else scene.on_screen_text
+            caption_scenes.append((t, t + length, words, headline, set(scene.keywords)))
+            overlays += overlay_lines(scene.texts, t, t + length, profile)
+            t += length
+        style = script.captions.clean(lang)
+        (work / "captions.ass").write_text(build_ass(caption_scenes, profile, style, overlays), encoding="utf-8")
     _install_font(profile, work / "fonts")
     # every face the captions name (caption, headline, emphasis): one kept only in the app's fonts folder would
     # otherwise fall back to a plain font in the render
@@ -2245,19 +2271,11 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
     picture = "joined.mp4"
     left_out: dict[str, str] = {}  # clip id -> why it isn't in the video (recorded for the final inspector)
 
-    def frame_at(sec: float) -> str:  # a freeze-frame spotlight holds the picture as it is there
-        still = work / f"freeze_{sec:.2f}.jpg"
-        try:
-            run(["ffmpeg", "-y", "-v", "error", "-ss", f"{sec:.3f}", "-i", str(work / "joined.mp4"), "-frames:v", "1",
-                        "-q:v", "2", str(still)])
-            return motion._data_url(still, "image/jpeg")
-        except (RuntimeError, OSError):
-            log(f"      ! couldn't take the frame at {sec:.1f} s for a spotlight; it spotlights the moving picture")
-            return ""
-
-    todo = timeline.graphic_clips(script, t, gt.house(style, lang, profile.font_file), log, frame_at, left_out)
+    # a freeze-frame spotlight or tutorial zoom holds the picture as it is there
+    todo = timeline.graphic_clips(script, t, gt.house(style, lang, profile.font_file), log,
+                                  timeline.frame_taker(work, "joined.mp4", log), left_out)
     if todo:
-        drawn = motion.overlay(work, picture, todo, log)
+        drawn = motion.overlay(work, picture, todo, log, panel=size if aspect == "16:9" else None)
         if drawn:
             picture = drawn
         else:

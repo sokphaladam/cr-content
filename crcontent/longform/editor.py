@@ -4,6 +4,8 @@ draft() turns the job into an editor draft (phase 1); apply() writes the editor'
 files (phase 2), which the long-video render still reads: scenes.json, footage.json, timeline.json, voice/.
 The timeline's sound clips and lane settings go in edits.json (phase 3): video.render mixes them in.
 """
+import copy
+import dataclasses
 import hashlib
 import json
 import re
@@ -327,12 +329,51 @@ def choose(job: Path, voice: str, rate: str, music: str) -> bool:
     return True
 
 
+def _split_voice(job: Path, v: dict, original: str, head: str, tail: str, n: int, tail_seconds: float = 0.0) -> dict | None:
+    """A scene split in the editor: its voiceover `v` cut in the pause between `head` and `tail`, so each half keeps
+    its piece of the same take (no new voice). No `tail`: cut `tail_seconds` before the end, in the silence after
+    the last word (the second half is that silence). `v` becomes the first half; the second half's entry (scene `n`)
+    is returned. None when the halves aren't `original` split in two or the audio doesn't say it (then the render
+    voices them again)."""
+    from ..render import run
+
+    original, head, tail = original.strip(), head.strip(), tail.strip()
+    src = job / "voice" / (v.get("audio") or "")
+    words = v.get("words") or []
+    if not (v.get("audio") and src.is_file() and words and head) or _stale(v, original):
+        return None
+    if not tail:
+        at = round(float(v["seconds"]) - tail_seconds, 3)
+        if head != original or tail_seconds <= 0 or at <= words[-1]["end"]:
+            return None
+        k = len(words)
+    else:
+        if not original.endswith(tail) or " ".join(original.split()) != " ".join(f"{head} {tail}".split()):
+            return None
+        c = len(original) - len(tail)  # where the second half starts in the text
+        spans = voiceover.word_spans(original, [Word(w["text"], w["start"], w["end"]) for w in words])
+        k = next((i for i, w in enumerate(spans) if w["at"] and w["at"][0] >= c), 0)
+        if k == 0:
+            return None
+        at = round((words[k - 1]["end"] + words[k]["start"]) / 2, 3)  # in the pause between the two words
+    tag = hashlib.md5(f"{v['audio']}|{at}".encode()).hexdigest()[:6]
+    first, second = f"scene-{v['scene']:02d}-{tag}a.mp3", f"scene-{n:02d}-{tag}b.mp3"
+    run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-t", str(at), "-c:a", "libmp3lame", "-q:a", "2", str(job / "voice" / first)])
+    run(["ffmpeg", "-v", "error", "-y", "-ss", str(at), "-i", str(src), "-c:a", "libmp3lame", "-q:a", "2", str(job / "voice" / second)])
+    rest = {**v, "scene": n, "audio": second, "seconds": round(float(v["seconds"]) - at, 3), "text": tail, "stale": False,
+            "words": [{**w, "start": round(max(0.0, w["start"] - at), 3), "end": round(max(0.0, w["end"] - at), 3)} for w in words[k:]]}
+    v.update(audio=first, seconds=at, text=head, stale=False, words=words[:k])
+    return rest
+
+
 def apply(job: Path, scenes: list[dict], clips: list[dict] | None = None, tracks: dict | None = None,
-          captions: dict | None = None, facts: list[str] | None = None, post: dict | None = None) -> list[str]:
+          captions: dict | None = None, facts: list[str] | None = None, post: dict | None = None,
+          split: dict | None = None) -> list[str]:
     """Write the editor's scenes back into the job: their order (scenes deleted in the editor are left out),
     on-screen text, narration (voiced again at render time: revoice) and footage edits; and its sound clips and lanes
     (edits.json, when given). The timeline (scene starts, chapters) is rebuilt and the storyboard needs approving
-    again. Returns notes on what wasn't used: new scenes (no voiceover for them)."""
+    again. Returns notes on what wasn't used: new scenes (no voiceover for them). `split`, when given, is filled with
+    each split scene's new scene numbers ({old n: [new n, ...]}, in order), for the editor to take on."""
     from . import _save, settings, storyboard, timing
     from .voice import Voice
 
@@ -348,11 +389,36 @@ def apply(job: Path, scenes: list[dict], clips: list[dict] | None = None, tracks
     voices = json.loads((job / "voice.json").read_text(encoding="utf-8"))
     voice_of = {v["scene"]: v for v in voices}
     notes, kept, out, used = [], [], [], []  # used: the edits kept, in the same order as kept and out
+    said_before = {s.n: s.voiceover for s in script.scenes}
+    next_n = max(by_n, default=0) + 1
     for k, edit in enumerate(scenes):
         old = by_n.get(edit.get("source_n"))
-        if old is None or any(s.n == old.n for s in kept):
+        if old is None:
             notes.append(f"Scene {k + 1} is new: add it to the script to give it a voiceover")
             continue
+        if any(s.n == old.n for s in kept):  # a scene split in the editor: this half becomes a scene of its own
+            src = old.n
+            # voiceover "": this half says what its edit says (none for the silence after the last word)
+            old = dataclasses.replace(old, n=next_n, voiceover="", sounds=[], files=list(old.files), sources=list(old.sources))
+            entries[old.n] = {**copy.deepcopy(entries[src]), "scene": old.n}
+            lengths[old.n] = lengths.get(src, 0.0)
+            if src in voice_of:
+                head = next((s.voiceover for s in kept if s.n == src), "")
+                # shortcut: only a scene cut in two per save keeps its take; more pieces at once are voiced again
+                tail = edit.get("narration") or ""
+                try:
+                    rest = _split_voice(job, voice_of[src], said_before[src], head, tail, old.n,
+                                        float(edit.get("seconds") or 0) - float(cfg["timing"]["pad_seconds"]))  # its seconds hold the pause too
+                except (RuntimeError, OSError):  # couldn't cut the audio: voiced again at render, the edit still saves
+                    rest = None
+                # else the old take until the render voices its own words (revoice: text != narration); a silent half
+                # that couldn't be cut is a silent scene
+                if rest or tail.strip():
+                    voice_of[old.n] = rest or {**voice_of[src], "scene": old.n, "text": voice_of[src].get("text") or said_before[src]}
+                    voices.append(voice_of[old.n])
+            if split is not None:
+                split.setdefault(src, []).append(old.n)
+            next_n += 1
         said = (edit.get("narration") or "").strip()
         if said and said != old.voiceover.strip() and old.n in voice_of:
             v = voice_of[old.n]

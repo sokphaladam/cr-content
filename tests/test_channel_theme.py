@@ -58,7 +58,7 @@ def test_theme_reaches_ass_headline_and_hook():
     assert "Style: Hook," in full and ass_color("#141414") in full.split("Style: Hook,")[1].splitlines()[0]  # dark ink
     caps = [line for line in full.splitlines() if ",Caption,," in line]
     assert ass_color("#D8B977") in "".join(caps)  # the spoken word lights up...
-    assert ass_color("#9CCBC3") not in "".join(caps)  # ...and only it: the clean look has no keyword colour (its mockup)
+    assert ass_color("#9CCBC3") in "".join(caps)  # ...and a keyword keeps its colour, as the editor shows it
 
 
 def test_new_projects_take_their_channel_theme(client):  # noqa: F811

@@ -842,8 +842,12 @@ class StylePackRequest(SoundSuggestRequest):
 def style_pack(req: StylePackRequest):
     """A style pack's graphics for every scene, picked by its story beat (style_packs.py). Nothing is applied here:
     the editor applies the ticked ones."""
-    from . import style_packs
+    from . import style_packs, tutorial
 
+    if req.pack in tutorial.PACKS:  # marks on what changes in the scene's own video, not story beats
+        from .pipeline import script_aspect
+        return tutorial.propose(req.script, req.lengths, req.pack,
+                                wide=_is_long(req.draft) or script_aspect(req.script) == "16:9")
     if req.pack not in style_packs.PACKS:
         raise HTTPException(400, f"Unknown style pack '{req.pack}'.")
     return style_packs.propose(req.script, _draft_or_long_plan(req.draft), req.lengths, req.pack, req.end_card,
@@ -915,6 +919,43 @@ def filmstrip(path: str):
                     f"crop=72:128,tile={frames}x1", "-frames:v", "1", "-q:v", "5", str(tmp)])
         tmp.replace(sprite)
     return {"duration": round(length, 3), "frames": frames, "sprite": project_path(sprite)}
+
+
+@lru_cache(maxsize=64)
+def _eye_track(media: str, mtime: float, start: float, length: float, speed: float, w: int, h: int) -> list:
+    from . import eye_track
+    from .render import _size
+
+    src = _size(Path(media))
+    path = eye_track.track(Path(media), start, length, speed)
+    if not path:
+        return []
+    crops, _ = eye_track.framing(path, src, (w, h))
+    s = max(w / src[0], h / src[1])
+    out = []
+    for (t, sx, sy), (_, cx, cy) in zip(path, crops):
+        row = [round(t, 2)]
+        pos, dot = [], []
+        for n, frame, c, f in ((src[0] * s, w, cx, sx), (src[1] * s, h, cy, sy)):
+            left = c * n - frame / 2  # the crop's edge, as object-position's percentage of the room it has
+            pos.append(round(100 * left / (n - frame), 1) if n - frame > 1 else 50.0)
+            dot.append(round((f * n - left) / frame, 3))
+        out.append(row + pos + dot)
+    return out
+
+
+@app.get("/api/eye-track")
+def eye_track_points(path: str, start: float = 0.0, length: float = 5.0, speed: float = 1.0, w: int = 1080, h: int = 1920):
+    """Where eye track follows a clip's subject (render_scene's tracked crop), for the editor's preview: per sample
+    [t, crop x %, crop y % (CSS object-position), subject x, subject y (fractions of the frame)]."""
+    media = (ROOT / path).resolve()
+    if not media.is_file() or ROOT.resolve() not in media.parents:
+        raise HTTPException(404, "That file is gone.")
+    if media.suffix.lower() in IMAGE_EXTS:
+        return {"points": []}
+    length = min(max(length, 0.1), 120.0)
+    return {"points": _eye_track(str(media), media.stat().st_mtime, max(start, 0.0), round(length, 2), speed or 1.0,
+                                 max(w, 1), max(h, 1))}
 
 
 @app.get("/api/music/search")
@@ -1558,10 +1599,11 @@ def longform_draft_save(name: str, req: LongDraftEdits):
     folder = _longform_dir(name)
     _longform_busy(name)
     try:
-        notes = editor.apply(folder, req.scenes, req.clips, req.tracks, req.captions, req.facts, req.post)
+        split: dict = {}  # scenes split in the editor: their new numbers, which the editor takes on
+        notes = editor.apply(folder, req.scenes, req.clips, req.tracks, req.captions, req.facts, req.post, split)
         if req.choice is not None and editor.choose(folder, *(str(req.choice.get(k) or "") for k in ("voice", "rate", "music"))):
             notes.append("The narrator or speed changed: every scene is voiced again when you render.")
-        return {"notes": notes}
+        return {"notes": notes, "split": split}
     except ValueError as e:  # pydantic's ValidationError is one too: a clip or lane the render can't read
         raise HTTPException(400, str(e))
 
@@ -1886,6 +1928,8 @@ def script_video(req: ScriptVideoRequest):
         from . import ai_director
 
         plan = ai_director.link_research(plan, research)
+    if req.voice.endswith("-Gemini") and req.voice not in _voices(lang):  # the channel's Gemini narrator: this
+        req.voice = next(v for v in LANGS[lang].voices if v.endswith("-Gemini"))  # language's own (Khmer: Sami)
     voice = req.voice if req.voice in _voices(lang) else ""  # a voice for the other language: its default instead
     voice_note = f"{req.voice} doesn't speak this script's language, so the default voice is used." if req.voice and not voice else ""
     draft_id, _ = drafts.create(drafts.Draft(script=script, lang=lang, topic=script.title, plan=plan, voice=voice,

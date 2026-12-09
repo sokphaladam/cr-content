@@ -42,12 +42,14 @@ async def _synthesize(text: str, voice: str, out_path: Path, rate: str) -> list[
 
 
 GEMINI_TTS = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-GEMINI_VOICES = ("Kore", "Puck", "Charon", "Aoede", "Fenrir", "Leda", "Orus", "Zephyr")
+GEMINI_VOICES = ("Kore", "Puck", "Charon", "Aoede", "Fenrir", "Leda", "Orus", "Zephyr", "Sami")  # Sami: 3.8 TTS
 # Gemini TTS takes its delivery from plain words in front of the text
 GEMINI_STYLE = "Read this aloud like a native speaker casually telling a friend something interesting, natural and warm:"
 # ...but some lines (years, big numbers: "failed once in 1274") get a no-audio reply (finishReason OTHER) to that
 # almost every time; a one-line "Say ...:" prompt reads them. Tried when the first one gives no audio
 GEMINI_FALLBACK = "Say in a natural, warm storytelling voice:"
+# gemini-3.8-flash-tts speaks a bare preamble aloud (and refuses systemInstruction); labelled notes it treats as direction
+GEMINI_PROMPT = "### DIRECTOR NOTES (do not read aloud)\n{style}\n\n### TRANSCRIPT\n{text}"
 
 
 def is_voice(voice: str) -> bool:
@@ -75,19 +77,49 @@ def _timed(out_path: Path, text: str, voice: str) -> list[Word]:
     from .render import duration
 
     try:
-        return _align(out_path, [(0, " ".join(text.split()))], voice.split("-")[0], {})[0].words
+        words = _align(out_path, [(0, " ".join(text.split()))], voice.split("-")[0], {})[0].words
+        # a failed align piles the words at the end or starts them late (Gemini Khmer: 6 s behind); TTS speaks at once
+        if words and words[0].start <= 1.0 and (len(words) < 2 or words[-1].start > words[0].start):
+            return words
+        raise ValueError("the words aligned late or to one moment")
     except Exception as e:  # Whisper missing or alignment failed: spread the words over the audio
         print(f"  ! voice alignment failed ({type(e).__name__}); caption times are estimated")
         return _weighted(text.split(), 0.1, max(duration(out_path) - 0.1, 0.2))
 
 
-def _gemini(text: str, voice: str, out_path: Path, rate: str) -> list[Word]:
+def says_the_line(out_path: Path, text: str) -> bool:
+    """Whether an English take says its line: Whisper's transcript has at least 80% of the line's words, in order,
+    and no more than 35% extra (gemini-3.8 has cut a line short with its delivery notes, and made one up). Lenient
+    enough for "3" heard for "three" and US spellings. True when Whisper can't run (nothing to check with)."""
+    import difflib
+    import re
+
+    words = lambda t: re.sub(r"[^a-z0-9' ]+", " ", t.lower()).split()  # noqa: E731
+    try:
+        from .align import _load_model
+
+        heard = words(" ".join(s.text for s in _load_model().transcribe(str(out_path), language="en", verbose=None).segments))
+    except Exception as e:  # Whisper missing or broken: the length check still runs
+        print(f"  ! couldn't check the take against its line ({type(e).__name__})")
+        return True
+    want = words(text)
+    found = sum(b.size for b in difflib.SequenceMatcher(None, want, heard, autojunk=False).get_matching_blocks())
+    return not want or (found >= 0.8 * len(want) and len(heard) <= 1.35 * len(want) + 1)
+
+
+# a take that runs this much past its line's last word says more than the line: gemini-3.8 has read lines twice and
+# read its delivery notes aloud ("...casually telling a friend something interesting, natural and warm")
+EXTRA_SPEECH_SEC = 1.5
+
+
+def _gemini(text: str, voice: str, out_path: Path, rate: str, plain: bool = False) -> list[Word]:
+    """plain: the line alone, no delivery notes (nothing extra to read aloud), for when a take said more."""
     key = os.getenv("GEMINI_API_KEY", "").strip()
     if not key:
         raise ValueError("Gemini voices need GEMINI_API_KEY (add it in Settings).")
-    model = os.getenv("GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts")
+    model = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts")
     pcm, reason = None, ""
-    for prompt in (f"{GEMINI_STYLE}\n{text}", f"{GEMINI_FALLBACK} {text}"):
+    for prompt in [text] if plain else [GEMINI_PROMPT.format(style=style, text=text) for style in (GEMINI_STYLE, GEMINI_FALLBACK)]:
         r = requests.post(GEMINI_TTS.format(model=model), headers={"x-goog-api-key": key}, timeout=120, json={
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {
@@ -102,10 +134,20 @@ def _gemini(text: str, voice: str, out_path: Path, rate: str) -> list[Word]:
     if pcm is None:  # a RuntimeError: synthesize() retries
         raise RuntimeError(f"Gemini TTS returned no audio for this line (finishReason {reason})")
     tempo = 1 + int(rate.strip("%") or 0) / 100  # Edge-style "+5%" as a tempo change
-    subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "s16le", "-ar", "24000", "-ac", "1",
+    # 2.5 models send raw 24 kHz PCM; gemini-3.8 sends a whole WAV, whose header/trailing chunks played as PCM = noise
+    raw = [] if pcm[:4] == b"RIFF" else ["-f", "s16le", "-ar", "24000", "-ac", "1"]
+    subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *raw,
                     "-i", "-", "-af", f"atempo={tempo:.3f}", "-f", "mp3", "-b:a", "128k", str(out_path)],
                    input=pcm, check=True)
-    return _timed(out_path, text, voice)
+    from .render import duration
+
+    words = _timed(out_path, text, voice)
+    extra = duration(out_path) - (words[-1].end if words else 0)
+    if extra > EXTRA_SPEECH_SEC:  # a RuntimeError: synthesize() asks again
+        raise RuntimeError(f"Gemini TTS said more than the line ({extra:.1f} s past its last word): asking again")
+    if voice.startswith("en-") and not says_the_line(out_path, text):  # Whisper only checks English reliably
+        raise RuntimeError("Gemini TTS didn't say the line as written (words missing, added or made up): asking again")
+    return words
 
 
 def synthesize(text: str, voice: str, out_path: Path, rate: str = "+0%") -> list[Word]:
@@ -116,7 +158,7 @@ def synthesize(text: str, voice: str, out_path: Path, rate: str = "+0%") -> list
     for attempt in range(1, ATTEMPTS + 1):
         try:
             if gemini:
-                return _gemini(text, voice, out_path, rate)
+                return _gemini(text, voice, out_path, rate, plain=attempt > 2)  # notes read aloud twice: drop them
             return asyncio.run(asyncio.wait_for(_synthesize(text, voice, out_path, rate), ATTEMPT_TIMEOUT_SEC))
         except (edge_tts.exceptions.EdgeTTSException, aiohttp.ClientError, RuntimeError, OSError, asyncio.TimeoutError):
             if attempt == ATTEMPTS:

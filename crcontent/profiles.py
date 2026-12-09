@@ -66,9 +66,10 @@ PROFILES: dict[str, ChannelProfile] = {p.id: p for p in (
                           "highlight": "#FFC857", "keyword": "#42C7D9", "outline": "soft_box", "case": "as_is",
                           "headline_color": "#F8FAFC", "headline_background": "#10202B", "hook_fill": "#FFC857",
                           "headline_style": "kicker"},
-        caption_font_preferences=["Montserrat", "Inter"],
-        headline_font_preferences=["Anton", "Bebas Neue", "Montserrat"],
-        emphasis_font_preferences=["Bebas Neue", "Anton"],
+        # Latin brand faces first; a Khmer project skips them (not Khmer-capable) and takes the Khmer one at the end
+        caption_font_preferences=["Montserrat", "Inter", "Khmer OS Battambang"],
+        headline_font_preferences=["Anton", "Bebas Neue", "Montserrat", "Khmer OS Bokor"],
+        emphasis_font_preferences=["Bebas Neue", "Anton", "Khmer OS Bokor"],
         look="natural",  # real animal colours, a little lift; never over-saturated
         sound_design_defaults=["crisp natural ambience", "subtle impacts on meaningful actions", "restrained whooshes"],
         voice_defaults="warm, curious, quick", voice="en-US-Puck-Gemini", voice_rate="+5%",
@@ -89,9 +90,9 @@ PROFILES: dict[str, ChannelProfile] = {p.id: p for p in (
                           "highlight": "#D8B977", "keyword": "#9CCBC3", "outline": "soft_box", "case": "as_is",
                           "headline_color": "#F0E8D8", "headline_background": "#101419", "hook_fill": "#B99A60",
                           "headline_style": "rule"},
-        caption_font_preferences=["Inter", "Montserrat"],
-        headline_font_preferences=["Cinzel", "Cormorant Garamond", "Bebas Neue", "Montserrat"],
-        emphasis_font_preferences=["Oswald", "Bebas Neue"],
+        caption_font_preferences=["Inter", "Montserrat", "Khmer OS Siemreap"],
+        headline_font_preferences=["Cinzel", "Cormorant Garamond", "Bebas Neue", "Montserrat", "Khmer OS Muol Light"],
+        emphasis_font_preferences=["Oswald", "Bebas Neue", "Khmer OS Muol Light"],
         look="film",  # warm, faint grain; light enough not to change what archive material shows
         motion="measured",  # deliberate reveals; impacts only on beats the script marks
         font_preferences=["Cinzel", "Inter", "Oswald", "Cormorant Garamond", "Bebas Neue", "Montserrat"],

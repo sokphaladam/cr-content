@@ -6,6 +6,7 @@ import { HISTORY, HISTORY_FIT } from "./HistoryPaper";
 import { PAPER, PAPER_FIT } from "./Paper";
 import { placed } from "./Placed";
 import { SizeCompare, type SizeProps } from "./SizeCompare";
+import { TUTORIAL } from "./Tutorial";
 import { WIDE } from "./Wide";
 import { Callout, DocumentExcerpt, KineticTitle, LowerThird, Newspaper, Process, SourceLabel, SplitCompare, Spotlight, Timeline, WildlifePoster } from "./Templates";
 
@@ -59,6 +60,10 @@ export const Root = () => (
       <Composition key={id} id={id} component={placed(C as never, PAPER_FIT.has(id) || HISTORY_FIT.has(id))} {...frame}
         defaultProps={{ accent, paper: "#F4F1EA", font: "", seconds: 3 } as never} />
     ))}
-
+    {/* the tutorial packs' marks and zoom (Tutorial.tsx): they draw on the real frame, 9:16 or 16:9, so they are their own wide design */}
+    {Object.entries(TUTORIAL).map(([id, C]) => (
+      <Composition key={id} id={id} component={placed(C as never, false, C as never)} {...frame}
+        defaultProps={{ accent, look: "clean", spot_x: 0.5, spot_y: 0.5, box_w: 0.2, box_h: 0.1, label: "", font: "", seconds: 2 } as never} />
+    ))}
   </>
 );

@@ -20,6 +20,7 @@ export class TimelinePlayer {
   private i = 0;
   private since = 0;
   private frame = 0;
+  private told = 0; // when the playhead was last reported while playing
 
   constructor(
     private url: (key: string) => string,
@@ -76,6 +77,8 @@ export class TimelinePlayer {
       return;
     }
     const seg = this.segs[i];
+    const cut = seg.cuts.find(([a, b]) => t >= a && t < b); // e.g. a split scene's second half: its take starts later
+    if (cut) t = cut[1];
     this.i = i;
     this.onPos(i, t);
     if (seg.key) {
@@ -93,6 +96,15 @@ export class TimelinePlayer {
     }
   }
 
+  /** The playhead while playing, at most ~20 times a second: each report redraws the editor, which on a long
+   * video (70 scenes) costs more than a 60 fps frame. The preview's video plays on its own clock meanwhile. */
+  private report(t: number) {
+    const at = performance.now();
+    if (at - this.told < 50) return;
+    this.told = at;
+    this.onPos(this.i, t);
+  }
+
   private tick = () => {
     if (this.mode === "stopped") return;
     const seg = this.segs[this.i];
@@ -104,7 +116,7 @@ export class TimelinePlayer {
         this.audio.currentTime = cut[1];
         t = cut[1];
       }
-      this.onPos(this.i, t);
+      this.report(t);
       if (this.audio.ended || t >= seg.duration - 0.02) {
         this.mode = "pad";
         this.since = performance.now();
@@ -113,7 +125,7 @@ export class TimelinePlayer {
       if (performance.now() - this.since >= this.pad * 1000) this.startAt(this.i + 1, 0);
     } else if (this.mode === "silent") {
       const t = (performance.now() - this.since) / 1000;
-      this.onPos(this.i, Math.min(t, seg.length));
+      this.report(Math.min(t, seg.length));
       if (t >= seg.length) this.startAt(this.i + 1, 0);
     }
     this.frame = requestAnimationFrame(this.tick);

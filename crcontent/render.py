@@ -140,11 +140,13 @@ CUT_ZOOMS = [1.0, 1.18, 1.08, 1.25, 1.12]  # the framings a clip punches between
 CLEAN_GRADE = "eq=contrast=1.04:saturation=1.08"
 
 
-def _pace_filter(W: int, H: int, impacts: list[float], cuts: list[float], hit_style: str = "") -> str:
+def _pace_filter(W: int, H: int, impacts: list[float], cuts: list[float], hit_style: str = "",
+                 aim: tuple[float, float] = (0.5, 0.5)) -> str:
     """Filter for a scene's pacing (pacing.impacts / pacing.cuts): at each cut the shot punches in or out to the next
     framing; on each hit it zooms in hard, shakes and flashes white for a few frames, as `hit_style` sets
     (pacing.HIT_STYLES: a video clip gets its zoom, shake and flash; the colour split and ring are photos only).
-    "null" without either."""
+    `aim`: where the subject is in the frame (x, y fractions): the punches zoom toward it, like face tracking
+    (zoompan keeps the window inside the picture). "null" without either."""
     from .pacing import hit_style as _hit_style
 
     hs = _hit_style(hit_style)
@@ -163,20 +165,34 @@ def _pace_filter(W: int, H: int, impacts: list[float], cuts: list[float], hit_st
     for k in range(len(CUT_ZOOMS) - 1, 0, -1):
         framing = f"if(eq(mod({n},{len(CUT_ZOOMS)}),{k}),{CUT_ZOOMS[k]},{framing})"
     z = f"({framing})*(1+{hs['zoom']}*({strike}))"  # firm, not wild (like fx.render_shot's impacts)
-    x = f"iw/2-iw/zoom/2+iw/zoom*{0.015 * hs['shake']:.4f}*({strike})*sin({T}*91)"
-    y = f"ih/2-ih/zoom/2+ih/zoom*{0.012 * hs['shake']:.4f}*({strike})*sin({T}*73)"
+    x = f"iw*{aim[0]:.3f}-iw/zoom/2+iw/zoom*{0.015 * hs['shake']:.4f}*({strike})*sin({T}*91)"
+    y = f"ih*{aim[1]:.3f}-ih/zoom/2+ih/zoom*{0.012 * hs['shake']:.4f}*({strike})*sin({T}*73)"
     flash = f"{0.85 * hs['flash'] / 0.92:.3f}*pow({hits('t')},4)" if impacts and hs["flash"] else "0"
     return (f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={W}x{H}:fps={FPS},"
             f"eq=brightness='{flash}':eval=frame,setsar=1,format=yuv420p")
+
+
+def _aim(src: tuple[int, int], size: tuple[int, int], focus: tuple[float, float]) -> tuple[float, float]:
+    """Where `focus` (fractions of the source picture) lands in the frame after _cover's scale and crop."""
+    s = max(size[0] / src[0], size[1] / src[1])
+    out = []
+    for n, f, frame in ((src[0] * s, focus[0], size[0]), (src[1] * s, focus[1], size[1])):
+        crop = min(max(n * f - frame / 2, 0), n - frame)
+        out.append(round((n * f - crop) / frame, 3))
+    return out[0], out[1]
 
 
 def _cover(W: int, H: int, focus: tuple[float, float] | None = None) -> str:
     """Scale to cover W x H and crop to it: centred, or around `focus` (x, y as fractions of the picture) and kept
     inside it."""
     crop = f"crop={W}:{H}"
+    if focus and isinstance(focus[0], (tuple, list)):  # a tracked path [(t, x, y)]: the crop follows it
+        from .eye_track import expr
+        focus = (expr(focus, 1), expr(focus, 2))
     if focus:
-        crop += (f":x='min(max(iw*{focus[0]:.3f}-ow/2,0),iw-ow)'"
-                 f":y='min(max(ih*{focus[1]:.3f}-oh/2,0),ih-oh)'")
+        x, y = (f"{v:.3f}" if isinstance(v, float) else f"({v})" for v in focus)
+        crop += (f":x='min(max(iw*{x}-ow/2,0),iw-ow)'"
+                 f":y='min(max(ih*{y}-oh/2,0),ih-oh)'")
     return f"scale={W}:{H}:force_original_aspect_ratio=increase,{crop},setsar=1,fps={FPS},format=yuv420p"
 
 
@@ -185,7 +201,8 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
                  footage2: Path | None = None, broll: list[tuple[Path, float, float]] = (),
                  bright: bool = False, impacts: list[float] = (), cuts: list[float] = (),
                  focus: tuple[float, float] | None = None, push: bool = False, speed: float = 1.0,
-                 hit_style: str = "") -> None:
+                 hit_style: str = "", enter: tuple[float, float] | None = None,
+                 track: bool = True) -> tuple[float, float] | None:
     """One scene: background cropped to `size` (9:16 by default) and looped/trimmed to the narration length.
 
     voice=None renders a silent track (music videos add the song in finalize); `start` skips into a video
@@ -196,10 +213,24 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
     on top, `footage2` below). `broll`: (clip or photo, at, seconds) cutaways that cover the frame for a while.
     `focus`: where the subject is in a video clip (x, y as fractions), so a fill crop keeps it in the frame instead
     of cutting it off-centre. `push`: a video clip gets a slow push-in (for one with no camera move of its own).
+    `track`: False keeps a fill crop still on `focus`.
+    `enter`: where the viewer's eye was at the end of the shot before (fractions of the frame): a tracked fill clip
+    opens with its subject there (eye trace). Returns where a tracked clip's subject ends on screen, else None.
     `speed`: a video clip plays this many times faster (2 = twice as fast, 0.5 = slow motion): a beat that shows a
     stretch of the clip longer or shorter than the voice (trimmed with a start and an end) fits its length.
     """
     W, H = size
+    photo = bool(footage and footage.suffix.lower() in IMAGE_EXTS)
+    exit_at = None
+    if footage and not photo and layout == "fill" and not drift and track:
+        from . import eye_track  # the crop follows the subject, and opens where the last shot left the eye
+        try:
+            src = _size(footage)
+        except (subprocess.CalledProcessError, KeyError, IndexError):  # unreadable: the crop stays still
+            src = (W, H)
+        room = abs(src[0] / src[1] - W / H) > 0.02 * W / H  # same shape (16:9 into 16:9): nothing to move
+        if room and (path := eye_track.track(footage, start, length, speed, focus)):
+            focus, exit_at = eye_track.framing(path, src, size, enter)
     fit = _cover(W, H, focus)
     if drift:
         # 6% bigger than the frame, then the crop window glides from one side to the other over the shot
@@ -207,7 +238,7 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
         x = f"(iw-ow)*n/{frames}" if drift > 0 else f"(iw-ow)*(1-n/{frames})"
         fit = (f"scale={round(W * 1.06) // 2 * 2}:{round(H * 1.06) // 2 * 2}:force_original_aspect_ratio=increase,"
                f"fps={FPS},crop={W}:{H}:x='{x}':y='(ih-oh)/2',setsar=1,format=yuv420p")
-    if look:
+    if look and not (bright and look == "natural"):  # Natural keeps the opening shot's lift below
         from .styles import look_filter
         grade = look_filter(look)
     elif bright:
@@ -218,7 +249,6 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
         # clean: no darkening (it lifted nothing but haze and crushed nothing either); captions carry their own
         # outline and box, so they read on bright frames anyway
         grade = CLEAN_GRADE
-    photo = bool(footage and footage.suffix.lower() in IMAGE_EXTS)
     retime = f"setpts=PTS/{speed:.4f}," if footage and not photo and abs(speed - 1.0) > 0.01 else ""
     inputs = _media_input(footage, length, start, size)
     if layout == "split":
@@ -262,7 +292,12 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
         vf += (f";[{n_inputs}:v]{slow}{_cover(W, H)},trim=duration={seconds:.3f},setpts=PTS-STARTPTS+{at:.3f}/TB,{grade}{dissolve}[b{k}];"
                f"[{current}][b{k}]overlay=enable='between(t,{at:.3f},{at + seconds:.3f})':eof_action=pass[o{k}]")
         current = f"o{k}"
-    vf += f";[{current}]{_pace_filter(W, H, impacts, cuts, hit_style)}[v]"
+    aim = (0.5, 0.5)
+    if exit_at and not push:
+        aim = exit_at  # the tracked crop keeps the subject about here
+    elif focus and footage and layout == "fill" and not drift and not push and (impacts or cuts):
+        aim = _aim(_size(footage), (W, H), focus)
+    vf += f";[{current}]{_pace_filter(W, H, impacts, cuts, hit_style, aim)}[v]"
 
     audio_index = sum(1 for a in inputs if a == "-i")
     audio_in = ["-i", str(voice)] if voice else ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
@@ -274,6 +309,7 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
          *intermediate(),
          "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
          str(out)], timeout=SCENE_TIMEOUT + SCENE_TIMEOUT_PER_SECOND * length)
+    return exit_at
 
 
 def concat(clips: list[Path], workdir: Path, out_name: str) -> Path:

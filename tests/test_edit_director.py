@@ -261,3 +261,8 @@ def test_a_long_videos_chapter_card_gets_no_graphic_under_it():
     assert not any(d["clip"]["start"] < card[1] and card[0] < d["clip"]["start"] + d["clip"]["duration"] for d in by(out, "graphic"))
     short = edit_director.propose(s, p, L)  # a Short has no chapter cards: scene 1 as before
     assert next(d for d in by(short, "graphic") if d["clip"]["template"] == "LowerThird")["clip"]["start"] == L[0] + 0.3
+
+
+def test_a_fact_range_stays_one_number():
+    d = edit_director.script_graphic("Fact | 15–20 minutes", 0.0, 5.0, 0, None, edit_director._graphic)
+    assert d["clip"]["props"]["shown"] == "15–20" and d["clip"]["props"]["unit"].lower() == "minutes"

@@ -49,6 +49,13 @@ def _history() -> list[dict]:
     return [_color(default="#B99A60"), _color("paper", "#EDE3CC", "Paper colour")]
 
 
+def _tut() -> list[dict]:
+    return [_num("spot_x", 0.5, 0, 1, "Detail across", 0.01), _num("spot_y", 0.4, 0, 1, "Detail down", 0.01),
+            _num("box_w", 0.2, 0.02, 1, "Detail width", 0.01), _num("box_h", 0.08, 0.02, 1, "Detail height", 0.01),
+            _text("label", "", 32, "Label"), _choice("look", "clean", ["clean", "marker"], "Look", "style"), _color(),
+            _choice("enter", "none", ENTERS, "Comes in", "motion"), _choice("exit", "fade", ENTERS, "Goes out", "motion")]
+
+
 def placement(x=0.5, y=0.5, enter="pop", exit="fade") -> list[dict]:
     # at_x / at_y, not x / y: Fact has its own y (px, Shorts mode sets it)
     return [_num("at_x", x, 0, 1, "Across", 0.01, "position"), _num("at_y", y, 0, 1, "Down", 0.01, "position"),
@@ -189,9 +196,16 @@ TEMPLATES = {
         _text("headline", "Discover the Files History Forgot", 70, "Title", required=True), _text("tagline", "follow for more", 40, "Handwritten line"),
         _text("handle", "", 40, "Handle"), _text("drawing", "", 40, "Line drawing (file)"), *_history()],
         place={"enter": "none", "exit": "none"}),
+    # the tutorial packs (tutorial.py, remotion/src/Tutorial.tsx): placed on the detail a screen recording changes,
+    # in fractions of the real frame; no shared placement (they sit where the detail is)
+    "TutMark": _t("Tutorial mark", "A circle, box or arrow drawn on a detail of the recording, with a step label.", 2.2, _tut() + [
+        _choice("shape", "circle", ["circle", "box", "arrow"], "Shape")]),
+    "TutZoom": _t("Tutorial zoom", "The picture freezes and zooms into a detail, ringed, then zooms back out.", 2.4, _tut() + [
+        _num("zoom", 2.2, 1.2, 4, "Zoom", 0.1)]),
 }
 
 
+FREEZES = {"Spotlight", "TutZoom"}  # graphics drawn over the frame where they start, frozen (timeline.graphic_clips)
 # whole-frame cards that cover the caption band: no captions while one is on screen (pipeline, LivePreview.tsx)
 FULL_CARDS = {"WildlifePoster", "HistEndCard"}
 # graphics that draw the scene's headline themselves (and full cards): the captions' headline steps aside

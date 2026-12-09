@@ -421,3 +421,26 @@ def test_the_new_footage_steps_can_be_switched_off(stock, monkeypatch):
     off = {"footage": {**CFG["footage"], "technical_check": False, "library": False}}
     out = shot_footage.find(make_plan(), None, off, shot_ids=["shot-002-1"], client=stock.vision, log=lambda m: None)
     assert out.shots[1].footage.match == "good" and out.shots[1].footage.quality_label == "" and measured == []
+
+
+def test_results_naming_the_subject_and_action_are_checked_first():
+    shot = director_plan.Shot(id="s", scene_id="c", subject="Common raven (Corvus corax)", action="bending a wire into a hook",
+                              evidence="exact_action")
+    found = [
+        {"source": "pixabay", "id": 1, "kind": "video", "tags": "crow, bird, city"},             # a look-alike
+        {"source": "mixkit", "id": 2, "kind": "video"},                                          # says nothing
+        {"source": "pexels", "id": 3, "kind": "video", "tags": "raven perched on a branch"},     # subject only
+        {"source": "pexels", "id": 4, "kind": "photo", "tags": "raven bending wire hook"},       # a photo can't show it
+        {"source": "pixabay", "id": 5, "kind": "video", "tags": "raven, bends, wire, hook, tool"},  # subject + action
+    ]
+    assert [m["id"] for m in shot_footage.by_relevance(found, shot)] == [5, 3, 2, 1, 4]
+    assert shot_footage.relevance(found[0], shot) == 0.0 and shot_footage.relevance(found[1], shot) is None
+    # a shot that needs only the subject: a well-tagged photo may come first
+    still = shot.model_copy(update={"evidence": "subject"})
+    assert shot_footage.by_relevance(found, still)[0]["id"] in (4, 5)
+
+
+def test_stems_match_word_forms():
+    assert {shot_footage._stem(w) for w in ("eating", "eats", "eat")} == {"eat"}
+    assert shot_footage._stem("swimming") == shot_footage._stem("swims") == "swim"
+    assert shot_footage._stem("butterflies") == "butterfly"

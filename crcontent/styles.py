@@ -184,7 +184,7 @@ def preset_style(name: str) -> LyricStyle:
 # light: no grade darkens by more than 0.03 (pastel pictures turn muddy), vignettes are gentle, and film grain is
 # faint (animated noise at any strength eats the encoder's bitrate and turns to blocks after upload).
 LOOKS: dict[str, dict[str, str]] = {
-    "natural": {"label": "Natural", "vf": "eq=saturation=1.08"},
+    "natural": {"label": "Natural", "vf": "eq=contrast=1.05:saturation=1.08"},  # as rich as no look (render.CLEAN_GRADE)
     "cinematic": {"label": "Cinematic", "vf": (
         "colorbalance=rs=-0.06:gs=-0.01:bs=0.08:rh=0.07:gh=0.02:bh=-0.07,"
         "eq=contrast=1.1:saturation=1.05:brightness=-0.03,vignette=angle=PI/6")},

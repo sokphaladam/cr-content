@@ -54,6 +54,7 @@ import { usePaneWidth } from "@/lib/appearance";
 import { touched } from "@/lib/clips";
 import { DraftHistory } from "@/lib/draftHistory";
 import { useDraftTimeline, type Voiced } from "@/lib/useDraftTimeline";
+import { useUploadsLandscape } from "@/lib/useUploadShape";
 
 const AUTOSAVE_MS = 800;
 
@@ -92,8 +93,12 @@ function Studio() {
     name: string; title: string; voices: Record<string, Omit<Voiced, "sig">>; pad: number; pkg: LongPackage | null;
     building: boolean; waiting: { voice: number; footage: number; total: number } | null; wait: string[]; jobId?: string;
   } | null>(null);
+  // a Short of landscape uploads (a screen recording) renders 16:9, so its preview is wide too
+  const uploadsWide = useUploadsLandscape(draft?.scenes.map((s) => s.media) ?? []);
+  const landscape = !!longVideo || uploadsWide;
   const longVideoRef = useRef(longVideo);
   const longNotes = useRef(""); // what the last save of a long video couldn't use (said once, not on every save)
+  const saveError = useRef(""); // the last save's error, shown once
   useEffect(() => {
     longVideoRef.current = longVideo;
   }, [longVideo]);
@@ -333,14 +338,33 @@ function Studio() {
               return;
             }
             // a long video isn't a Shorts draft: its edits go back into its own job
-            const { notes } = await api.saveLongDraft(long.name, data.script.scenes, data.script.clips ?? [], data.script.tracks ?? {},
+            const { notes, split } = await api.saveLongDraft(long.name, data.script.scenes, data.script.clips ?? [], data.script.tracks ?? {},
               { voice: data.voice, rate: data.rate, music: data.music }, data.script.captions, data.script.facts,
               { caption: data.script.caption, hashtags: data.script.hashtags, sources: data.script.sources ?? "", pinned_comment: data.script.pinned_comment ?? "" });
+            if (split && Object.keys(split).length) {
+              // a split scene's later pieces are scenes of their own now: they take the numbers the job gave them, so
+              // the next save edits those scenes instead of splitting the first one again (not an edit: no undo step)
+              setDraftState((x) => {
+                if (!x || longVideoRef.current?.name !== long.name) return x;
+                const seen = new Map<number, number>();
+                return {
+                  ...x,
+                  scenes: x.scenes.map((sc) => {
+                    const fresh = sc.source_n != null ? split[sc.source_n] : undefined;
+                    if (!fresh) return sc;
+                    const k = seen.get(sc.source_n!) ?? 0;
+                    seen.set(sc.source_n!, k + 1);
+                    return k > 0 && fresh[k - 1] ? { ...sc, source_n: fresh[k - 1] } : sc;
+                  }),
+                };
+              });
+            }
             const said = notes.join("\n");
             if (said && said !== longNotes.current) toast(said, "info");
             longNotes.current = said;
             lastSaved.current = body;
             setSaveState("saved");
+            saveError.current = "";
             return;
           }
           if (forId) {
@@ -352,9 +376,14 @@ function Studio() {
           }
           lastSaved.current = body;
           setSaveState("saved");
+          saveError.current = "";
           void loadDrafts();
-        } catch {
+        } catch (e) {
           setSaveState("error");
+          // the engine's reason (rendering, still getting footage, ...), said once: "not saved" alone reads as a crash
+          const why = (e as Error).message;
+          if (why && why !== saveError.current) toast(`Not saved: ${why}`, "error");
+          saveError.current = why;
         }
       });
       return saveQueue.current;
@@ -812,7 +841,7 @@ function Studio() {
         draft
           ? {
               timeline,
-              landscape: !!longVideo,
+              landscape,
               music: draft.music || (options?.music.length ? "" : "none"),
               options,
               edit: {
@@ -820,7 +849,7 @@ function Studio() {
                 look: draft.look,
                 motion: draft.motion,
                 longPackage: longVideo?.pkg ?? null,
-                landscape: !!longVideo,
+                landscape,
                 building: !!longVideo?.building,
                 setCaptions: (patch) =>
                   setDraft((d) => ({

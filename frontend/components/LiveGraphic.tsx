@@ -8,6 +8,7 @@ import { Fact } from "../../remotion/src/Fact";
 import { HISTORY, HISTORY_FIT } from "../../remotion/src/HistoryPaper";
 import { PAPER, PAPER_FIT } from "../../remotion/src/Paper";
 import { placed } from "../../remotion/src/Placed";
+import { TUTORIAL } from "../../remotion/src/Tutorial";
 import { WIDE } from "../../remotion/src/Wide";
 import {
   Callout, DocumentExcerpt, KineticTitle, LowerThird, Newspaper, Process, SourceLabel, SplitCompare, Spotlight, Timeline, WildlifePoster,
@@ -24,7 +25,9 @@ const LIVE: Record<string, ComponentType<any>> = Object.fromEntries(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .map(([id, c]) => [id, placed(c as ComponentType<any>, id === "Spotlight" || id === "WildlifePoster", (WIDE as Record<string, ComponentType<any>>)[id])])
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    .concat([...Object.entries(PAPER), ...Object.entries(HISTORY)].map(([id, c]) => [id, placed(c as ComponentType<any>, PAPER_FIT.has(id) || HISTORY_FIT.has(id))])),
+    .concat([...Object.entries(PAPER), ...Object.entries(HISTORY)].map(([id, c]) => [id, placed(c as ComponentType<any>, PAPER_FIT.has(id) || HISTORY_FIT.has(id))]))
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    .concat(Object.entries(TUTORIAL).map(([id, c]) => [id, placed(c as ComponentType<any>, false, c as ComponentType<any>)])),
 );
 
 export const playsLive = (template: string) => template in LIVE;

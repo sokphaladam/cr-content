@@ -36,6 +36,23 @@ def sound_events(script: VideoScript, length: float, log=print, left_out: dict |
     return out
 
 
+def frame_taker(work, video: str = "joined.mp4", log=print):
+    """frame_at for graphic_clips: the picture of work/<video> at a second, as a data: URL ("" when it can't)."""
+    from .render import run
+    from .shorts import motion
+
+    def frame_at(sec: float) -> str:
+        still = work / f"freeze_{sec:.2f}.jpg"
+        try:
+            run(["ffmpeg", "-y", "-v", "error", "-ss", f"{sec:.3f}", "-i", str(work / video), "-frames:v", "1",
+                 "-q:v", "2", str(still)])
+            return motion._data_url(still, "image/jpeg")
+        except (RuntimeError, OSError):
+            log(f"      ! couldn't take the frame at {sec:.1f} s for a frozen graphic; it shows the moving picture")
+            return ""
+    return frame_at
+
+
 def graphic_clips(script: VideoScript, length: float, house: dict, log=print, frame_at=None,
                   left_out: dict | None = None) -> list[dict]:
     """The graphics track as shorts.motion.overlay clips ({id, at, props}), bottom layer first. Props are checked
@@ -59,7 +76,7 @@ def graphic_clips(script: VideoScript, length: float, house: dict, log=print, fr
             if left_out is not None:
                 left_out[c.id] = "it starts after the video ends"
             continue
-        if c.template == "Spotlight" and props.get("freeze") == "yes" and frame_at:
+        if c.template in gt.FREEZES and props.get("freeze", "yes") == "yes" and frame_at:
             props["photo"] = frame_at(c.start) or ""
         seconds = round(min(c.duration, length - c.start), 3)
         out.append({"id": c.template, "at": c.start, "clip": c.id, "props": {**props, **house, "seconds": seconds}})

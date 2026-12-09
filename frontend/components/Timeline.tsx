@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeftToLine, ChevronDown, Maximize2, ChevronUp, Copy, Eye, EyeOff, Keyboard, Lock, LockOpen, Pause, Play, Plus, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { api, fileUrl, type Clip, type TrackName, type TrackState } from "@/lib/api";
 import { duplicateIn, makeClip, moveTo, nudge, pasteAt, replace, rippleDelete, snap, SNAP_PX, snapTargets, splitAt, trackOf, trimEnd, trimStart } from "@/lib/clips";
 import { houseProps, templateDefaults } from "@/lib/templates";
@@ -39,7 +39,7 @@ const SHORTCUTS: [string, string][] = [
   ["Esc", "Select only the main clip again"],
   ["Ctrl + C / Ctrl + V", "Copy / paste at the playhead (works across drafts)"],
   ["Ctrl + D", "Duplicate"],
-  ["S", "Split at the playhead"],
+  ["S", "Split at the playhead (no clip selected: split the scene there)"],
   ["Q / W", "Trim the start / end to the playhead"],
   ["Ctrl + scroll", "Zoom the timeline"],
   ["← / →", "Nudge 0.1 s (Shift: 1 s)"],
@@ -70,7 +70,11 @@ function useCache<T>(keys: string[], load: (key: string) => Promise<T>) {
   return items;
 }
 
-function Waveform({ seg, peaks, pps }: { seg: Segment; peaks: Peaks; pps: number }) {
+// memo: a long video's waveforms are ~50 values a second of voice each; rebuilt only when their scene's audio,
+// cuts or the zoom change, not on every playhead frame or unrelated edit
+const sameWave = (a: { seg: Segment; peaks: Peaks; pps: number }, b: { seg: Segment; peaks: Peaks; pps: number }) =>
+  a.peaks === b.peaks && a.pps === b.pps && a.seg.length === b.seg.length && (a.seg.cuts === b.seg.cuts || (!a.seg.cuts.length && !b.seg.cuts.length));
+const Waveform = memo(function Waveform({ seg, peaks, pps }: { seg: Segment; peaks: Peaks; pps: number }) {
   const bars: string[] = [];
   const every = Math.max(1, Math.round(peaks.rate / Math.min(pps, peaks.rate))); // about one bar per pixel
   for (let i = 0; i < peaks.peaks.length; i += every) {
@@ -85,10 +89,10 @@ function Waveform({ seg, peaks, pps }: { seg: Segment; peaks: Peaks; pps: number
       <path d={bars.join("")} stroke="currentColor" strokeWidth={1} strokeLinecap="round" />
     </svg>
   );
-}
+}, sameWave);
 
 /** A sound clip's waveform: the trimmed part of its file. */
-function ClipWave({ c, peaks, pps }: { c: Clip; peaks: Peaks; pps: number }) {
+const ClipWave = memo(function ClipWave({ c, peaks, pps }: { c: Clip; peaks: Peaks; pps: number }) {
   const bars: string[] = [];
   const every = Math.max(1, Math.round(peaks.rate / Math.min(pps, peaks.rate)));
   const from = Math.floor(c.source_in * peaks.rate);
@@ -102,7 +106,7 @@ function ClipWave({ c, peaks, pps }: { c: Clip; peaks: Peaks; pps: number }) {
       <path d={bars.join("")} stroke="currentColor" strokeWidth={1} />
     </svg>
   );
-}
+});
 
 /** A small toggle in a lane's header (mute, solo, lock, hide). */
 function LaneToggle({ on, label, onClick, children }: { on: boolean; label: string; onClick: () => void; children: ReactNode }) {
@@ -193,6 +197,62 @@ export function Timeline({
     const next = side === "start" ? trimStart(sel, now) : trimEnd(sel, now);
     setClips((cs) => replace(cs, sel.id, () => [next]));
   };
+  // CapCut's split on the main track: the scene under the playhead becomes two in the pause before the word there.
+  // Each half keeps its piece of the same voiceover (the second plays it with the first's part cut out, the long
+  // video's save cuts the file: editor._split_voice) and the footage carries on where the first half stops.
+  const splitHere = (() => {
+    const seg = segments[timeline.pos.i];
+    const v = seg?.voice;
+    if (!seg || !v) return null;
+    const said = v.words.filter((w) => !seg.cuts.some(([a, b]) => w.start >= a && w.start < b));
+    const k = said.findIndex((w) => (w.start + w.end) / 2 >= timeline.pos.t); // the first word of the second half
+    const last = said[said.length - 1];
+    if (k < 0 && last && timeline.pos.t > last.end + 0.05 && timeline.pos.t < v.duration - 0.2) {
+      // in the silence after the last word: the second half is that silence (a silent scene, e.g. to delete it)
+      const cut = Math.round(timeline.pos.t * 1000) / 1000;
+      return { seg, v, c: seg.scene.narration.length, head: seg.scene.narration, tail: "", cut, split: cut - cutBefore(seg.cuts, cut) + timeline.pad };
+    }
+    const c = k > 0 ? said[k].at?.[0] : undefined; // where it starts in the narration
+    if (c === undefined) return null;
+    const head = seg.scene.narration.slice(0, c).trim();
+    const tail = seg.scene.narration.slice(c).trim();
+    if (!head || !tail) return null;
+    const cut = Math.round(((said[k - 1].end + said[k].start) / 2) * 1000) / 1000; // in the voiceover's seconds
+    return { seg, v, c, head, tail, cut, split: cut - cutBefore(seg.cuts, cut) + timeline.pad }; // split: first half's length
+  })();
+  const doSplitScene = () => {
+    if (!splitHere) return;
+    const { seg, v, c, head, tail, cut, split } = splitHere;
+    const s = seg.scene;
+    const uid2 = `${s.uid}-${Math.random().toString(36).slice(2, 7)}`;
+    const valid = s.cuts_key === v.key; // the transcript's cuts belong to this take
+    const first: DraftScene = {
+      ...s, narration: head,
+      cuts: valid ? seg.cuts.filter(([a]) => a < cut).map(([a, b]) => [a, Math.min(b, cut)]) : s.cuts,
+      broll: s.broll?.filter((b) => b.at < split).map((b) => ({ ...b, duration: Math.min(b.duration, split - b.at) })),
+    };
+    const second: DraftScene = {
+      ...s, uid: uid2, narration: tail, on_screen_text: "", chapter: undefined, transition: "cut", texts: undefined, sound: undefined,
+      ...(tail
+        ? { cuts: [[0, cut], ...(valid ? seg.cuts.filter(([, b]) => b > cut).map(([a, b]): [number, number] => [Math.max(a, cut), b]) : [])], cuts_key: v.key }
+        : { cuts: undefined, cuts_key: undefined, seconds: Math.round((v.duration - cut + timeline.pad) * 1000) / 1000 }), // + the pause after, as rendered; the long save cuts the file by it
+      media_start: (s.media_start ?? 0) + split * (s.speed || 1),
+      broll: s.broll?.filter((b) => b.at + b.duration > split).map((b) => ({ ...b, at: Math.max(0, b.at - split), duration: b.duration - Math.max(0, split - b.at) })),
+    };
+    timeline.adoptVoices({
+      [s.uid]: { key: v.key, duration: cut, narration: head, words: v.words.filter((w) => w.start < cut) },
+      ...(tail && {
+        [uid2]: {
+          key: v.key, duration: v.duration, narration: tail,
+          words: v.words.filter((w) => w.start >= cut).map((w) => ({ ...w, at: w.at && [w.at[0] - c, w.at[1] - c] })),
+        },
+      }),
+    });
+    setDraft((d) => {
+      const i = d.scenes.findIndex((x) => x.uid === s.uid);
+      return i < 0 ? d : { ...d, scenes: [...d.scenes.slice(0, i), first, second, ...d.scenes.slice(i + 1)] };
+    });
+  };
   const doDuplicate = () => {
     if (!sel || selLocked) return;
     const next = duplicateIn(clips, sel.id);
@@ -230,9 +290,9 @@ export function Timeline({
     onSelectClip?.(c.id, false);
   };
   // keys for the selected clip (not while typing): Delete, S splits at the playhead, Ctrl+D duplicates, arrows nudge
-  const keys = useRef({ doTrim, doSplit, doDuplicate, doDelete, doCopy, doPaste, sel, selLocked, editable, clips, timeline, open });
+  const keys = useRef({ doTrim, doSplit, doSplitScene, doDuplicate, doDelete, doCopy, doPaste, sel, selLocked, editable, clips, timeline, open });
   useEffect(() => {
-    keys.current = { doTrim, doSplit, doDuplicate, doDelete, doCopy, doPaste, sel, selLocked, editable, clips, timeline, open };
+    keys.current = { doTrim, doSplit, doSplitScene, doDuplicate, doDelete, doCopy, doPaste, sel, selLocked, editable, clips, timeline, open };
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -250,7 +310,8 @@ export function Timeline({
       else if (mod && key === "a" && k.open && k.clips.length) {
         onSelectClip?.(k.clips[0].id, false);
         setPicked(k.clips.slice(1).map((c) => c.id));
-      } else if (!k.sel) return;
+      } else if (key === "s" && !mod && !k.sel) k.doSplitScene();
+      else if (!k.sel) return;
       else if (key === "escape") setPicked([]);
       else if (e.key === "Delete" || e.key === "Backspace") k.doDelete(e.shiftKey);
       else if (key === "s" && !mod) k.doSplit();
@@ -496,6 +557,11 @@ export function Timeline({
                   <ArrowLeftToLine className="size-4" />
                 </IconButton>
               </div>
+            )}
+            {!sel && (
+              <IconButton label="Split the scene at the playhead (S)" disabled={!splitHere} onClick={doSplitScene}>
+                <Scissors className="size-4" />
+              </IconButton>
             )}
             {group.length > 1 && <span className="text-sm text-ink-soft">{group.length} clips selected</span>}
             <div className="ml-auto flex items-center gap-1">

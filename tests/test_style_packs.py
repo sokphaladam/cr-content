@@ -80,3 +80,29 @@ def test_a_long_video_gets_no_hook_page_rip_or_end_card_and_skips_chapter_cards(
     got = picks(out)
     assert not {t for _, t in got} & {"PaperHook", "PaperRip", "WildlifePoster"}
     assert (2, "PaperFact") not in got  # the chapter card holds the start of scene 3
+
+
+def test_a_long_video_keeps_graphics_off_its_end_screen():
+    lengths = [9.0] * len(SIX)  # 54 s: the end screen holds the last 15 s
+    out = sp.propose(script(*SIX), None, lengths, wide=True)
+    assert all(d["clip"]["start"] + d["clip"]["duration"] <= 54 - 15 for d in out["decisions"] if "clip" in d)
+
+
+def test_the_wildlife_end_card_asks_the_captions_question():
+    s = script(*SIX)
+    s.caption = "Crows hold funerals. Would a crow remember your face?"
+    out = sp.propose(s, None, [9.0] * len(s.scenes))
+    poster = next(d for d in out["decisions"] if d["clip"]["template"] == "WildlifePoster")["clip"]["props"]
+    assert poster["body"] == "Would a crow remember your face?" and poster["footer"] == "Follow for more"
+
+
+def test_clues_are_numbered_and_a_banner_is_never_cut_mid_phrase(monkeypatch):
+    roles = ["pattern_interrupt", "mini_payoff", "stakes", "mini_payoff", "stakes", "mini_payoff"]
+    monkeypatch.setattr(sp, "beats", lambda s, p: [{"phase": sp.PHASE_OF[r], "role": r, "tension": 50, "question": "",
+                                                     "source": "plan"} for r in roles])
+    texts = ["", "Grief?", "Its neighbours learn the face too", "A warning", "Seen = eaten", "A lesson"]
+    out = sp.propose(script(*(["It moves."] * 6), texts=texts), None, [10] * 6, end_card=False)
+    clues = [d["clip"]["props"]["label"] for d in out["decisions"] if d["clip"]["template"] == "PaperClue"]
+    assert clues == ["Clue 1", "Clue 2", "Clue 3"]
+    banners = [d["clip"]["props"]["text"] for d in out["decisions"] if d["clip"]["template"] == "PaperBanner"]
+    assert banners == ["Seen = eaten"]  # the 33-character line gets no banner rather than "...learn the"
