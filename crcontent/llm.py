@@ -90,7 +90,7 @@ def _parts(content) -> list[dict]:
     for b in content:
         if b.get("type") == "text":
             parts.append({"text": b["text"]})
-        elif b.get("type") == "image":
+        elif b.get("type") in ("image", "video"):  # video: source media_type "video/mp4", inline base64
             src = b["source"]
             parts.append({"inlineData": {"mimeType": src["media_type"], "data": src["data"]}})
     return parts

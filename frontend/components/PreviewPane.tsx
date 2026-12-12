@@ -687,9 +687,9 @@ function ThumbnailCard({ detail, onChange }: { detail: VideoDetail; onChange: (s
             placeholder="A silhouette against a neon city at night, the headline asks a question"
             className="field-input resize-y py-1.5 text-base leading-snug"
           />
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm text-ink-soft">Describe the picture, words or mood you want.</span>
-            <div className="flex gap-1.5">
+          <span className="text-sm text-ink-soft">Describe the picture, words or mood you want.</span>
+          <div>
+            <div className="flex flex-wrap gap-1.5">
             <Button size="sm" variant={ideas && !coverIdea ? "ghost" : "primary"} icon={<Sparkles className="size-3.5" />} loading={suggesting} onClick={suggest}>
               {ideas ? "New ideas" : "Suggest covers"}
             </Button>
@@ -698,7 +698,7 @@ function ThumbnailCard({ detail, onChange }: { detail: VideoDetail; onChange: (s
             </Button>
             </div>
           </div>
-          {painting && <p className="m-0 text-sm text-ink-soft">Nano Banana 3 is painting one cover from your video&apos;s payoff… about a minute. Uses one Gemini image.</p>}
+          {painting && <p className="m-0 text-sm text-ink-soft">Gemini is watching your video, then Nano Banana 3 paints one cover from its strongest moment… 1–2 minutes. Uses one Gemini image.</p>}
           {suggesting && <p className="m-0 text-sm text-ink-soft">Gemini is picking frames, writing headlines and designing each cover… about a minute.</p>}
           {ideas && (
             <>

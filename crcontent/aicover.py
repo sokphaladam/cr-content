@@ -1,41 +1,68 @@
-"""One AI cover picture from Nano Banana 3 (Gemini's image model): a video frame often doesn't show the title's
+"""One AI cover from Nano Banana 3 (Gemini's image model): a video frame often doesn't show the title's
 subject big and striking, so the model paints that picture, using the payoff frame as reference so it fits the
-video. It draws no words; our own headline goes on top (sharp, our fonts, Khmer included). One cover per click:
+video. It also sets the headline, a ribbon tag and a fact badge in designed type (as the Gemini app does);
+in Khmer it draws no words and our own headline goes on top. One cover per click:
 each picture costs Gemini credit."""
 import base64
 import hashlib
 import json
 import os
+import subprocess
+import tempfile
 from pathlib import Path
 
 import requests
 
 from . import llm, thumbs
 from .config import CACHE_DIR
+from .render import duration
 
 MODEL = os.getenv("COVER_IMAGE_MODEL", "gemini-nano-banana-3")  # Google's id for "Nano Banana 3"
 TIMEOUT = 180
 
 
-def prompt(info: dict, direction: str, idea: str = "") -> str:
+def prompt(info: dict, direction: str, idea: str = "", headline: str = "", typeset: dict | None = None) -> str:
+    """typeset {headline, emphasis, tag, badge}: Nano Banana draws the words too (designed type, like the Gemini
+    app does); None: a clean picture, our own headline goes on top (Khmer, which image models garble)."""
     lines = [
-        "Paint the background picture for a YouTube thumbnail. It must make a viewer stop scrolling and click.",
+        f"Make {'a finished YouTube thumbnail' if typeset else 'the background picture for a YouTube thumbnail'}. "
+        "It must make a viewer stop scrolling and click.",
         f"The video: {json.dumps(info, ensure_ascii=False)}",
         "Show the exact subject the title promises (the animal, person or object it names), big, filling about half "
         "the frame, sharp, at its most striking moment (the payoff when given), with the title's emotion on screen: "
         "gross if it says disgusting, dangerous if it says deadly, strange if it says weird.",
         "Accurate to reality: the right species and anatomy, nothing invented. Use the reference frame from the "
         "video for what the subject looks like.",
-        "Dark or plain background behind the subject, strong light on it, one warm accent colour (yellow, orange or "
-        "red). Not mostly blue-green. Simple: readable at 160 pixels wide.",
-        "Leave one side calm and empty for a headline added later.",
-        "Absolutely no text, letters, numbers, logos or watermarks in the picture.",
+        "Dark or plain background behind the subject, strong light on it, one warm accent colour"
+        ". Not mostly blue-green. Simple: readable at 160 pixels wide.",
     ]
+    if typeset:
+        lines += [
+            "Design the finished thumbnail, text included, like a top wildlife/documentary YouTube channel:",
+            f"- Headline, huge, heavy condensed sans-serif, all caps, white with a dark outline and drop shadow: "
+            f"\"{typeset['headline']}\". Set \"{typeset['emphasis']}\" in it in a bold gradient, bigger.",
+        ]
+        if typeset.get("tag"):
+            lines.append(f"- Above it, a small tilted ribbon label with black text: \"{typeset['tag']}\".")
+        if typeset.get("badge"):
+            lines.append(f"- Below it, a white tilted sticker badge with black text: \"{typeset['badge']}\".")
+        lines += ["- Spell every word exactly as given. No other text, logos or watermarks.",
+                  "- Text in the upper part, never covering the subject's face; the subject large in the lower part."]
+    else:
+        lines += ["Leave one side calm and empty for a headline added later.",
+                  "Absolutely no text, letters, numbers, logos or watermarks in the picture."]
     if direction:
-        lines.append(f"Art direction: {direction}")
+        lines.append(f"The picture to paint: {direction}")
+    if headline and not typeset:
+        lines.append(f"The headline that will sit on it (do not write it): {headline}. The picture must show it.")
     if idea.strip():
         lines.append(f"The creator's idea, follow it: {idea.strip()}")
     return "\n".join(lines)
+
+
+def _log(title: str, text: str) -> None:
+    """The prompt as sent, in the engine console, so you can read what the cover was asked for."""
+    print(f"\n===== [ai cover] {title} =====\n{text}\n===== end =====", flush=True)
 
 
 def paint(text: str, reference: bytes | None, aspect: str, api_key: str = "") -> bytes:
@@ -43,6 +70,7 @@ def paint(text: str, reference: bytes | None, aspect: str, api_key: str = "") ->
     key = api_key or os.getenv("GEMINI_API_KEY", "").strip()
     if not key:
         raise llm.AuthenticationError("GEMINI_API_KEY is not set (add it to .env)", 401)
+    _log(f"Nano Banana ({MODEL}, {aspect}, reference frame: {'yes' if reference else 'no'})", text)
     parts: list[dict] = [{"text": text}]
     if reference:
         parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(reference).decode()}})
@@ -63,19 +91,89 @@ def paint(text: str, reference: bytes | None, aspect: str, api_key: str = "") ->
     raise llm.APIStatusError("Nano Banana returned no picture (it may have declined the prompt).", 502)
 
 
+WATCH_SYSTEM = thumbs.HEADLINES_SYSTEM + """
+
+You are watching the whole finished video (picture and sound). Plan ONE cover that fits what the video actually
+shows and says, and makes the title's promise visible. Pick the strongest moment (the payoff, the most striking
+shot of the title's subject) as `moment`. `picture` describes, for an image model that never saw the video, the
+exact image to paint: the subject (species, colours, pose), the action from that moment, framing, light and
+background. The picture must show what the headline says.
+`tag`: 2-4 words for a small ribbon above the headline (the angle, e.g. "THIEVES AT EVERY KILL").
+`badge`: 3-7 words with a striking number or fact the video actually says (e.g. "STOLE 37% OF THE KILL!");
+"" if the video gives none. Never invent a number."""
+
+WATCH_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "text": {"type": "string"}, "emphasis": {"type": "string"},
+        "style": {"type": "string", "enum": list(thumbs.THUMB_STYLES)},
+        "moment": {"type": "number"}, "picture": {"type": "string"},
+        "tag": {"type": "string"}, "badge": {"type": "string"},
+    },
+    "required": ["text", "emphasis", "style", "moment", "picture", "tag", "badge"],
+}
+
+
+def _proxy(video: Path) -> bytes:
+    """A small copy Gemini can watch inline: 1 frame/s at 320 px (Gemini samples 1 fps anyway), mono speech audio.
+    shortcut: inline data caps a request near 20 MB (about 15 min of video), use the Files API for longer ones."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "watch.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vf", "fps=1,scale=320:-2", "-c:v", "libx264",
+                        "-crf", "34", "-preset", "veryfast", "-c:a", "aac", "-ac", "1", "-ar", "16000", "-b:a", "24k",
+                        "-movflags", "+faststart", str(out)],
+                       stdin=subprocess.DEVNULL, capture_output=True, check=True)
+        return out.read_bytes()
+
+
+def upload_title(job: Path, info: dict) -> str:
+    """The title the video goes up with: post.txt's first line (the post editor saves it there), else the script's."""
+    post = job / "post.txt"
+    first = post.read_text(encoding="utf-8").partition("\n")[0].strip() if post.exists() else ""
+    return first or info.get("title", "")
+
+
+def watch(job: Path, video: Path, info: dict, lang: str, idea: str = "", client=None) -> dict:
+    """Gemini watches the rendered video and plans one cover: headline, emphasis, style, moment (s), picture."""
+    client = client or thumbs.make_client()
+    ask = (f"Language for the headline: {thumbs.LANGS.get(lang, thumbs.LANGS['en']).name}\n"
+           f"About the video:\n{json.dumps(info, ensure_ascii=False, indent=2)}\n")
+    if idea.strip():
+        ask += f"\nThe creator's idea for the cover, follow it:\n<idea>\n{idea.strip()}\n</idea>\n"
+    _log(f"Gemini watch ({llm.model_name(thumbs.LLM_MODEL)}) system", WATCH_SYSTEM)
+    _log("Gemini watch: video attached + this text", ask)
+    content = [{"type": "video", "source": {"type": "base64", "media_type": "video/mp4",
+                                            "data": base64.b64encode(_proxy(video)).decode()}},
+               {"type": "text", "text": ask}]
+    response = client.beta.messages.create(
+        model=thumbs.LLM_MODEL, max_tokens=2000, system=WATCH_SYSTEM, messages=[{"role": "user", "content": content}],
+        output_config={"effort": "low", "format": {"type": "json_schema", "schema": WATCH_SCHEMA}})
+    if response.stop_reason == "refusal":
+        raise RuntimeError("Gemini declined to plan the cover.")
+    plan = json.loads(next(b.text for b in response.content if b.type == "text"))
+    plan["moment"] = max(0.0, min(float(plan["moment"]), duration(video) - 0.1))
+    return plan
+
+
 def make(job: Path, video: Path, size: tuple[int, int], lang: str, idea: str = "") -> dict:
-    """Plan one cover (headline, emphasis, style, frame) with Gemini, paint its picture with Nano Banana, and
-    return it in the shape the thumbnail endpoint takes; `image` is the picture's project path in the cache."""
+    """Gemini watches the rendered video and plans one cover; Nano Banana paints its picture from the chosen moment's
+    frame. Returns the cover in the shape the thumbnail endpoint takes; `image` is the picture's project path."""
     from .visuals import project_path
 
     info = thumbs.brief(job)
-    covers, _ = thumbs.suggestions(video, info, lang, 1, idea)
-    cover = covers[0]
-    picture = paint(prompt(info, cover.get("direction", ""), idea), thumbs._frame_jpeg(video, cover["at"], 768),
-                    "16:9" if size[0] >= size[1] else "9:16")
+    info["title"] = upload_title(job, info)
+    plan = watch(job, video, info, lang, idea)
+    # Nano Banana sets the type itself (designed, layered) except in Khmer, where our overlay keeps the script right
+    typeset = None if lang == "km" else {"headline": plan["text"].strip(), "emphasis": plan["emphasis"].strip(),
+                                         "tag": plan.get("tag", "").strip(), "badge": plan.get("badge", "").strip()}
+    picture = paint(prompt(info, plan["picture"], idea, plan["text"], typeset),
+                    thumbs._frame_jpeg(video, plan["moment"], 768), "16:9" if size[0] >= size[1] else "9:16")
     folder = CACHE_DIR / "covers"
     folder.mkdir(parents=True, exist_ok=True)
     out = folder / f"{job.name}-{hashlib.sha1(picture).hexdigest()[:8]}.png"
     out.write_bytes(picture)
-    return {"text": cover["text"], "emphasis": cover["emphasis"], "style": cover["style"], "at": cover["at"],
-            "image": project_path(out)}
+    style = plan["style"] if plan["style"] in thumbs.THUMB_STYLES else "bold"
+    if typeset:  # the words are in the picture: draw it plain, no second headline on top
+        return {"text": "", "emphasis": "", "style": style, "at": round(plan["moment"], 2), "image": project_path(out)}
+    return {"text": plan["text"].strip(), "emphasis": plan["emphasis"].strip(), "style": style,
+            "at": round(plan["moment"], 2), "image": project_path(out)}

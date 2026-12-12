@@ -41,3 +41,41 @@ def test_paint_errors_become_api_errors(monkeypatch):
 def test_prompt_asks_for_the_subject_and_no_text():
     p = aicover.prompt({"title": "Sea Cucumbers Throw Up Their Guts"}, "dark studio light", "show the guts")
     assert "Sea Cucumbers" in p and "no text" in p and "show the guts" in p and "dark studio light" in p
+
+
+def test_watch_sends_the_video_and_clamps_the_moment(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    from types import SimpleNamespace as NS
+
+    video = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x360:d=3", "-f", "lavfi",
+                    "-i", "sine=d=3", "-shortest", str(video)], check=True)
+    seen = {}
+
+    def create(**kw):
+        seen.update(kw)
+        plan = {"text": "IT EJECTS ITS GUTS", "emphasis": "GUTS", "style": "bold", "moment": 99, "picture": "x"}
+        return NS(stop_reason="end_turn", content=[NS(type="text", text=json.dumps(plan))])
+
+    client = NS(beta=NS(messages=NS(create=create)))
+    plan = aicover.watch(tmp_path, video, {"title": "Sea Cucumbers"}, "en", client=client)
+    assert plan["moment"] < 3 and plan["text"] == "IT EJECTS ITS GUTS"
+    block = seen["messages"][0]["content"][0]
+    assert block["type"] == "video" and block["source"]["media_type"] == "video/mp4"
+    assert llm._parts([block])[0]["inlineData"]["mimeType"] == "video/mp4"
+
+
+def test_upload_title_prefers_the_post_editor(tmp_path):
+    assert aicover.upload_title(tmp_path, {"title": "Script title"}) == "Script title"
+    (tmp_path / "post.txt").write_text("Edited Title\n\nDescription", encoding="utf-8")
+    assert aicover.upload_title(tmp_path, {"title": "Script title"}) == "Edited Title"
+
+
+def test_prompt_typesets_the_words_unless_khmer_overlay():
+    t = {"headline": "THE BIRDS THAT ROB WOLVES", "emphasis": "ROB WOLVES", "tag": "THIEVES AT EVERY KILL",
+         "badge": "STOLE 37% OF THE KILL!"}
+    p = aicover.prompt({"title": "Ravens"}, "ravens on a carcass", typeset=t)
+    assert all(v in p for v in t.values()) and "no text" not in p.lower().replace("no other text", "")
+    plain = aicover.prompt({"title": "Ravens"}, "ravens on a carcass", headline="X")
+    assert "no text" in plain and "ribbon" not in plain
