@@ -12,6 +12,7 @@ Graphic: line wins (redrawn in the pack's look). Nothing is applied here: the ed
 the ticked ones as clips with origin "pack", replaced when the pack is applied again.
 """
 import re
+from pathlib import Path
 
 from . import edit_director as ed
 from .sound_director import _scene_index
@@ -111,6 +112,19 @@ def beats(script, plan) -> list[dict]:
     return out
 
 
+def subject_photo(script, name: str):
+    """The video's own photo of its subject, for the line drawing to copy: the first scene picture whose footage
+    or line names it, else the first scene picture. None when no scene has a picture (only video)."""
+    from .config import ROOT
+    from .visuals import IMAGE_EXTS
+
+    word = name.strip().lower()  # the whole name: "man" alone would match any "... man" story
+    pics = [(sc, ROOT / sc.media) for sc in script.scenes if sc.media and Path(sc.media).suffix.lower() in IMAGE_EXTS]
+    pics = [(sc, p) for sc, p in pics if p.is_file()]
+    named = [p for sc, p in pics if word and word in f"{sc.visual_query} {sc.narration}".lower()]
+    return (named or [p for _, p in pics] or [None])[0]
+
+
 def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", end_card: bool = True,
             wide: bool = False) -> dict:
     """{beats: [{scene, phase, role, tension, source, gets, skipped}], decisions (EditPlan's shape), gaps, notes}.
@@ -124,7 +138,8 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
         return {"beats": [], "decisions": [], "gaps": [], "notes": ["Make the voiceover first: the graphics are timed on it."]}
     bs = beats(script, plan)
     matched = _scene_index(script, plan)
-    subject = (plan.continuity.subjects[0] if plan and plan.continuity.subjects else "").split(",")[0].strip()
+    subject_full = (plan.continuity.subjects[0] if plan and plan.continuity.subjects else "").strip()
+    subject = subject_full.split(",")[0].strip()
     name, _, latin = subject.partition("(")
     name, latin = name.strip(), latin.split(")")[0].strip()
     hist = pack == "history_paper"
@@ -133,7 +148,7 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
     drawing = ""
     if hist:  # one line drawing of the topic for the hook page and the end card (local generator, free)
         from . import drawings
-        drawing = drawings.make(name or place_name or script.title)
+        drawing = drawings.make(subject_full or place_name or script.title, subject_photo(script, name))
     mine = [c for c in script.clips if c.track == "graphics" and c.origin != "pack"]
     taken = [(c.start, c.start + c.duration, c.template) for c in mine]
     if wide:  # a chapter's title card ("#3 SHARK") fills its scene's first seconds

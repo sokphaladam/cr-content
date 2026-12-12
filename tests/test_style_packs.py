@@ -45,7 +45,7 @@ def test_your_graphics_stay_and_block_the_spot():
 
 def test_history_pack_draws_figures_only_with_a_source_and_never_says_solved(monkeypatch):
     from crcontent import drawings
-    monkeypatch.setattr(drawings, "make", lambda subject, log=print: "")  # no GPU in tests
+    monkeypatch.setattr(drawings, "make", lambda subject, reference=None, log=print: "")  # no GPU in tests
     six = (*SIX[:5], "No one knows what happened to them.")
     out = sp.propose(script(*six, texts=["THE LIGHTHOUSE WENT DARK", "", "", "", "", ""]), None, [4, 5, 5, 5, 5, 8],
                      pack="history_paper")
@@ -57,6 +57,20 @@ def test_history_pack_draws_figures_only_with_a_source_and_never_says_solved(mon
     assert any("line drawing" in n for n in out["notes"])
     for d in out["decisions"]:
         assert gt.validate(d["clip"]["template"], d["clip"]["props"])[1] == [], d["clip"]["template"]
+
+
+def test_the_drawing_copies_the_videos_own_photo_of_the_subject(tmp_path):
+    from PIL import Image
+    map_, face = tmp_path / "map.jpg", tmp_path / "face.jpg"
+    for f in (map_, face):
+        Image.new("RGB", (8, 8)).save(f)
+    s = VideoScript(title="t", caption="c", hashtags=[], scenes=[
+        Scene(narration="Denmark, 1950.", visual_query="map of denmark", media=str(map_)),
+        Scene(narration="His face was calm.", visual_query="tollund man head", media=str(face)),
+        Scene(narration="x", visual_query="bog", media=str(tmp_path / "gone.jpg"))])
+    assert sp.subject_photo(s, "Tollund Man") == face
+    assert sp.subject_photo(s, "Grauballe Man") == map_  # nothing names it: the first picture
+    assert sp.subject_photo(script("a"), "Tollund Man") is None
 
 
 def test_ink_keeps_the_strokes_as_white_lines_on_clear():

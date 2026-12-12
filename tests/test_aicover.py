@@ -66,6 +66,17 @@ def test_watch_sends_the_video_and_clamps_the_moment(tmp_path, monkeypatch):
     assert llm._parts([block])[0]["inlineData"]["mimeType"] == "video/mp4"
 
 
+def test_history_videos_get_the_history_look(tmp_path):
+    assert aicover.look(tmp_path) == "cinematic_wildlife"  # no meta.json
+    (tmp_path / "meta.json").write_text('{"channel_profile_id": "hidden_history_files"}', encoding="utf-8")
+    assert aicover.look(tmp_path) == "cinematic_history"
+    t = {"headline": "NOT A RECENT MURDER", "emphasis": "MURDER", "tag": "", "badge": ""}
+    hist = aicover.prompt({"title": "Tollund Man"}, "bog body", typeset=t, style="cinematic_history")
+    wild = aicover.prompt({"title": "Ravens"}, "ravens", typeset=t)
+    assert "history documentary" in hist and "serif" in hist and "anachronisms" in hist
+    assert "wildlife" in wild and "species" in wild and "wildlife" not in hist
+
+
 def test_upload_title_prefers_the_post_editor(tmp_path):
     assert aicover.upload_title(tmp_path, {"title": "Script title"}) == "Script title"
     (tmp_path / "post.txt").write_text("Edited Title\n\nDescription", encoding="utf-8")

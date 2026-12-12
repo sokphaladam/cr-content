@@ -39,12 +39,16 @@ def ink(image):
     return out
 
 
-def make(subject: str, log=print) -> str:
-    """The drawing's name ("" when the local generator or its flat look isn't set up, or the drawing fails)."""
+def make(subject: str, reference: Path | None = None, log=print) -> str:
+    """The drawing's name ("" when the local generator or its flat look isn't set up, or the drawing fails).
+    `reference`: a real photo of the subject (the video's own) for the drawing to copy its look from, so a named
+    person or object is drawn as itself, not as a generic one."""
     subject = subject.strip()
     if not subject:
         return ""
-    name = name_for(subject)
+    if reference and not reference.is_file():
+        reference = None
+    name = name_for(f"{subject}\n{reference}" if reference else subject)
     if path(name):
         return name
     from . import imagegen
@@ -54,7 +58,8 @@ def make(subject: str, log=print) -> str:
     try:
         from PIL import Image
 
-        drawn = imagegen.generate(PROMPT.format(subject=subject), "flat", (1024, 1024), hires=False, log=log)
+        drawn = imagegen.generate(PROMPT.format(subject=subject), "flat", (1024, 1024), hires=False,
+                                reference=reference, log=log)
         DIR.mkdir(parents=True, exist_ok=True)
         ink(Image.open(drawn)).save(DIR / name)
         imagegen.unload_later()

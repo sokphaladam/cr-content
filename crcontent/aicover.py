@@ -21,26 +21,64 @@ MODEL = os.getenv("COVER_IMAGE_MODEL", "gemini-nano-banana-3")  # Google's id fo
 TIMEOUT = 180
 
 
-def prompt(info: dict, direction: str, idea: str = "", headline: str = "", typeset: dict | None = None) -> str:
+# The cover's look per channel style (profiles.py visual_style); anything else gets the wildlife look.
+LOOKS = {
+    "cinematic_wildlife": {
+        "subject": "the animal, person or object it names",
+        "emotion": "gross if it says disgusting, dangerous if it says deadly, strange if it says weird",
+        "accuracy": "Accurate to reality: the right species and anatomy, nothing invented.",
+        "light": "Cinematic wildlife photography: shallow depth of field, dark or plain background behind the "
+                 "subject, strong light on it, one warm accent colour. Not mostly blue-green.",
+        "channel": "a top cinematic wildlife documentary YouTube channel",
+        "type": "huge, heavy condensed sans-serif, all caps, white with a dark outline and drop shadow",
+        "emphasis": "a bold gradient",
+    },
+    "cinematic_history": {
+        "subject": "the person, body, artefact, place or event it names",
+        "emotion": "eerie if it says mystery, grim if it says murder, awe if it says lost or ancient",
+        "accuracy": "Accurate to the period: the right clothing, objects, buildings and landscape, no anachronisms, "
+                    "nothing invented.",
+        "light": "Cinematic history documentary: moody low-key light like a museum spotlight or candle, deep "
+                 "shadows, aged desaturated tones with fine film grain, one amber, gold or blood-red accent. "
+                 "Not modern-looking, not glossy.",
+        "channel": "a top cinematic history documentary YouTube channel",
+        "type": "huge, bold high-contrast serif (engraved, old-newspaper feel), all caps, aged off-white with a "
+                "dark drop shadow",
+        "emphasis": "amber gold",
+    },
+}
+
+
+def look(job: Path) -> str:
+    """The channel's visual style from the video's meta.json profile; "cinematic_wildlife" when it has none."""
+    from .profiles import PROFILES
+
+    meta = job / "meta.json"
+    pid = json.loads(meta.read_text(encoding="utf-8")).get("channel_profile_id", "") if meta.exists() else ""
+    style = getattr(PROFILES.get(pid), "visual_style", "")
+    return style if style in LOOKS else "cinematic_wildlife"
+
+
+def prompt(info: dict, direction: str, idea: str = "", headline: str = "", typeset: dict | None = None,
+           style: str = "cinematic_wildlife") -> str:
     """typeset {headline, emphasis, tag, badge}: Nano Banana draws the words too (designed type, like the Gemini
     app does); None: a clean picture, our own headline goes on top (Khmer, which image models garble)."""
+    lk = LOOKS.get(style, LOOKS["cinematic_wildlife"])
     lines = [
         f"Make {'a finished YouTube thumbnail' if typeset else 'the background picture for a YouTube thumbnail'}. "
         "It must make a viewer stop scrolling and click.",
         f"The video: {json.dumps(info, ensure_ascii=False)}",
-        "Show the exact subject the title promises (the animal, person or object it names), big, filling about half "
+        f"Show the exact subject the title promises ({lk['subject']}), big, filling about half "
         "the frame, sharp, at its most striking moment (the payoff when given), with the title's emotion on screen: "
-        "gross if it says disgusting, dangerous if it says deadly, strange if it says weird.",
-        "Accurate to reality: the right species and anatomy, nothing invented. Use the reference frame from the "
-        "video for what the subject looks like.",
-        "Dark or plain background behind the subject, strong light on it, one warm accent colour"
-        ". Not mostly blue-green. Simple: readable at 160 pixels wide.",
+        f"{lk['emotion']}.",
+        f"{lk['accuracy']} Use the reference frame from the video for what the subject looks like.",
+        f"{lk['light']} Simple: readable at 160 pixels wide.",
     ]
     if typeset:
         lines += [
-            "Design the finished thumbnail, text included, like a top wildlife/documentary YouTube channel:",
-            f"- Headline, huge, heavy condensed sans-serif, all caps, white with a dark outline and drop shadow: "
-            f"\"{typeset['headline']}\". Set \"{typeset['emphasis']}\" in it in a bold gradient, bigger.",
+            f"Design the finished thumbnail, text included, like {lk['channel']}:",
+            f"- Headline, {lk['type']}: "
+            f"\"{typeset['headline']}\". Set \"{typeset['emphasis']}\" in it in {lk['emphasis']}, bigger.",
         ]
         if typeset.get("tag"):
             lines.append(f"- Above it, a small tilted ribbon label with black text: \"{typeset['tag']}\".")
@@ -166,7 +204,7 @@ def make(job: Path, video: Path, size: tuple[int, int], lang: str, idea: str = "
     # Nano Banana sets the type itself (designed, layered) except in Khmer, where our overlay keeps the script right
     typeset = None if lang == "km" else {"headline": plan["text"].strip(), "emphasis": plan["emphasis"].strip(),
                                          "tag": plan.get("tag", "").strip(), "badge": plan.get("badge", "").strip()}
-    picture = paint(prompt(info, plan["picture"], idea, plan["text"], typeset),
+    picture = paint(prompt(info, plan["picture"], idea, plan["text"], typeset, look(job)),
                     thumbs._frame_jpeg(video, plan["moment"], 768), "16:9" if size[0] >= size[1] else "9:16")
     folder = CACHE_DIR / "covers"
     folder.mkdir(parents=True, exist_ok=True)

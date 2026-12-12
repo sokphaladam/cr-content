@@ -40,10 +40,11 @@ def _numbers(text: str) -> set[str]:
 
 def covered(claim: str, notes: list[str]) -> bool:
     """A fact-check note backs the claim: it has every number the claim has (digits and number words), and shares at
-    least 2 other words with it."""
+    least 2 other words with it (all of them when the claim is shorter: "Denmark, 1950.")."""
     nums, words = _numbers(claim), _words(claim)
+    need = min(2, len(words))
     for note in notes:
-        if nums <= _numbers(note) and len(words & _words(note)) >= 2:
+        if nums <= _numbers(note) and len(words & _words(note)) >= need:
             return True
     return False
 

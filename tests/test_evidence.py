@@ -19,6 +19,9 @@ def test_a_note_covers_a_claim_by_its_numbers_and_words():
     assert not evidence.covered("And two-thirds of an octopus's neurons sit in its arms.", notes)
     assert evidence.covered("In 2015, Chinese researchers saw moon jellyfish do it in the lab.",
                             ["Moon jellyfish reversal: 2015 lab study, Chinese researchers."])
+    # a short claim with one content word is backed by a note that has it and its number
+    assert evidence.covered("Denmark, 1950.", ["Denmark, 1950.", "Then carbon dating showed..."])
+    assert not evidence.covered("Denmark, 1950.", ["Sweden, 1950."])
     assert evidence.named("Two octopuses and a jellyfish.", {"octopus", "jellyfish", "pufferfish"}) == {"octopus", "jellyfish"}
 
 
