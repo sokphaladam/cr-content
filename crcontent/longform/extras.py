@@ -111,6 +111,23 @@ def thumbnail_text(script: Script) -> str:
     return quoted[-1] if quoted else script.title
 
 
+def _best_cover_time(job: Path, text: str, title: str, payoff: float, lang: str, check, penalty) -> float:
+    """The payoff frame plus the video's 3 best-looking frames, each drawn as a cover and checked at feed size;
+    the time of the one with the fewest problems (ties keep the payoff). One fixed frame gave a jungle cover
+    with no animal on it and 2.6% CTR."""
+    from ..pipeline import draw_thumbnail, thumbnail_source
+    from ..thumbs import best_frames
+
+    times = [payoff] + [t for t in best_frames(thumbnail_source(job), 3) if abs(t - payoff) > 2]
+    scored = []
+    for i, t in enumerate(times):
+        out = job / "work" / f"cover_try_{i}.jpg"
+        t = draw_thumbnail(job, text, t, lang, out)
+        scored.append((penalty(check(out, title, text, preview=False)[0]), i, t))
+        out.unlink(missing_ok=True)
+    return min(scored)[2]
+
+
 def write(job: Path, script: Script, tl: Timeline, entries: list[dict], made: dict, log=print) -> None:
     from ..pipeline import make_thumbnail
     from .video import srt
@@ -137,7 +154,17 @@ def write(job: Path, script: Script, tl: Timeline, entries: list[dict], made: di
     top = next((s for s, sc in zip(tl.slots, script.scenes) if sc.rank == 1), None)
     at = (top.start + min(top.length * 0.6, 3.0)) if top else tl.total * 0.1
     try:
-        make_thumbnail(job, thumbnail_text(script), at, script.lang)
-        log(f"      thumbnail.jpg: \"{thumbnail_text(script)}\" at {stamp(at)}")
+        from ..thumb_check import check as check_cover, penalty
+        from .retention import report
+
+        text = thumbnail_text(script)
+        at = _best_cover_time(job, text, title, at, script.lang, check_cover, penalty)
+        make_thumbnail(job, text, at, script.lang)
+        log(f"      thumbnail.jpg: \"{text}\" at {stamp(at)}")
+        found, _ = check_cover(job / "thumbnail.jpg", title, text)
+        (job / "thumbnail-check.txt").write_text(report(found) + "\n", encoding="utf-8")
+        for f in found:
+            if f.level != "ok":
+                log(f"      ! cover: {f.message}" + (f" → {f.fix}" if f.fix else ""))
     except Exception as e:  # the video is done either way; the cover can be redone in the app
         log(f"      ! couldn't draw the thumbnail ({type(e).__name__}: {str(e)[:120]})")

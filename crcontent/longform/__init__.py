@@ -89,6 +89,13 @@ def make_storyboard(script_md: Path, log=print, job: Path | None = None, choice:
         + ", ".join(f"{stamp(c['at'])} {c['title']}" for c in tl.chapters))
     for note in tl.notes:
         log(f"      ! {note}")
+    from . import retention
+
+    found = retention.check(script, tl)  # promise, intro, payoff order, pacing, teasers: fix them before filming
+    (job / "retention-check.txt").write_text(retention.report(found) + "\n", encoding="utf-8")
+    for f in found:
+        if f.level != "ok":
+            log(f"      {'✗' if f.level == 'bad' else '!'} {f.message}" + (f" → {f.fix}" if f.fix else ""))
 
     log(f"[4/{STEPS}] Footage ({', '.join(cfg['footage']['sources'])}; your files in {media})")
     plans = footage.plan_queries(script, log=log)

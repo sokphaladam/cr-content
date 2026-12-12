@@ -1246,6 +1246,52 @@ export class ApiError extends Error {}
 // Gemini, upload and render calls pass `timeout: 0` (no limit).
 const TIMEOUT_MS = 15_000;
 
+/** What the GPU and FFmpeg really do here (crcontent/media_engine.py): "available" means a real test passed. */
+export type CapabilityState = "available" | "unavailable" | "unsupported" | "error" | "unknown";
+
+export interface GpuStatus {
+  schema_version: number;
+  checked_at: string;
+  gpu: { vendor: string | null; name: string | null; dedicated_memory_bytes: number | null; driver_version: string | null; state: CapabilityState; error?: string };
+  ffmpeg: {
+    path: string | null;
+    path_kind: "bundled" | "system" | null;
+    version: string | null;
+    libass: CapabilityState;
+    nvenc_h264: CapabilityState;
+    nvenc_hevc: CapabilityState;
+    nvdec: CapabilityState;
+    cuda_hwaccel: CapabilityState;
+    errors: Record<string, string>;
+  };
+  fallback: { software_decode: boolean; software_encode: boolean };
+}
+
+export interface ProxyStatus {
+  state: "original" | "none" | "queued" | "generating" | "ready" | "failed";
+  key?: string;
+  progress?: number;
+  error?: string;
+  proxy?: string; // the file to preview, when ready
+  width?: number;
+  height?: number;
+}
+
+export interface ProxyCache {
+  count: number;
+  bytes: number;
+  limit: number;
+  busy: number;
+}
+
+export interface GpuMetrics {
+  gpu_utilization: number | null;
+  memory_used_bytes: number | null;
+  memory_total_bytes: number | null;
+  encoder_utilization: number | null;
+  decoder_utilization: number | null;
+}
+
 async function request<T>(path: string, init: RequestInit & { json?: unknown; timeout?: number } = {}): Promise<T> {
   const { json, timeout = TIMEOUT_MS, ...rest } = init;
   let res: Response;
@@ -1896,6 +1942,10 @@ export const api = {
     request<VideoSummary>(`/api/videos/${encodeURIComponent(name)}/thumbnail`, { method: "POST", json: cover, timeout: cover.style === "designed" ? 0 : 60_000 }),
   suggestThumbnails: (name: string, idea = "") =>
     request<ThumbSuggestions>(`/api/videos/${encodeURIComponent(name)}/thumbnail/suggest`, { method: "POST", json: { idea }, timeout: 0 }),
+  // Nano Banana 3 paints one cover picture; draw it with makeThumbnail
+  aiCover: (name: string, idea = "") =>
+    request<{ text: string; emphasis: string; style: ThumbStyle; at: number; image: string }>(
+      `/api/videos/${encodeURIComponent(name)}/thumbnail/ai`, { method: "POST", json: { idea }, timeout: 0 }),
   suggestPosts: (name: string, idea = "") =>
     request<{ items: PostSuggestion[] }>(`/api/videos/${encodeURIComponent(name)}/post/suggest`, { method: "POST", json: { idea }, timeout: 0 }),
   savePost: (name: string, post: Omit<PostSuggestion, "angle">) =>
@@ -1908,6 +1958,19 @@ export const api = {
   saveJourney: (journey: string) => request<{ journey: string }>("/api/settings/journey", { method: "PUT", json: { journey } }),
   serviceKeys: () => request<ServiceKeys>("/api/settings/keys"),
   locations: () => request<Locations>("/api/settings/locations"),
+  /** A clip's preview proxy, queued when `mode` wants one: preview `proxy` when state is ready. */
+  proxy: (path: string, mode: string, size: number, again = false) =>
+    request<ProxyStatus>("/api/media/proxies", { method: "POST", json: { path, mode, size, again } }),
+  deleteProxy: (path: string) => request<{ deleted: number }>(`/api/media/proxies?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
+  proxyCache: () => request<ProxyCache>("/api/media/cache"),
+  renderEncoder: () => request<{ encoder: "auto" | "cpu" }>("/api/render/encoder"),
+  saveRenderEncoder: (encoder: "auto" | "cpu") =>
+    request<{ encoder: "auto" | "cpu" }>("/api/render/encoder", { method: "PUT", json: { encoder } }),
+  clearProxies: () => request<ProxyCache & { deleted: number }>("/api/media/cache/cleanup", { method: "POST" }),
+  gpuStatus: () => request<GpuStatus>("/api/gpu/status", { timeout: 120_000 }),
+  gpuRefresh: () => request<GpuStatus>("/api/gpu/refresh", { method: "POST", timeout: 120_000 }),
+  gpuMetrics: () => request<GpuMetrics>("/api/gpu/metrics"),
+  mediaDiagnostics: () => request<GpuStatus & { metrics: GpuMetrics }>("/api/media/diagnostics", { timeout: 120_000 }),
   account: () => request<Account>("/api/account"),
   signInWithGoogle: () => request<{ url: string }>("/api/account/google", { method: "POST" }),
   signOut: () => request<Account>("/api/account/sign-out", { method: "POST" }),

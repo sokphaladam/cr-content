@@ -89,7 +89,34 @@ def main() -> int:
                    help="write a Shorts Mode plan (<script>-shorts.xlsx) with one Short draft per chapter of a Script "
                         "to Video script, each with its own hook and loop (see crcontent/longform/to_shorts.py)")
     p.add_argument("--link", default="", help="with --doc-shorts: the documentary's URL for the pinned comment")
+    p.add_argument("--studio-report", type=Path, metavar="ZIP",
+                   help="diagnose one video from a YouTube Studio Content export (zip or folder): reach, CTR, retention")
+    p.add_argument("--length", default="", help="with --studio-report: the video's length (8:07) or the video file")
+    p.add_argument("--retention-check", type=Path, metavar="MD",
+                   help="check a Script to Video script: intro, title promise, payoff order, pacing, teasers")
+    p.add_argument("--thumb-check", type=Path, metavar="IMAGE",
+                   help="check a thumbnail at feed size (use --title and --thumb-text); saves <image>-160.png")
+    p.add_argument("--thumb-text", default="", help="with --thumb-check: the words on the cover")
     args = p.parse_args()
+
+    if args.studio_report:
+        from crcontent import studio_report
+        st = studio_report.read_export(args.studio_report)
+        length = studio_report.video_length(args.length) if args.length else None
+        print(studio_report.report(studio_report.diagnose(st, length)))
+        return 0
+    if args.retention_check:
+        from crcontent.longform import retention
+        from crcontent.longform.parse import parse
+        print(retention.report(retention.check(parse(args.retention_check))))
+        return 0
+    if args.thumb_check:
+        from crcontent import thumb_check
+        from crcontent.longform.retention import report
+        found, m = thumb_check.check(args.thumb_check, args.title, args.thumb_text)
+        print(report(found))
+        print(f"\nAt feed size: {m['preview']}")
+        return 0
 
     if args.doc_shorts:
         from crcontent.config import ROOT

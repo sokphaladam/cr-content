@@ -136,6 +136,13 @@ What makes a cover get clicked:
 - Complement the title rather than repeating it word for word.
 - No emoji, no hashtags, no quotation marks, no clickbait that the video doesn't deliver.
 - The picture matters as much as the words: one clear subject, strong light and colour, room for the headline.
+- The cover must show what the title promises: the animal, person or object it names, big (about half the frame),
+  at its most striking moment (the `payoff` when given). A pretty landscape or a frame without the subject loses
+  the click. If no frame shows the subject clearly, use frame 0 with a photo_query for it.
+- Deliver the title's emotion: "disgusting" needs something gross on screen, "deadly" something dangerous.
+- For a long video: 3 words or fewer, huge. One warm accent (yellow, orange, red) so it stands out; never mostly
+  blue-green (every ocean video is), prefer a dark or plain background behind the subject.
+- When there's a `thumbnail_note`, it is the writer's plan: start from its words and picture.
 
 `emphasis` is the 1-2 words copied exactly from `text` that carry the punch (the number, the surprising word); they
 get highlighted in a bright colour. `style`: bold (white, heavy outline), box (black on yellow boxes), stacked
@@ -168,6 +175,20 @@ def brief(job: Path) -> dict:
         lines = [l.strip() for s in song.sections for l in s.lyrics if l.strip()]
         return {"kind": "music video", "title": song.title, "genre": song.genre, "mood": song.mood,
                 "lyrics_start": lines[:6], "caption": song.caption}
+    if (job / "script.md").exists():  # a long video (Script to Video): without this Gemini only saw the folder name
+        from .longform.parse import parse
+
+        s = parse(job / "script.md")
+        top = next((sc for sc in s.scenes if sc.rank == 1), None)
+        info = {"kind": "long YouTube video (16:9, shown next to other videos in browse and suggested)",
+                "title": s.title_options[0] if s.title_options else s.title,
+                "hook": s.scenes[0].voiceover if s.scenes else "",
+                "chapters": [c.title for c in s.chapters]}
+        if s.thumbnail:
+            info["thumbnail_note"] = s.thumbnail  # the script writer's cover idea: words and picture
+        if top:
+            info["payoff"] = f"{top.name}: {top.voiceover}".strip(": ")
+        return info
     return {"kind": "video", "title": job.name}
 
 
@@ -196,7 +217,7 @@ def plan_covers(video: Path, info: dict, lang: str, frames: list[float], count: 
                 f"Follow it: the words, the picture and the mood it asks for.\n\n")
     ask += (f"Plan {count} different covers. For each, pick the frame (1-{len(frames)}) whose picture fits best: a clear "
             f"subject, good light, nothing blurry. Use different frames when they're good enough. "
-            f"Only if the user's idea asks for a picture that none of the frames shows, set frame to 0 and "
+            f"Only if the user's idea, or the title's subject, needs a picture that none of the frames shows clearly, set frame to 0 and "
             f"photo_query to an ENGLISH stock photo search of 2-5 words for that picture; otherwise photo_query is "
             f"\"\". Vary the headline patterns and styles.")
     if lang == "km":

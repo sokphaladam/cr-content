@@ -52,6 +52,15 @@ files (`frontend/out/`), and bundles them all. The installed app writes `engine.
 `%APPDATA%\com.crcontent.shorts-studio\`; its library is in the folders above. The music-video extras (torch / stable-ts / librosa) aren't bundled,
 so the installed app uses even lyric spacing and bpm-based cuts.
 
+**NVIDIA graphics cards (Windows).** Nothing to set up: the engine tests the card on first use
+(`crcontent/media_engine.py`, shown in **Settings → Performance** with Copy report / Check again). When the tests pass,
+renders encode with NVENC (scene clips and the final video), clips bigger than 1080p decode with NVDEC, and the
+preview makes light copies of 4K clips (cache/proxies, Off / Auto / Prefer, deleted oldest-first past 20 GB). Any
+GPU step that fails, or starts with under 1 GB of video memory free, runs on the CPU instead; **Render on → CPU only**
+keeps every render off the card (`render.encoder` in `longform.json`). Without an NVIDIA card everything runs on the
+CPU (x264), just slower. `npm run build` prints which GPU features the bundled FFmpeg has; it fails only without
+libass. Details and measurements: `docs/CR-CONTENT-NVIDIA-GPU-ACCELERATION-IMPLEMENTATION.md`.
+
 | Part | Where |
 |---|---|
 | Window, engine start/stop | `src-tauri/src/main.rs` |

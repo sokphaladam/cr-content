@@ -4,7 +4,7 @@ import { Check, Copy, Download, Film, ImageIcon, ImageUp, ListMusic, Music, Spar
 import { useEffect, useRef, useState } from "react";
 import { API_BASE, api, fileUrl, outputUrl, type Job, type Lang, type MusicVideoSettings, type Options, type PostSuggestion, type Scene, type ThumbStyle, type ThumbSuggestion, type ThumbSuggestions, type VideoDetail, type VideoSummary } from "@/lib/api";
 import { isImagePath, relativeTime } from "@/lib/format";
-import type { DraftTimeline } from "@/lib/useDraftTimeline";
+import { usePlayheadScene, type DraftTimeline } from "@/lib/useDraftTimeline";
 import { Button, DropZone, IconButton, Segmented, buttonClass, useToast } from "./ui";
 import { HighlightsCard } from "./HighlightsCard";
 import { EffectPicker } from "./EffectPicker";
@@ -602,6 +602,7 @@ function ThumbnailCard({ detail, onChange }: { detail: VideoDetail; onChange: (s
   const [ideas, setIdeas] = useState<ThumbSuggestions | null>(detail.thumb_suggestions ?? null);
   const [ideasV, setIdeasV] = useState(0); // cache buster for re-rendered preview images
   const [suggesting, setSuggesting] = useState(false);
+  const [painting, setPainting] = useState(false);
   const frame = useRef<HTMLVideoElement>(null);
   const changed =
     text !== saved.text || at !== saved.at || style !== saved.style || emphasis !== saved.emphasis || image !== saved.image;
@@ -642,6 +643,17 @@ function ThumbnailCard({ detail, onChange }: { detail: VideoDetail; onChange: (s
     }
   }
 
+  async function paintCover() {
+    setPainting(true);
+    try {
+      await generate(await api.aiCover(detail.name, coverIdea));
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setPainting(false);
+    }
+  }
+
   async function uploadPhoto(file: File) {
     setUploading(true);
     try {
@@ -677,10 +689,16 @@ function ThumbnailCard({ detail, onChange }: { detail: VideoDetail; onChange: (s
           />
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm text-ink-soft">Describe the picture, words or mood you want.</span>
+            <div className="flex gap-1.5">
             <Button size="sm" variant={ideas && !coverIdea ? "ghost" : "primary"} icon={<Sparkles className="size-3.5" />} loading={suggesting} onClick={suggest}>
               {ideas ? "New ideas" : "Suggest covers"}
             </Button>
+            <Button size="sm" variant="ghost" icon={<Sparkles className="size-3.5" />} loading={painting} disabled={busy || suggesting} onClick={paintCover}>
+              AI cover (Nano Banana)
+            </Button>
+            </div>
           </div>
+          {painting && <p className="m-0 text-sm text-ink-soft">Nano Banana 3 is painting one cover from your video&apos;s payoff… about a minute. Uses one Gemini image.</p>}
           {suggesting && <p className="m-0 text-sm text-ink-soft">Gemini is picking frames, writing headlines and designing each cover… about a minute.</p>}
           {ideas && (
             <>
@@ -886,13 +904,15 @@ export function PreviewPane({
   onOpenSettings: () => void;
   onVideosChanged: () => void; // new videos were made outside the page's own jobs (Smart Highlights clips)
 }) {
+  const sceneAt = usePlayheadScene(live?.timeline);
   const player = useRef<HTMLVideoElement>(null); // the rendered video, so a quality issue can seek it
   const showProgress = rendering || job?.status === "error";
   const canToggle = !!scene && !!detail?.video && !showProgress;
   const showVideo = !showProgress && !!detail?.video && (view === "video" || !scene);
   const isSong = !showProgress && !scene && detail?.kind === "song" && detail.audio;
   const showSong = isSong && !showVideo;
-  const landscape = !showProgress && (scene ? !!live?.landscape && !showVideo : detail?.aspect === "16:9");
+  // the rendered video takes its own shape; the edit view takes the draft's
+  const landscape = !showProgress && (showVideo || !scene ? detail?.aspect === "16:9" : !!live?.landscape);
   const title = showProgress
     ? job?.kind === "song" ? "Composing" : job?.kind === "lyrics_sync" ? "Syncing lyrics" : "Rendering"
     : showVideo ? (detail?.kind === "music_video" ? "Music video" : "Video") : showSong ? "Song" : "Preview";
@@ -909,7 +929,7 @@ export function PreviewPane({
     />
   );
   // the effect picker under the preview: the selected graphic's look, or the scene's camera move and effects
-  const seg = live?.timeline.segments[live.timeline.pos.i];
+  const seg = live?.timeline.segments[sceneAt];
   const picker = live && seg && (
     <EffectPicker edit={live.edit} scene={seg.scene} footage={seg.footage} index={seg.index} lang={lang} />
   );

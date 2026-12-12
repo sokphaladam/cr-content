@@ -62,6 +62,7 @@ import { StylePackPanel } from "./StylePackPanel";
 import { applyEdits } from "@/lib/editDirector";
 import { duplicateIn, isDirectors, makeClip, splitAt, touched, trackOf } from "@/lib/clips";
 import { houseProps, templateDefaults } from "@/lib/templates";
+import { useVideoStill } from "@/lib/videoStill";
 import { Transcript, clock } from "./Transcript";
 import { Button, Chip, Field, IconButton, ResizeHandle, Segmented, Spinner, useToast } from "./ui";
 
@@ -1340,8 +1341,16 @@ function SceneThumb({ media }: { media: string }) {
     // eslint-disable-next-line @next/next/no-img-element -- local engine file
     <img src={fileUrl(media)} alt="" className="h-full w-full object-cover" />
   ) : (
-    <video src={`${fileUrl(media)}#t=0.5`} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+    <VideoThumb src={fileUrl(media)} />
   );
+}
+
+/** A clip's frame as a picture, not a live <video> (videoStill.ts says why); the video only if the grab fails. */
+function VideoThumb({ src }: { src: string }) {
+  const still = useVideoStill(src);
+  if (still === "failed") return <video src={`${src}#t=0.5`} muted playsInline preload="metadata" className="h-full w-full object-cover" />;
+  // eslint-disable-next-line @next/next/no-img-element -- a data URL grabbed from the clip
+  return still ? <img src={still} alt="" className="h-full w-full object-cover" /> : <span className="block h-full w-full bg-black/40" />;
 }
 
 /** The scenes as a compact list, like an editor's media bin: click one to edit it, drag to reorder. */

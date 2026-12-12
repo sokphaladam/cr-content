@@ -92,6 +92,14 @@ def save_end_card(channel: str, layout: str) -> None:
     PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
+def save_encoder(choice: str) -> None:
+    """Set render.encoder (auto | cpu) in longform.json: every render's GPU use (render.gpu_ok), not only long videos."""
+    load()
+    data = json.loads(PATH.read_text(encoding="utf-8"))
+    data.setdefault("render", {})["encoder"] = choice
+    PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 CHOICE = "choice.json"  # in a long video's folder: its own {voice, rate, music}, over these settings
 
 

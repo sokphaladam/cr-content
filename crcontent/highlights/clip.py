@@ -12,17 +12,14 @@ from datetime import datetime
 from pathlib import Path
 
 from ..config import FPS, HEIGHT, LANGS, OUTPUT_DIR, WIDTH
-from ..render import nvenc_available, run
+from ..render import export_encoder, run
 from .visual import crop_filter
 
 HOOK_SECONDS = 3.0
 
 
 def encoder(cfg: dict) -> str:
-    want = cfg["render"].get("encoder", "auto")
-    if want == "cpu":
-        return "x264"
-    return "nvenc" if nvenc_available() else "x264"
+    return export_encoder(cfg["render"].get("encoder", "auto"))
 
 
 def _shift(lines: list, start: float, end: float) -> list:
@@ -167,7 +164,7 @@ def render(src, cand, rank: int, hook: str, ai: dict | None, cover: Path | None,
     are filed under Music). `subject_y`: how far down the picture's subject is (0..1), to keep the hook off it."""
     from ..captions import build_karaoke_ass
     from ..pipeline import _install_font, slugify
-    from ..render import finalize
+    from ..render import export
     from ..styles import FONTS, LyricStyle
 
     lang = src.lang
@@ -214,16 +211,8 @@ def render(src, cand, rank: int, hook: str, ai: dict | None, cover: Path | None,
     _install_font(profile, work / "fonts", FONTS.get(lang, FONTS["en"]).get(style.font, ""))
 
     log(f"      encoding on the {'GPU (NVENC)' if enc == 'nvenc' else 'CPU (x264)'}")
-    try:
-        finalize(work, "picture.mp4", "captions.ass", job / "video.mp4", None, soundtrack=work / "song.wav",
-                 fade_out=fade, animation=bool(src.meta.get("art_style")), encoder=enc)
-    except RuntimeError:
-        if enc != "nvenc":
-            raise
-        log("      ! NVENC failed; encoding on the CPU instead")
-        finalize(work, "picture.mp4", "captions.ass", job / "video.mp4", None, soundtrack=work / "song.wav",
-                 fade_out=fade, animation=bool(src.meta.get("art_style")), encoder="x264")
-        enc = "x264"
+    enc = export(work, "picture.mp4", "captions.ass", job / "video.mp4", None, log, cfg["render"].get("encoder", "auto"),
+                 soundtrack=work / "song.wav", fade_out=fade, animation=bool(src.meta.get("art_style")))
 
     if cover and cover.exists():
         shutil.copy(cover, job / "thumbnail.jpg")

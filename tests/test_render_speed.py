@@ -48,3 +48,69 @@ def test_a_huge_photo_is_shrunk_once_before_it_is_looped(tmp_path):
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=1080x1920", "-frames:v", "1", str(normal)],
                    check=True)
     assert render._real_still(normal) == normal
+
+
+def test_a_failed_gpu_decode_runs_again_decoded_on_the_cpu():
+    cmd = ["ffmpeg", "-hwaccel", "cuda", "-stream_loop", "-1", "-i", "a.mp4", *render.NVENC_INTERMEDIATE, "out.mp4"]
+    assert render._on_cpu(cmd) == ["ffmpeg", "-stream_loop", "-1", "-i", "a.mp4", *render.X264_INTERMEDIATE, "out.mp4"]
+    assert render._on_cpu(["ffmpeg", "-hwaccel", "cuda", "-i", "a.mp4", "out.mp4"]) == ["ffmpeg", "-i", "a.mp4", "out.mp4"]
+
+
+def test_only_big_h264_and_hevc_clips_are_decoded_on_the_gpu(monkeypatch, tmp_path):
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    fmt = {}
+    monkeypatch.setattr(render, "_video_format", lambda path, mtime: fmt["v"])
+    monkeypatch.setattr(render, "_nvdec", True)
+    for v, gpu in [(("h264", "yuv420p", 3840, 2160), True), (("hevc", "yuv420p", 2160, 3840), True),
+                   (("h264", "yuv420p", 2560, 1440), True), (("h264", "yuv420p", 1920, 1080), False),  # 1080p: no faster
+                   (("hevc", "yuv420p10le", 3840, 2160), False), (("prores", "yuv422p10le", 3840, 2160), False)]:
+        fmt["v"] = v
+        assert render.decode_args(clip) == (["-hwaccel", "cuda"] if gpu else []), v
+    monkeypatch.setattr(render, "_nvdec", False)  # no working NVDEC here
+    fmt["v"] = ("h264", "yuv420p", 3840, 2160)
+    assert render.decode_args(clip) == []
+
+
+def test_the_cpu_setting_keeps_every_render_step_off_the_gpu(monkeypatch, tmp_path):
+    from crcontent import media_engine
+    monkeypatch.setattr(render, "_nvenc", True)
+    monkeypatch.setattr(render, "_nvdec", True)
+    monkeypatch.setattr(media_engine, "gpu_roomy", lambda: True)
+    monkeypatch.setattr(render, "_video_format", lambda path, mtime: ("h264", "yuv420p", 3840, 2160))
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    monkeypatch.setattr(render, "_gpu_setting", lambda: "auto")
+    assert (render.export_encoder(), render.intermediate(), render.decode_args(clip)) == ("nvenc", render.NVENC_INTERMEDIATE, ["-hwaccel", "cuda"])
+    monkeypatch.setattr(render, "_gpu_setting", lambda: "cpu")
+    assert (render.export_encoder(), render.intermediate(), render.decode_args(clip)) == ("x264", render.X264_INTERMEDIATE, [])
+    assert render.export_encoder("auto") == "nvenc"  # highlights pass their own setting
+    monkeypatch.setattr(render, "_gpu_setting", lambda: "auto")
+    monkeypatch.setattr(media_engine, "gpu_roomy", lambda: False)  # video memory nearly full: this job on the CPU
+    assert (render.export_encoder(), render.decode_args(clip)) == ("x264", [])
+
+
+def test_a_failed_gpu_export_is_encoded_again_on_the_cpu(monkeypatch, tmp_path):
+    calls, lines = [], []
+
+    def finalize(*a, encoder, **kw):
+        calls.append(encoder)
+        if encoder == "nvenc":
+            raise RuntimeError("ffmpeg failed (1):\nOpenEncodeSessionEx failed: out of memory")
+    monkeypatch.setattr(render, "finalize", finalize)
+    monkeypatch.setattr(render, "export_encoder", lambda choice=None: "nvenc")
+    assert render.export(tmp_path, "v.mp4", "c.ass", tmp_path / "o.mp4", None, lines.append) == "x264"
+    assert calls == ["nvenc", "x264"] and "NVENC failed" in lines[0]
+
+
+def test_the_gpu_counts_as_full_with_under_a_gigabyte_free(monkeypatch):
+    from crcontent import media_engine
+    free = {}
+    monkeypatch.setattr(media_engine, "metrics", lambda: {"memory_used_bytes": 12 * 2**30 - free["v"], "memory_total_bytes": 12 * 2**30})
+    for v, roomy in ((3 * 2**30, True), (2**29, False)):
+        free["v"] = v
+        monkeypatch.setattr(media_engine, "_room", (0.0, True))
+        assert media_engine.gpu_roomy() is roomy
+    monkeypatch.setattr(media_engine, "metrics", lambda: {"memory_used_bytes": None, "memory_total_bytes": None})
+    monkeypatch.setattr(media_engine, "_room", (0.0, False))
+    assert media_engine.gpu_roomy() is True  # nvidia-smi can't say: try, and fall back if it fails

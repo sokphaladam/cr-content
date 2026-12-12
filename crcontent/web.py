@@ -13,6 +13,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from . import llm
 import requests
@@ -28,7 +29,8 @@ from .config import ASSETS_DIR, CACHE_DIR, CODE_DIR, DRAFTS_DIR, LANGS, OUTPUT_D
 from .lyrics import SongScript, generate_song, suggest_video_ideas
 from .align import lines_from_json, load_lines, save_lines
 from .pipeline import (AUDIO_EXTS, COVER_STYLES, import_song, make_music_video, make_song, make_thumbnail, make_video,
-                       song_versions, split_song_renders, suggest_thumbnails, sync_lyrics)
+                       job_size, song_versions, split_song_renders, suggest_thumbnails, sync_lyrics,
+                       thumbnail_source)
 from .post import set_title, suggest_posts, write_post
 from .render import duration, run as run_ffmpeg
 from .importer import import_script
@@ -921,6 +923,113 @@ def filmstrip(path: str):
     return {"duration": round(length, 3), "frames": frames, "sprite": project_path(sprite)}
 
 
+@app.get("/api/gpu/status")
+def gpu_status():
+    """What the GPU and FFmpeg really do here (media_engine): tested on first use, then kept."""
+    from . import media_engine
+    return media_engine.status()
+
+
+class EncoderChoice(BaseModel):
+    encoder: Literal["auto", "cpu"]
+
+
+@app.get("/api/render/encoder")
+def render_encoder():
+    """Whether renders may use the NVIDIA GPU (auto) or stay on the CPU; "nvenc" (older files) reads as auto."""
+    from .longform import settings as lf_settings
+    choice = str(lf_settings.load()["render"].get("encoder", "auto")).lower()
+    return {"encoder": "cpu" if choice in ("cpu", "x264") else "auto"}
+
+
+@app.put("/api/render/encoder")
+def render_encoder_save(req: EncoderChoice):
+    from .longform import settings as lf_settings
+    lf_settings.save_encoder(req.encoder)
+    return {"encoder": req.encoder}
+
+
+@app.post("/api/gpu/refresh")
+def gpu_refresh():
+    from . import media_engine
+    return media_engine.status(refresh=True)
+
+
+@app.get("/api/gpu/metrics")
+def gpu_metrics():
+    """Live GPU use, for the Performance panel while it's open."""
+    from . import media_engine
+    return media_engine.metrics()
+
+
+@app.get("/api/media/diagnostics")
+def media_diagnostics():
+    """The report behind "Copy report": the checks, the test errors and live use (the browser adds its own part)."""
+    from . import media_engine
+    return {**media_engine.status(), "metrics": media_engine.metrics()}
+
+
+def _media_file(path: str) -> Path:
+    """A library file the editor names (data-folder relative), refused outside the library."""
+    media = (ROOT / path).resolve()
+    if not media.is_file() or ROOT.resolve() not in media.parents:
+        raise HTTPException(404, "That file is gone.")
+    return media
+
+
+class ProxyRequest(BaseModel):
+    path: str
+    mode: str = "auto"  # off | auto | prefer
+    size: int = 720     # the proxy's short side: 540 | 720 | 1080
+    again: bool = False  # delete this clip's proxies first and make a new one
+
+
+@app.post("/api/media/proxies")
+def proxy_request(req: ProxyRequest):
+    """A preview proxy's status, queued first when the mode wants one (proxies.py). ready: preview `proxy` instead."""
+    from . import proxies
+    media = _media_file(req.path)
+    if req.mode not in ("off", "auto", "prefer"):
+        return {"state": "original"}
+    try:
+        if req.again:
+            proxies.delete(media)
+        st = proxies.request(media, req.mode, req.size)
+    except Exception as e:  # noqa: BLE001 - an unreadable file: the preview shows the original as before
+        return {"state": "original", "error": str(e)[:200]}
+    if st["state"] == "ready":
+        st["proxy"] = project_path(proxies.DIR / st["file"])
+    return st
+
+
+@app.post("/api/media/proxies/cancel")
+def proxy_cancel(req: ProxyRequest):
+    from . import proxies
+    proxies.cancel(_media_file(req.path))
+    return {"ok": True}
+
+
+@app.delete("/api/media/proxies")
+def proxy_delete(path: str):
+    """Delete one clip's proxy (never the clip): the preview goes back to the original until it's made again."""
+    from . import proxies
+    return {"deleted": proxies.delete(_media_file(path))}
+
+
+@app.get("/api/media/cache")
+def media_cache():
+    from . import proxies
+    return proxies.usage()
+
+
+@app.post("/api/media/cache/cleanup")
+def media_cache_cleanup():
+    """Delete every proxy not being made right now (cache/proxies only; sources and videos are never touched)."""
+    from . import proxies
+    gone = proxies.trim(0)
+    return {"deleted": gone, **proxies.usage()}
+
+
 @lru_cache(maxsize=64)
 def _eye_track(media: str, mtime: float, start: float, length: float, speed: float, w: int, h: int) -> list:
     from . import eye_track
@@ -948,9 +1057,7 @@ def _eye_track(media: str, mtime: float, start: float, length: float, speed: flo
 def eye_track_points(path: str, start: float = 0.0, length: float = 5.0, speed: float = 1.0, w: int = 1080, h: int = 1920):
     """Where eye track follows a clip's subject (render_scene's tracked crop), for the editor's preview: per sample
     [t, crop x %, crop y % (CSS object-position), subject x, subject y (fractions of the frame)]."""
-    media = (ROOT / path).resolve()
-    if not media.is_file() or ROOT.resolve() not in media.parents:
-        raise HTTPException(404, "That file is gone.")
+    media = _media_file(path)
     if media.suffix.lower() in IMAGE_EXTS:
         return {"points": []}
     length = min(max(length, 0.1), 120.0)
@@ -3911,6 +4018,25 @@ def video_thumbnail_suggest(name: str, req: ThumbnailIdeaRequest | None = None):
         traceback.print_exc()
         raise HTTPException(500, f"Couldn't suggest thumbnails: {str(e).strip().splitlines()[-1]}")
     return {"items": items, "note": note}
+
+
+@app.post("/api/videos/{name}/thumbnail/ai")
+def video_thumbnail_ai(name: str, req: ThumbnailIdeaRequest | None = None):
+    """One cover whose picture Nano Banana 3 paints (the title's subject, big, from the payoff frame), with a
+    Gemini headline. Returns the cover to draw with POST /thumbnail; costs one Gemini image."""
+    from . import aicover
+
+    folder = _video_dir(name)
+    if not (folder / "video.mp4").exists():
+        raise HTTPException(404, "This video hasn't been rendered.")
+    try:
+        return aicover.make(folder, thumbnail_source(folder), job_size(folder), _summary(folder)["lang"],
+                            (req.idea if req else "")[:600])
+    except llm.APIError as e:
+        raise _llm_error(e)
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"Couldn't make the AI cover: {str(e).strip().splitlines()[-1]}")
 
 
 class PostIdeaRequest(BaseModel):

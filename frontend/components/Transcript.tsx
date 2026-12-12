@@ -3,7 +3,7 @@
 import { Highlighter, Pause, Play, RotateCcw, Scissors, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, keyword, type SceneVoice } from "@/lib/api";
-import type { DraftTimeline, Segment } from "@/lib/useDraftTimeline";
+import { usePlayhead, type DraftTimeline, type Segment } from "@/lib/useDraftTimeline";
 import type { DraftScene } from "./SceneCard";
 import type { Draft } from "./Storyboard";
 import { Button, Spinner, useToast } from "./ui";
@@ -50,7 +50,7 @@ export function Transcript({
   onActive: (uid: string) => void;
 }) {
   const toast = useToast();
-  const { segments, total, now, pos, playing, loading, error, toggle } = timeline;
+  const { segments, total, now, pos, playing, loading, error, toggle } = usePlayhead(timeline);
   const [selection, setSelection] = useState<Selection | null>(null);
   const box = useRef<HTMLDivElement>(null);
 

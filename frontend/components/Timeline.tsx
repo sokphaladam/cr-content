@@ -1,13 +1,13 @@
 "use client";
 
 import { ArrowLeftToLine, ChevronDown, Maximize2, ChevronUp, Copy, Eye, EyeOff, Keyboard, Lock, LockOpen, Pause, Play, Plus, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
-import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { api, fileUrl, type Clip, type TrackName, type TrackState } from "@/lib/api";
 import { duplicateIn, makeClip, moveTo, nudge, pasteAt, replace, rippleDelete, snap, SNAP_PX, snapTargets, splitAt, trackOf, trimEnd, trimStart } from "@/lib/clips";
 import { houseProps, templateDefaults } from "@/lib/templates";
 import { soundLength, useCatalog } from "./ClipInspector";
 import { isImagePath } from "@/lib/format";
-import { cutBefore, type DraftTimeline, type Segment } from "@/lib/useDraftTimeline";
+import { cutBefore, usePlayhead, type DraftTimeline, type Segment } from "@/lib/useDraftTimeline";
 import type { ItemRef } from "./LivePreview";
 import type { DraftScene } from "./SceneCard";
 import type { Draft } from "./Storyboard";
@@ -52,19 +52,18 @@ const SHORTCUTS: [string, string][] = [
 /** Filmstrips and waveforms, fetched once per clip / voiceover. */
 function useCache<T>(keys: string[], load: (key: string) => Promise<T>) {
   const [items, setItems] = useState<Record<string, T | null>>({});
-  const missing = keys.filter((k) => !(k in items));
-  const missingKey = missing.join("|");
+  // asked once each: a result arriving changes `missing`, and re-asking the rest then (as this used to) sent a
+  // 70-scene video's filmstrips ~130 times each, keeping the engine too busy to serve the voiceover
+  const asked = useRef(new Set<string>());
+  const missingKey = keys.filter((k) => !(k in items)).join("|");
   useEffect(() => {
-    if (!missingKey) return;
-    let cancelled = false;
     for (const key of missingKey.split("|")) {
+      if (!key || asked.current.has(key)) continue;
+      asked.current.add(key);
       load(key)
-        .then((v) => !cancelled && setItems((all) => ({ ...all, [key]: v })))
-        .catch(() => !cancelled && setItems((all) => ({ ...all, [key]: null })));
+        .then((v) => setItems((all) => ({ ...all, [key]: v })))
+        .catch(() => setItems((all) => ({ ...all, [key]: null })));
     }
-    return () => {
-      cancelled = true;
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- missingKey captures the keys to load
   }, [missingKey]);
   return items;
@@ -156,7 +155,7 @@ export function Timeline({
   const [pps, setPps] = useState(40); // pixels per second
   const [drag, setDrag] = useState<Drag | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const { segments, total, now, playing } = timeline;
+  const { segments, total, playing } = timeline;
   const shown = segments.filter((s) => s.length > 0);
 
   const activate = timeline.activate;
@@ -175,7 +174,7 @@ export function Timeline({
     setDraft((d) => ({ ...d, tracks: { ...d.tracks, [name]: { ...trackOf(d.tracks, name), ...patch } } }));
   // where clip edges stick: the playhead, scene cuts and every spoken word's start
   const marks = [
-    now,
+    timeline.now,
     ...shown.flatMap((s) => [s.start, s.start + s.length]),
     ...shown.flatMap((s) =>
       (s.voice?.words ?? []).filter((w) => !s.cuts.some(([a, b]) => w.start >= a && w.start < b)).map((w) => s.start + w.start - cutBefore(s.cuts, w.start)),
@@ -189,18 +188,18 @@ export function Timeline({
   const group = clips.filter((c) => c.id === activeClip || picked.includes(c.id));
   const editable = group.filter((c) => !trackOf(tracks, c.track).locked).map((c) => c.id);
   const doSplit = () => {
-    if (sel && !selLocked) setClips((cs) => splitAt(cs, sel.id, now));
+    if (sel && !selLocked) setClips((cs) => splitAt(cs, sel.id, timeline.now));
   };
   // CapCut's Q / W: cut away the part of the selected clip before / after the playhead
   const doTrim = (side: "start" | "end") => {
-    if (!sel || selLocked || now <= sel.start || now >= sel.start + sel.duration) return;
-    const next = side === "start" ? trimStart(sel, now) : trimEnd(sel, now);
+    if (!sel || selLocked || timeline.now <= sel.start || timeline.now >= sel.start + sel.duration) return;
+    const next = side === "start" ? trimStart(sel, timeline.now) : trimEnd(sel, timeline.now);
     setClips((cs) => replace(cs, sel.id, () => [next]));
   };
   // CapCut's split on the main track: the scene under the playhead becomes two in the pause before the word there.
   // Each half keeps its piece of the same voiceover (the second plays it with the first's part cut out, the long
   // video's save cuts the file: editor._split_voice) and the footage carries on where the first half stops.
-  const splitHere = (() => {
+  const splitHere = () => {
     const seg = segments[timeline.pos.i];
     const v = seg?.voice;
     if (!seg || !v) return null;
@@ -219,10 +218,11 @@ export function Timeline({
     if (!head || !tail) return null;
     const cut = Math.round(((said[k - 1].end + said[k].start) / 2) * 1000) / 1000; // in the voiceover's seconds
     return { seg, v, c, head, tail, cut, split: cut - cutBefore(seg.cuts, cut) + timeline.pad }; // split: first half's length
-  })();
+  };
   const doSplitScene = () => {
-    if (!splitHere) return;
-    const { seg, v, c, head, tail, cut, split } = splitHere;
+    const here = splitHere();
+    if (!here) return;
+    const { seg, v, c, head, tail, cut, split } = here;
     const s = seg.scene;
     const uid2 = `${s.uid}-${Math.random().toString(36).slice(2, 7)}`;
     const valid = s.cuts_key === v.key; // the transcript's cuts belong to this take
@@ -269,7 +269,7 @@ export function Timeline({
   const doPaste = () => {
     const fits = clipboard.filter((c) => !trackOf(tracks, c.track).locked);
     if (!fits.length) return;
-    const [next, ids] = pasteAt(clips, fits, now);
+    const [next, ids] = pasteAt(clips, fits, timeline.now);
     setClips(() => next);
     onSelectClip?.(ids[0], false);
     setPicked(ids.slice(1));
@@ -279,8 +279,8 @@ export function Timeline({
     const first = cat?.sounds.find((x) => !x.ambient) ?? cat?.sounds[0];
     const c =
       track === "sfx"
-        ? makeClip(clips, "sfx", now, { sound: first?.name ?? "", duration: Math.min(1, first?.duration ?? 1) })
-        : makeClip(clips, "graphics", now, {
+        ? makeClip(clips, "sfx", timeline.now, { sound: first?.name ?? "", duration: Math.min(1, first?.duration ?? 1) })
+        : makeClip(clips, "graphics", timeline.now, {
             template: "KineticTitle",
             template_version: cat?.templates.KineticTitle?.version ?? 0,
             duration: cat?.templates.KineticTitle?.seconds ?? 3,
@@ -371,13 +371,6 @@ export function Timeline({
     if (el) el.scrollLeft = 0;
   };
 
-  // keep the playhead in view while playing
-  useEffect(() => {
-    const el = scroller.current;
-    if (!el || !playing) return;
-    const x = now * pps;
-    if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 40) el.scrollLeft = Math.max(0, x - 80);
-  }, [now, pps, playing]);
 
   const patchScene = (uid: string, patch: (s: DraftScene) => Partial<DraftScene>) =>
     setDraft((d) => ({ ...d, scenes: d.scenes.map((s) => (s.uid === uid ? { ...s, ...patch(s) } : s)) }));
@@ -535,7 +528,7 @@ export function Timeline({
               {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
             </IconButton>
             <span className="font-mono text-sm text-ink-soft tabular-nums">
-              {clock(now)} / {clock(total)}
+              <AtPlayhead timeline={timeline}>{(t) => clock(t.now)}</AtPlayhead> / {clock(total)}
             </span>
             {drag?.kind === "slip" && (
               <span className="text-sm text-ink-soft">
@@ -559,9 +552,13 @@ export function Timeline({
               </div>
             )}
             {!sel && (
-              <IconButton label="Split the scene at the playhead (S)" disabled={!splitHere} onClick={doSplitScene}>
-                <Scissors className="size-4" />
-              </IconButton>
+              <AtPlayhead timeline={timeline}>
+                {() => (
+                  <IconButton label="Split the scene at the playhead (S)" disabled={!splitHere()} onClick={doSplitScene}>
+                    <Scissors className="size-4" />
+                  </IconButton>
+                )}
+              </AtPlayhead>
             )}
             {group.length > 1 && <span className="text-sm text-ink-soft">{group.length} clips selected</span>}
             <div className="ml-auto flex items-center gap-1">
@@ -820,14 +817,33 @@ export function Timeline({
               </div>
 
               {/* playhead */}
-              <span className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-danger" style={{ left: now * pps }}>
-                <span aria-hidden className="absolute -top-0.5 -left-[5px] size-3 rotate-45 rounded-sm bg-danger" />
-              </span>
+              <Playhead timeline={timeline} pps={pps} scroller={scroller} />
             </div>
           )}
         </div>
         </div>
       )}
     </section>
+  );
+}
+
+/** Draws `children` from the live playhead: only this part redraws as it moves, not the whole timeline. */
+function AtPlayhead({ timeline, children }: { timeline: DraftTimeline; children: (t: DraftTimeline) => ReactNode }) {
+  return <>{children(usePlayhead(timeline))}</>;
+}
+
+/** The playhead line; keeps itself in view while playing. */
+function Playhead({ timeline, pps, scroller }: { timeline: DraftTimeline; pps: number; scroller: RefObject<HTMLDivElement | null> }) {
+  const { now, playing } = usePlayhead(timeline);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !playing) return;
+    const x = now * pps;
+    if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 40) el.scrollTo({ left: Math.max(0, x - 80) });
+  }, [now, pps, playing, scroller]);
+  return (
+    <span className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-danger" style={{ left: now * pps }}>
+      <span aria-hidden className="absolute -top-0.5 -left-[5px] size-3 rotate-45 rounded-sm bg-danger" />
+    </span>
   );
 }

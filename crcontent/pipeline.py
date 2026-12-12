@@ -15,7 +15,7 @@ from . import art, fx, pacing, sfx, thumbs, voiceover
 from .captions import THUMB_STYLES, build_ass, build_thumbnail_ass, overlay_lines
 from .captions import _bare as _bare_word
 from .config import ASSETS_DIR, LANGS, OUTPUT_DIR, ROOT, SCENE_PAD_SEC, frame_size, orientation
-from .render import concat, duration, finalize, intermediate, render_scene, run, thumbnail
+from .render import concat, duration, export, intermediate, render_scene, run, thumbnail
 from .script import VideoScript, generate_script
 from .visuals import IMAGE_EXTS, FootagePicker
 
@@ -1993,9 +1993,9 @@ def make_music_video(song_dir: Path, log: Callable[[str], None] = print, idea: s
     report(0.0, "Mixing the sound")
     # drawn pictures: x264 tuned for flat colour and line art; a 1080p landscape video goes up as 1440p (lanczos,
     # before the lyrics are burnt in so they stay sharp), which YouTube serves in VP9 at a far higher bitrate
-    finalize(work, "joined.mp4", "captions.ass", final, None, soundtrack=mix, fade_out=2.0,
-             progress=lambda f: report(f, f"Encoding the video {_clock(f * total)} / {_clock(total)}"),
-             animation=bool(drawn), out_size=(2560, 1440) if size == (1920, 1080) else None)
+    export(work, "joined.mp4", "captions.ass", final, None, log, soundtrack=mix, fade_out=2.0,
+           progress=lambda f: report(f, f"Encoding the video {_clock(f * total)} / {_clock(total)}"),
+           animation=bool(drawn), out_size=(2560, 1440) if size == (1920, 1080) else None)
     try:
         cover_at = thumbs.best_frames(work / "joined.mp4", 1)[0]
     except Exception:
@@ -2053,18 +2053,22 @@ def song_versions(song_dir: Path, output_dir: Path = OUTPUT_DIR) -> list[Path]:
 
 
 def script_aspect(script: VideoScript) -> str:
-    """"16:9" when most of the scenes' uploaded clips and photos are landscape (a screen recording, a YouTube clip),
-    else "9:16": the Short takes its shape from your own files. Stock and AI pictures don't count, they're picked to fit."""
+    """"16:9" when at least half the scenes show an uploaded clip or photo that's landscape (a screen recording, a
+    YouTube clip), and more of them than portrait ones; else "9:16". One landscape upload in a Short of stock footage
+    doesn't turn the whole Short sideways: it's fitted into the 9:16 frame like any other clip. Stock and AI pictures
+    don't count as landscape or portrait, they're picked to fit."""
     from .visuals import media_size
 
-    wide = tall = 0
+    shape: dict[str, str] = {}
     for f in dict.fromkeys(s.media for s in script.scenes if s.media.startswith("uploads/")):
         try:
             w, h = media_size(ROOT / f)
         except Exception:  # missing or unreadable: the render picks something else for it anyway
             continue
-        wide, tall = wide + (w > h * 1.05), tall + (h > w * 1.05)
-    return "16:9" if wide > tall else "9:16"
+        shape[f] = "wide" if w > h * 1.05 else "tall" if h > w * 1.05 else ""
+    shapes = [shape.get(s.media, "") for s in script.scenes]
+    wide, tall = shapes.count("wide"), shapes.count("tall")
+    return "16:9" if wide > tall and wide * 2 >= len(shapes) else "9:16"
 
 
 def make_video(topic: str | None = None, *, script_path: Path | None = None, lang: str = "en",
@@ -2289,10 +2293,11 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
     final = job / "video.mp4"
     track = pick_music(music, script.mood)
     lanes = timeline.mix(script)
-    finalize(work, picture, "captions.ass", final, track if lanes["music_on"] else None,
-             music_volume=lanes["music_volume"], voice_gain=lanes["voice_gain"], music_duck=lanes["music_duck"],
-             effects=sfx.impact_track(pacing.sound_times(hits)) + cut_sounds + timeline.sound_events(script, t, log, left_out),
-             animation=bool(art_style))  # drawn scenes: x264 tuned for flat colour and line art
+    enc = export(work, picture, "captions.ass", final, track if lanes["music_on"] else None, log,
+                 music_volume=lanes["music_volume"], voice_gain=lanes["voice_gain"], music_duck=lanes["music_duck"],
+                 effects=sfx.impact_track(pacing.sound_times(hits)) + cut_sounds + timeline.sound_events(script, t, log, left_out),
+                 animation=bool(art_style))  # on x264, drawn scenes get its tune for flat colour and line art
+    log(f"      encoded on the {'GPU (NVENC)' if enc == 'nvenc' else 'CPU (x264)'}")
     try:
         if 1 <= script.key_scene <= len(clips):  # the cover shows the key visual
             k = script.key_scene - 1

@@ -515,7 +515,7 @@ def render_clip(c: Campaign, plan: ClipPlan, layout: str = "fill", log: Callable
     from .captions import build_ass
     from .config import FPS, HEIGHT, WIDTH
     from .pipeline import _install_font, make_thumbnail, slugify
-    from .render import finalize, run
+    from .render import export, run
 
     ref = next(r for r in c.references if r.id == plan.ref_id)
     src = ref_path(c, ref)
@@ -549,7 +549,7 @@ def render_clip(c: Campaign, plan: ClipPlan, layout: str = "fill", log: Callable
     scenes = [(0.0, hook_end, first, plan.hook.strip()), (hook_end, length, rest, "")]
     (work / "captions.ass").write_text(build_ass(scenes, profile), encoding="utf-8")
     _install_font(profile, work / "fonts")
-    finalize(work, "cut.mp4", "captions.ass", job / "video.mp4", None)
+    export(work, "cut.mp4", "captions.ass", job / "video.mp4", None, log)
 
     (job / "meta.json").write_text(json.dumps({
         "lang": lang, "kind": "clip", "title": plan.title.strip(), "campaign": c.id, "reference": ref.id,

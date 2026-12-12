@@ -13,7 +13,7 @@ from ..longform.parse import Script
 from ..longform.timing import Timeline
 from ..longform.video import _fonts, encoder, music_bed, playlist, voice_track
 from ..pipeline import _install_font, progress_reporter
-from ..render import duration, finalize, intermediate, render_scene, run
+from ..render import duration, export, intermediate, render_scene, run
 from ..tts import Word
 from ..visuals import IMAGE_EXTS
 from . import captions, edit as editor
@@ -166,12 +166,5 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     # a soft whoosh that lands on each cut between beats (not the loop tail's: that join must stay unnoticed)
     whooshes = [(sfx.sound("whoosh"), e - sfx.WHOOSH_LEAD, 0.3) for e in ends if e >= sfx.WHOOSH_LEAD]
     kw = dict(music=bed, music_volume=volume, fade_out=0.0, progress=progress_reporter(log), effects=whooshes)
-    try:
-        finalize(work, picture, "text.ass", final, encoder=enc, **kw)
-    except RuntimeError as e:
-        if enc != "nvenc":
-            raise
-        log(f"      ! NVENC failed ({str(e).splitlines()[0][:100]}); encoding on the CPU")
-        enc = "x264"
-        finalize(work, picture, "text.ass", final, encoder=enc, **kw)
+    enc = export(work, picture, "text.ass", final, kw.pop("music"), log, cfg["render"]["encoder"], **kw)
     return {"music": [str(t) for t in used], "encoder": enc, "tail": tail}

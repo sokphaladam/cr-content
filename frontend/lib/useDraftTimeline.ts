@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { DraftScene } from "@/components/SceneCard";
 import { api, type SceneVoice } from "./api";
 import { TimelinePlayer } from "./timelinePlayer";
@@ -61,14 +61,16 @@ export function useDraftTimeline(
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [auto, setAuto] = useState<{ key: string; media: Record<string, string | null> }>({ key: "", media: {} });
-  const [pos, setPos] = useState({ i: 0, t: 0 }); // playhead: scene index and seconds into its voiceover
+  // the playhead (scene index, seconds into its voiceover) lives outside React state: it moves ~20 times a second,
+  // and only the parts that draw it subscribe (usePlayhead), not the whole editor
+  const [store] = useState(() => new PlayheadStore());
   const [playing, setPlaying] = useState(false);
   const [playWhenReady, setPlayWhenReady] = useState(false);
   const [player] = useState(
     () =>
       new TimelinePlayer(
         api.voiceoverUrl,
-        (i, t) => setPos({ i, t }),
+        (i, t) => store.set(i, t),
         (on) => {
           setPlaying(on);
           if (on) setPlayWhenReady(false);
@@ -85,12 +87,14 @@ export function useDraftTimeline(
     if (!open) {
       setActive(false);
       setPlayWhenReady(false);
-      setPos({ i: 0, t: 0 });
     }
   }
   useEffect(() => {
-    if (!open) player.stop();
-  }, [open, player]);
+    if (!open) {
+      player.stop();
+      store.set(0, 0);
+    }
+  }, [open, player, store]);
   useEffect(() => () => player.stop(), [player]);
 
   // ---------- voiceover: (re)made for scenes whose narration, voice or speed changed ----------
@@ -180,8 +184,6 @@ export function useDraftTimeline(
     return out;
   }, [list, voices, sig, pad, auto]);
   const total = segments.reduce((sum, s) => sum + s.length, 0);
-  const current = segments[pos.i];
-  const now = current ? current.start + pos.t - cutBefore(current.cuts, pos.t) : 0;
 
   useEffect(() => {
     player.update(
@@ -193,7 +195,7 @@ export function useDraftTimeline(
   // "play" pressed before the voiceover existed: start as soon as the first scene is voiced
   const ready = segments.some((s) => s.length > 0);
   useEffect(() => {
-    if (playWhenReady && !loading && ready) player.play(pos.i, pos.t); // playing clears playWhenReady
+    if (playWhenReady && !loading && ready) player.play(store.pos.i, store.pos.t); // playing clears playWhenReady
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when it becomes ready
   }, [playWhenReady, loading, ready]);
 
@@ -202,8 +204,14 @@ export function useDraftTimeline(
     activate: useCallback(() => setActive(true), []),
     segments,
     total,
-    now,
-    pos,
+    /** The playhead when read (handlers); to draw it, use usePlayhead. */
+    get now() {
+      return nowOf(segments, store.pos);
+    },
+    get pos() {
+      return store.pos;
+    },
+    store,
     playing,
     loading,
     findingFootage,
@@ -213,7 +221,7 @@ export function useDraftTimeline(
     toggle() {
       if (playing) return player.stop();
       setActive(true);
-      if (ready && !loading) player.play(pos.i, pos.t);
+      if (ready && !loading) player.play(store.pos.i, store.pos.t);
       else setPlayWhenReady((p) => !p);
     },
     stop: () => player.stop(),
@@ -242,3 +250,38 @@ export function useDraftTimeline(
 }
 
 export type DraftTimeline = ReturnType<typeof useDraftTimeline>;
+
+type Pos = { i: number; t: number };
+
+class PlayheadStore {
+  pos: Pos = { i: 0, t: 0 };
+  private subs = new Set<() => void>();
+  set(i: number, t: number) {
+    if (i === this.pos.i && t === this.pos.t) return;
+    this.pos = { i, t };
+    this.subs.forEach((f) => f());
+  }
+  subscribe = (f: () => void) => {
+    this.subs.add(f);
+    return () => void this.subs.delete(f);
+  };
+}
+
+/** Seconds into the video at a playhead position. */
+export function nowOf(segments: Segment[], pos: Pos) {
+  const cur = segments[pos.i];
+  return cur ? cur.start + pos.t - cutBefore(cur.cuts, pos.t) : 0;
+}
+
+/** The timeline with a live playhead: the calling component redraws whenever it moves. */
+export function usePlayhead(timeline: DraftTimeline): DraftTimeline {
+  const pos = useSyncExternalStore(timeline.store.subscribe, () => timeline.store.pos, () => timeline.store.pos);
+  return useMemo(() => ({ ...timeline, pos, now: nowOf(timeline.segments, pos) }), [timeline, pos]);
+}
+
+/** The scene under the playhead: redraws only when the playhead crosses into another scene. */
+export function usePlayheadScene(timeline: DraftTimeline | null | undefined): number {
+  const none = () => 0;
+  return useSyncExternalStore(timeline?.store.subscribe ?? noSub, timeline ? () => timeline.store.pos.i : none, timeline ? () => timeline.store.pos.i : none);
+}
+const noSub = () => () => {};

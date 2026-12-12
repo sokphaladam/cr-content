@@ -1,4 +1,5 @@
 """FFmpeg rendering: per-scene clips -> concatenated video -> captions + music burned in."""
+import functools
 import json
 import math
 import random
@@ -53,14 +54,53 @@ NVENC_INTERMEDIATE = ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "constqp", "
 def intermediate() -> list[str]:
     """Encoder arguments for a near-lossless intermediate (encoded once more by finalize): the NVIDIA GPU's encoder
     when FFmpeg can use one, else x264."""
-    return list(NVENC_INTERMEDIATE if nvenc_available() else X264_INTERMEDIATE)
+    return list(NVENC_INTERMEDIATE if nvenc_available() and gpu_ok() else X264_INTERMEDIATE)
 
 
 def _on_cpu(cmd: list[str]) -> list[str] | None:
-    """`cmd` with its GPU intermediate encode swapped for x264; None when it has none."""
+    """`cmd` with its GPU decode dropped and its GPU intermediate encode swapped for x264; None when it has neither."""
+    out, i = [], 0
+    while i < len(cmd):
+        if cmd[i:i + 2] == ["-hwaccel", "cuda"]:
+            i += 2
+            continue
+        out.append(cmd[i])
+        i += 1
     n = len(NVENC_INTERMEDIATE)
-    at = next((i for i in range(len(cmd) - n + 1) if cmd[i:i + n] == NVENC_INTERMEDIATE), None)
-    return None if at is None else [*cmd[:at], *X264_INTERMEDIATE, *cmd[at + n:]]
+    at = next((i for i in range(len(out) - n + 1) if out[i:i + n] == NVENC_INTERMEDIATE), None)
+    if at is not None:
+        out = [*out[:at], *X264_INTERMEDIATE, *out[at + n:]]
+    return None if out == cmd else out
+
+
+# NVDEC only pays above 1080p: measured on an RTX 3060, a 4K or 1440p H.264 scene renders 20-30% faster (fill) or
+# 6-9% (fit: the blur dominates), a 1080p one no faster. Frames come back to the CPU filters and are bit-identical.
+NVDEC_ABOVE = 1080
+_nvdec: bool | None = None
+
+
+def decode_args(media: Path) -> list[str]:
+    """`-hwaccel cuda` for a big 8-bit 4:2:0 H.264/HEVC clip when NVDEC works here, else nothing (CPU decode)."""
+    global _nvdec
+    if _nvdec is None:
+        from . import media_engine
+        _nvdec = media_engine.status()["ffmpeg"].get("cuda_hwaccel") == "available"
+    if not _nvdec or not gpu_ok():
+        return []
+    try:
+        codec, pix, w, h = _video_format(str(media), media.stat().st_mtime_ns)
+    except Exception:
+        return []
+    return ["-hwaccel", "cuda"] if codec in ("h264", "hevc") and pix in ("yuv420p", "yuvj420p") and min(w, h) > NVDEC_ABOVE else []
+
+
+@functools.lru_cache(maxsize=256)
+def _video_format(path: str, _mtime: int) -> tuple[str, str, int, int]:
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                          "stream=codec_name,pix_fmt,width,height", "-of", "json", path],
+                         stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True).stdout
+    st = json.loads(out)["streams"][0]
+    return st["codec_name"], st.get("pix_fmt", ""), int(st["width"]), int(st["height"])
 
 
 def run_progress(cmd: list[str], seconds: float, progress, cwd: Path | None = None) -> None:
@@ -129,7 +169,7 @@ def _media_input(media: Path | None, length: float, start: float, size: tuple[in
     if media and media.suffix.lower() in IMAGE_EXTS:
         return ["-framerate", str(FPS), "-loop", "1", "-t", f"{length:.3f}", "-i", str(_real_still(media))]
     if media:
-        return ["-stream_loop", "-1", *(["-ss", f"{start:.3f}"] if start > 0 else []), "-i", str(media)]
+        return [*decode_args(media), "-stream_loop", "-1", *(["-ss", f"{start:.3f}"] if start > 0 else []), "-i", str(media)]
     c0, c1, c2 = random.choice(GRADIENT_PALETTES)
     return ["-f", "lavfi", "-i", f"gradients=s={W}x{H}:r={FPS}:c0={c0}:c1={c1}:c2={c2}:n=3:speed=0.015"]
 
@@ -330,12 +370,43 @@ _nvenc: bool | None = None
 def nvenc_available() -> bool:
     """Whether FFmpeg can encode H.264 on an NVIDIA GPU here (has h264_nvenc, and a driver that takes a test frame)."""
     global _nvenc
-    if _nvenc is None:
-        proc = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=256x256:d=0.1",
-                               "-frames:v", "1", "-c:v", "h264_nvenc", "-f", "null", "-"],
-                              stdin=subprocess.DEVNULL, capture_output=True)
-        _nvenc = proc.returncode == 0
+    if _nvenc is None:  # the capability check's own test frame (media_engine), run once per engine
+        from . import media_engine
+        _nvenc = media_engine.status()["ffmpeg"].get("nvenc_h264") == "available"
     return _nvenc
+
+def _gpu_setting() -> str:
+    """The render setting (longform.json render.encoder): auto (the GPU when it works) | nvenc | cpu."""
+    from .longform import settings
+    return str(settings.load()["render"].get("encoder", "auto")).lower()
+
+
+def gpu_ok(choice: str | None = None) -> bool:
+    """Whether a render may use the NVIDIA GPU now: not set to CPU only, and the GPU has room (media_engine)."""
+    from . import media_engine
+    return (choice or _gpu_setting()).lower() not in ("cpu", "x264") and media_engine.gpu_roomy()
+
+
+def export_encoder(choice: str | None = None) -> str:
+    """The final encode's encoder: "nvenc" when the setting allows the GPU (`choice` overrides it, e.g. highlights'
+    own setting), its test frame passed and it has room; else "x264"."""
+    return "nvenc" if gpu_ok(choice) and nvenc_available() else "x264"
+
+
+def export(workdir: Path, video_name: str, ass_name: str, out: Path, music: Path | None, log=print,
+           choice: str | None = None, **kw) -> str:
+    """finalize() on export_encoder(); a failed NVENC encode runs once more on the CPU (logged). The encoder used."""
+    enc = export_encoder(choice)
+    try:
+        finalize(workdir, video_name, ass_name, out, music, encoder=enc, **kw)
+    except RuntimeError as e:
+        if enc != "nvenc":
+            raise
+        log(f"      ! NVENC failed ({str(e).splitlines()[0][:100]}); encoding on the CPU")
+        enc = "x264"
+        finalize(workdir, video_name, ass_name, out, music, encoder=enc, **kw)
+    return enc
+
 
 # Loudness. Shorts and Reels play back to back at about -14 LUFS; a quieter video sounds weak next to them (the
 # platforms turn loud videos down, but never quiet ones up). The voice is set to VOICE_LUFS first and the music

@@ -77,3 +77,12 @@ def test_helpers():
     assert unquote('"“BIRD BRAIN?”"') == "BIRD BRAIN?"
     assert unquote("It's fine") == "It's fine"
     assert [c.title for c in chapters_from("0:00 Intro · 1:35 Pigeon")] == ["Intro", "Pigeon"]
+
+
+def test_cover_brief_of_a_long_job_uses_its_script(tmp_path):
+    from crcontent import thumbs
+
+    (tmp_path / "script.md").write_text(SCRIPT, encoding="utf-8")
+    info = thumbs.brief(tmp_path)
+    assert info["title"] == "Cats, Explained" and info["hook"] == "Cats sleep a lot."
+    assert info["payoff"].startswith("LION") and "Tiger" in info["chapters"]

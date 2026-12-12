@@ -67,6 +67,23 @@ export function useSafeZone() {
   return [on, set] as const;
 }
 
+export type ProxyMode = "off" | "auto" | "prefer";
+export type ProxySize = 540 | 720 | 1080;
+
+/** The preview copies' short side. */
+export function useProxySize() {
+  const size = Number(usePref("shorts-studio.proxy-size", "720")) as ProxySize;
+  const set = useCallback((v: ProxySize) => write("shorts-studio.proxy-size", String(v)), []);
+  return [[540, 720, 1080].includes(size) ? size : 720, set] as const;
+}
+
+/** Preview proxies (crcontent/proxies.py): off, auto (4K and bigger) or prefer (anything over 720p). */
+export function useProxyMode() {
+  const mode = usePref("shorts-studio.proxies", "auto") as ProxyMode;
+  const set = useCallback((v: ProxyMode) => write("shorts-studio.proxies", v), []);
+  return [mode, set] as const;
+}
+
 /** Show eye track on the preview: the crop follows the subject as in the render, with a marker on it. */
 export function useEyeTrack() {
   const on = usePref("shorts-studio.eyetrack", "0") === "1";

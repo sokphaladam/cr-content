@@ -17,7 +17,7 @@ from pathlib import Path
 from ..captions import _esc, _ts
 from ..config import LANGS, SYSTEM_FONT_DIRS
 from .. import sfx
-from ..render import duration, finalize, intermediate, nvenc_available, render_scene, run
+from ..render import duration, export, export_encoder, intermediate, render_scene, run
 from ..visuals import IMAGE_EXTS
 from ..styles import font_path
 from ..tts import Word
@@ -30,10 +30,7 @@ CUE_CHARS, CUE_SECONDS = 42, 4.5  # a caption cue: one readable line, at most th
 
 
 def encoder(cfg: dict) -> str:
-    choice = str(cfg["render"]["encoder"]).lower()
-    if choice in ("cpu", "x264"):
-        return "x264"
-    return "nvenc" if nvenc_available() else "x264"
+    return export_encoder(str(cfg["render"]["encoder"]))
 
 
 # ---------- captions (burned in, optional, and captions.srt) ----------
@@ -497,12 +494,5 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     kw = dict(music=bed, music_volume=float(cfg["music"]["volume"]) * edits.track("music").volume, fade_out=1.0,
               progress=progress_reporter(log), effects=effects + clips, voice_gain=lanes["voice_gain"],
               music_duck=lanes["music_duck"])
-    try:
-        finalize(work, picture, "text.ass", final, encoder=enc, **kw)
-    except RuntimeError as e:
-        if enc != "nvenc":
-            raise
-        log(f"      ! NVENC failed ({str(e).splitlines()[0][:100]}); encoding on the CPU")
-        enc = "x264"
-        finalize(work, picture, "text.ass", final, encoder=enc, **kw)
+    enc = export(work, picture, "text.ass", final, kw.pop("music"), log, cfg["render"]["encoder"], **kw)
     return {"cues": cue_list, "music": [str(t) for t in used], "encoder": enc}

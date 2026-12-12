@@ -2,11 +2,12 @@
 
 import { CalendarClock, Copy, Download, ExternalLink, FolderOpen, KeyRound, LogOut, Monitor, Moon, Plus, Sun, Trash2, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { useAppearance } from "@/lib/appearance";
+import { useAppearance, useProxyMode, useProxySize, type ProxyMode, type ProxySize } from "@/lib/appearance";
+import { previewMetrics } from "@/lib/mediaSync";
 import { loadCaptionFonts } from "@/lib/captionFonts";
 import { checkNow, install, setAutoCheck, startUpdates, useAutoCheck, useUpdates } from "@/lib/updates";
 import { AddonProgress, DownloadProgress, useArtStatus } from "./ArtControls";
-import { api, API_BASE, ART_STYLES, type Account, type Audio8Voice, type ChannelProfile, getAutostart, isMac, pickFolder, setAutostart, type CleanupGroup, type GeminiUsage, type Locations, type Platform, type PublishAccount, type PublishAccounts, type ScheduledUpload, type EndCardLayout, type ServiceKey, type ServiceKeys, type CaptionFont } from "@/lib/api";
+import { api, API_BASE, ART_STYLES, type Account, type Audio8Voice, type ChannelProfile, getAutostart, isMac, pickFolder, setAutostart, type CleanupGroup, type GeminiUsage, type Locations, type Platform, type PublishAccount, type PublishAccounts, type ScheduledUpload, type EndCardLayout, type ServiceKey, type ServiceKeys, type CaptionFont, type CapabilityState, type GpuMetrics, type GpuStatus, type ProxyCache } from "@/lib/api";
 import { Button, IconButton, Segmented, useToast } from "./ui";
 
 export const PLATFORM_NAMES: Record<Platform, string> = { youtube: "YouTube", tiktok: "TikTok", facebook: "Facebook", instagram: "Instagram" };
@@ -271,6 +272,7 @@ const SECTIONS = [
   { id: "fonts", label: "Caption fonts" },
   { id: "voices", label: "Voices" },
   { id: "storage", label: "Storage" },
+  { id: "performance", label: "Performance" },
   { id: "cleanup", label: "Clean up" },
   { id: "about", label: "About & updates" },
 ];
@@ -897,6 +899,243 @@ function SceneArt() {
         );
       })}
       {error && <p className="m-0 px-4 py-3 text-base text-danger">{error}</p>}
+    </>
+  );
+}
+
+/* ---------- Performance (GPU and FFmpeg checks: crcontent/media_engine.py) ---------- */
+
+const STATE_LABEL: Record<CapabilityState, string> = {
+  available: "Test passed",
+  unavailable: "Unavailable",
+  unsupported: "Not in this FFmpeg",
+  error: "Test failed",
+  unknown: "Unknown",
+};
+
+/** What the preview's browser engine (WebView2) offers: checked here, as the engine can't see it. */
+function browserCaps() {
+  let webgl2: CapabilityState = "unavailable";
+  let renderer = "";
+  try {
+    const gl = document.createElement("canvas").getContext("webgl2");
+    if (gl) {
+      gl.clearColor(0, 0.5, 0, 1); // a real draw, not just a context
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      const px = new Uint8Array(4);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      webgl2 = px[1] > 100 ? "available" : "error";
+      const info = gl.getExtension("WEBGL_debug_renderer_info");
+      renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "";
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+  } catch {
+    webgl2 = "error";
+  }
+  const webcodecs: CapabilityState = "VideoDecoder" in window && "VideoEncoder" in window ? "available" : "unsupported";
+  // a software renderer means WebView2 isn't drawing on the graphics card at all
+  const software = /swiftshader|basic render|llvmpipe|software/i.test(renderer);
+  return { webgl2, webcodecs, renderer, software, hardware_decode: "browser_managed" as const };
+}
+
+/** The editor preview's seek and frame numbers so far (lib/mediaSync.ts counts them). */
+function previewLine() {
+  const m = previewMetrics;
+  if (!m.seeks && !m.frames) return "Play or scrub a video in the editor, then come back here.";
+  const avg = m.seeks ? Math.round(m.seekMs / m.seeks) : 0;
+  const dropped = m.frames ? ` · ${m.dropped} of ${m.frames} frames dropped (${((100 * m.dropped) / m.frames).toFixed(1)}%)` : "";
+  return `${m.seeks} seeks, ${avg} ms on average, ${m.slowSeeks} slow · ${m.skipped} skipped while one was running · ${m.eased} drifts eased without a seek${dropped}`;
+}
+
+const gb = (b: number | null) => (b == null ? "?" : `${(b / 1024 ** 3).toFixed(1)} GB`);
+
+const PROXY_HINT: Record<ProxyMode, string> = {
+  off: "The preview always plays the original clips.",
+  auto: "Clips and photos bigger than 1080p (4K and the like) get a smaller copy for the preview.",
+  prefer: "Every clip and photo bigger than the copy size gets a copy for the preview: smoothest, but it makes more copies.",
+};
+
+/** Preview proxies (crcontent/proxies.py): the mode, and the copies made so far. */
+function ProxyRows() {
+  const toast = useToast();
+  const [mode, setMode] = useProxyMode();
+  const [size, setSize] = useProxySize();
+  const [cache, setCache] = useState<ProxyCache | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.proxyCache().then(setCache, () => {});
+  }, []);
+  async function clear() {
+    setBusy(true);
+    try {
+      const r = await api.clearProxies();
+      setCache(r);
+      toast(r.deleted === 1 ? "Deleted 1 preview copy." : `Deleted ${r.deleted} preview copies.`, "success");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <SettingRow title="Preview copies of big clips (proxies)" hint={`${PROXY_HINT[mode]} Renders always use the original.`}>
+        <Segmented name="proxy-mode" size="sm" value={mode} onChange={setMode}
+          options={[{ value: "off", label: "Off" }, { value: "auto", label: "Auto" }, { value: "prefer", label: "Prefer" }]} />
+      </SettingRow>
+      {mode !== "off" && (
+        <SettingRow title="Preview copy size" hint="Smaller plays and scrubs more lightly; bigger looks sharper in the preview. Clicking Proxy on the preview makes one clip's copy again or plays its original.">
+          <Segmented name="proxy-size" size="sm" value={String(size)} onChange={(v) => setSize(Number(v) as ProxySize)}
+            options={[{ value: "540", label: "540p" }, { value: "720", label: "720p" }, { value: "1080", label: "1080p" }]} />
+        </SettingRow>
+      )}
+      <SettingRow
+        title="Preview copies made"
+        hint={cache ? `${cache.count} ${cache.count === 1 ? "copy" : "copies"}, ${gb(cache.bytes)} (the oldest go past ${gb(cache.limit)})${cache.busy ? ` · ${cache.busy} being made` : ""}. Deleting them never touches your clips; they're made again when needed.` : "Checking…"}
+      >
+        <Button size="sm" icon={<Trash2 className="size-3.5" />} loading={busy} disabled={!cache?.count} onClick={() => void clear()}>
+          Delete copies
+        </Button>
+      </SettingRow>
+    </>
+  );
+}
+
+/** Whether renders may use the graphics card: one setting for encoding and decoding (render.gpu_ok in the engine). */
+function EncoderRow() {
+  const toast = useToast();
+  const [choice, setChoice] = useState<"auto" | "cpu" | null>(null);
+  useEffect(() => {
+    api.renderEncoder().then((r) => setChoice(r.encoder), () => {});
+  }, []);
+  async function pick(next: "auto" | "cpu") {
+    const was = choice;
+    setChoice(next);
+    try {
+      await api.saveRenderEncoder(next);
+    } catch (e) {
+      setChoice(was);
+      toast((e as Error).message, "error");
+    }
+  }
+  if (!choice) return null;
+  return (
+    <SettingRow
+      title="Render on"
+      hint={choice === "auto"
+        ? "The graphics card encodes and decodes when its test passed and it has 1 GB of video memory free; otherwise, or if it fails mid-render, that step runs on the CPU."
+        : "Everything renders on the CPU: slower, but nothing runs on the graphics card (for a driver problem, or to keep it free)."}
+    >
+      <Segmented name="render-encoder" size="sm" value={choice} onChange={(v) => void pick(v as "auto" | "cpu")}
+        options={[{ value: "auto", label: "Auto" }, { value: "cpu", label: "CPU only" }]} />
+    </SettingRow>
+  );
+}
+
+function PerformanceRows() {
+  const toast = useToast();
+  const [status, setStatus] = useState<GpuStatus | null>(null);
+  const [metrics, setMetrics] = useState<GpuMetrics | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [browser] = useState(browserCaps);
+
+  useEffect(() => {
+    api.gpuStatus().then(setStatus, (e) => setError((e as Error).message));
+  }, []);
+  useEffect(() => {
+    // live use only while this section is on screen: no polling in the background
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const el = document.getElementById("performance");
+    const poll = () => api.gpuMetrics().then(setMetrics, () => {});
+    const seen = new IntersectionObserver(([e]) => {
+      clearInterval(timer);
+      if (e.isIntersecting) {
+        poll();
+        timer = setInterval(poll, 2000);
+      }
+    });
+    if (el) seen.observe(el);
+    return () => {
+      seen.disconnect();
+      clearInterval(timer);
+    };
+  }, []);
+
+  async function refresh() {
+    setBusy(true);
+    try {
+      setStatus(await api.gpuRefresh());
+      setError("");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyReport() {
+    try {
+      const report = { ...(await api.mediaDiagnostics()), preview: browser, previewPlayback: previewMetrics, userAgent: navigator.userAgent };
+      await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+      toast("Report copied.", "success");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  }
+
+  if (!status) return <p className={`m-0 p-4 text-base ${error ? "text-danger" : "text-ink-soft"}`}>{error || "Testing the graphics card and FFmpeg…"}</p>;
+  const { gpu, ffmpeg: ff } = status;
+  const row = (title: string, state: CapabilityState, hint: string, err?: string) => (
+    <SettingRow key={title} title={title} hint={err ? `${hint} ${err}` : hint}>
+      <span className={`text-sm font-semibold ${state === "available" ? "text-ok" : state === "unknown" || state === "unsupported" ? "text-ink-soft" : "text-danger"}`}>
+        {STATE_LABEL[state]}
+      </span>
+    </SettingRow>
+  );
+  const fallback = (state: CapabilityState) => (state === "available" ? "" : " The CPU does this instead.");
+  return (
+    <>
+      <SettingRow
+        title={gpu.name ?? "Graphics card"}
+        hint={gpu.state === "available" ? `${gb(gpu.dedicated_memory_bytes)} of video memory, driver ${gpu.driver_version}.` : gpu.error ?? "No NVIDIA card found. Everything runs on the CPU."}
+      >
+        <span className={`text-sm font-semibold ${gpu.state === "available" ? "text-ok" : "text-ink-soft"}`}>{gpu.state === "available" ? "Detected" : STATE_LABEL[gpu.state]}</span>
+      </SettingRow>
+      {metrics?.gpu_utilization != null && (
+        <SettingRow title="In use now" hint={`GPU ${metrics.gpu_utilization}% · video memory ${gb(metrics.memory_used_bytes)} of ${gb(metrics.memory_total_bytes)} · encoder ${metrics.encoder_utilization ?? "?"}% · decoder ${metrics.decoder_utilization ?? "?"}%`}>
+          <span />
+        </SettingRow>
+      )}
+      <SettingRow title="FFmpeg" hint={`${ff.version ?? "Not found."}${ff.path_kind ? ` (${ff.path_kind === "bundled" ? "comes with the app" : "installed on this computer"})` : ""}`}>
+        <span />
+      </SettingRow>
+      {row("NVENC H.264 (video encoding)", ff.nvenc_h264, `Renders and exports on the graphics card.${fallback(ff.nvenc_h264)}`, ff.errors.nvenc_h264)}
+      {row("NVENC HEVC", ff.nvenc_hevc, "Not used yet.", ff.errors.nvenc_hevc)}
+      {row("NVDEC (video decoding)", ff.nvdec, "The graphics card's video decoder answers.", ff.errors.nvdec)}
+      {row("CUDA decoding in FFmpeg", ff.cuda_hwaccel, `Renders and preview copies decode clips bigger than 1080p (4K, 1440p) on the graphics card; 1080p is as fast on the CPU.${fallback(ff.cuda_hwaccel)}`, ff.errors.cuda_hwaccel)}
+      <EncoderRow />
+      {row("Caption drawing (libass)", ff.libass, ff.libass === "available" ? "Captions burn in." : "This FFmpeg can't draw captions.")}
+      {row("WebGL2 in the preview", browser.software ? "unavailable" : browser.webgl2,
+        browser.software ? `The editor is drawing in software (${browser.renderer}), not on the graphics card: check the graphics driver.` : `Drawing on the graphics card in the editor${browser.renderer ? ` (${browser.renderer})` : ""}.`)}
+      <SettingRow title="Preview playback this session" hint={previewLine()}>
+        <span />
+      </SettingRow>
+      <ProxyRows />
+      {row("WebCodecs in the preview", browser.webcodecs, "Not used yet.")}
+      <SettingRow title="Hardware video decoding in the preview" hint="The editor's browser engine (WebView2) decides this itself; the app can't see or change it.">
+        <span className="text-sm font-semibold text-ink-soft">Browser-managed</span>
+      </SettingRow>
+      <SettingRow title="Checks" hint={`Last checked ${new Date(status.checked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.`}>
+        <div className="flex gap-2">
+          <Button size="sm" icon={<Copy className="size-3.5" />} onClick={() => void copyReport()}>
+            Copy report
+          </Button>
+          <Button size="sm" loading={busy} onClick={() => void refresh()}>
+            Check again
+          </Button>
+        </div>
+      </SettingRow>
     </>
   );
 }
@@ -1769,6 +2008,9 @@ export function Settings({ onKeysChanged }: { onKeysChanged: () => void }) {
           </Section>
           <Section id="storage" title="Storage" intro="Where your library is kept. Changing a folder moves the files there.">
             <Storage />
+          </Section>
+          <Section id="performance" title="Performance" intro="What this computer's graphics card and FFmpeg can really do. Each feature is tested, not guessed from the card's model; anything that fails falls back to the CPU.">
+            <PerformanceRows />
           </Section>
           <Section id="cleanup" title="Clean up" intro="Remove files nothing uses any more to save space. Each group says what deleting it costs; nothing is deleted until you press the button.">
             <CleanUp />

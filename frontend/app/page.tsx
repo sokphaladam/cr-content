@@ -53,7 +53,7 @@ import { Button, Drawer, ResizeHandle, ToastProvider, useToast } from "@/compone
 import { usePaneWidth } from "@/lib/appearance";
 import { touched } from "@/lib/clips";
 import { DraftHistory } from "@/lib/draftHistory";
-import { useDraftTimeline, type Voiced } from "@/lib/useDraftTimeline";
+import { useDraftTimeline, usePlayheadScene, type Voiced } from "@/lib/useDraftTimeline";
 import { useUploadsLandscape } from "@/lib/useUploadShape";
 
 const AUTOSAVE_MS = 800;
@@ -156,9 +156,8 @@ function Studio() {
     longVideo,
   );
   // while it plays, the scene being played is the one highlighted in the storyboard
-  const playheadUid = timeline.playing
-    ? (draft?.scenes[timeline.pos.i]?.uid ?? null)
-    : null;
+  const sceneAt = usePlayheadScene(timeline);
+  const playheadUid = timeline.playing ? (draft?.scenes[sceneAt]?.uid ?? null) : null;
   useEffect(() => {
     if (playheadUid) setActiveUid(playheadUid);
   }, [playheadUid]);

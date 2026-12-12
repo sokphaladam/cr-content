@@ -1,7 +1,7 @@
 "use client";
 
 import { Crosshair, Pause, Play, RotateCcw, SquareDashed } from "lucide-react";
-import { useEyeTrack, useSafeZone } from "@/lib/appearance";
+import { useEyeTrack, useProxyMode, useProxySize, useSafeZone } from "@/lib/appearance";
 import { LiveGraphic, liveProps, useLiveGraphics } from "./LiveGraphic";
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { API_BASE, api, DEFAULT_CAPTIONS, TRANSITIONS, fileUrl, keyword, type CaptionStyle, type ChannelProfile, type Clip, type Lang, type Look, type Options, type Scene, type TextOverlay, type TrackName, type TrackState } from "@/lib/api";
@@ -10,8 +10,10 @@ import type { GraphicStill, LongPackage } from "@/lib/api";
 import { loadCaptionFonts } from "@/lib/captionFonts";
 import { LongPackageOverlay } from "./LongPackageOverlay";
 import { isImagePath } from "@/lib/format";
+import { useMediaSync } from "@/lib/mediaSync";
+import { useProxy, type Proxy } from "@/lib/useProxy";
 import { MEASURED_CYCLE, MOTION_CYCLE, shotAt, shotTransform } from "@/lib/pacing";
-import { cutBefore, type DraftTimeline, type Segment } from "@/lib/useDraftTimeline";
+import { cutBefore, usePlayhead, type DraftTimeline, type Segment } from "@/lib/useDraftTimeline";
 import { LOOK_CSS } from "./MusicVideoOptions";
 import { clock } from "./Transcript";
 import { Button, IconButton, Segmented, Spinner } from "./ui";
@@ -71,35 +73,71 @@ function captionAt(seg: Segment, t: number, perGroup: number, hold: boolean) {
   return { index: g, words: groups[g], spoken: groups[g].findLastIndex((w) => w.start <= t) };
 }
 
-/** One clip or photo, kept at `time` seconds in (looped) while the timeline plays or is scrubbed. */
-function Media({ src, time, playing, className = "", zoom = 1, rate = 1, position }: { src: string; time: number; playing: boolean; className?: string; zoom?: number; rate?: number; position?: string }) {
+/** One clip or photo, kept at `time` seconds in (looped) while the timeline plays or is scrubbed: one video element
+ *  that switches source in place, kept on the timeline's clock by useMediaSync (no seek per playhead report). A big
+ *  clip or photo plays its preview copy (useProxy) when there is one; `badge` false: another layer shows its badge. */
+function Media({ src, time, playing, className = "", zoom = 1, rate = 1, position, badge = true }: { src: string; time: number; playing: boolean; className?: string; zoom?: number; rate?: number; position?: string; badge?: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const el = video.current;
-    if (!el || !el.duration) return;
-    if (el.playbackRate !== rate) el.playbackRate = rate;
-    const want = time % el.duration;
-    if (Math.abs(el.currentTime - want) > (playing ? 0.35 : 0.05)) el.currentTime = want;
-    if (playing && el.paused) el.play().catch(() => {});
-    if (!playing && !el.paused) el.pause();
-  }, [time, playing, rate]);
+  const slow = useMediaSync(video, time, playing, rate);
+  const [mode] = useProxyMode();
+  const [size] = useProxySize();
+  const proxy = useProxy(src, mode, size);
+  const mark = badge && <ProxyBadge proxy={proxy} />;
   if (isImagePath(src)) {
-    // eslint-disable-next-line @next/next/no-img-element -- local engine file
-    return <img src={fileUrl(src)} alt="" style={{ transform: zoom !== 1 ? `scale(${zoom})` : undefined }} className={`h-full w-full ${className}`} />;
+    return (
+      <>
+        {/* eslint-disable-next-line @next/next/no-img-element -- local engine file */}
+        <img src={fileUrl(proxy.file)} alt="" style={{ transform: zoom !== 1 ? `scale(${zoom})` : undefined }} className={`h-full w-full ${className}`} />
+        {mark}
+      </>
+    );
   }
   return (
-    <video
-      ref={video}
-      key={src}
-      src={fileUrl(src)}
-      muted
-      loop
-      playsInline
-      preload="auto"
-      onLoadedMetadata={(e) => (e.currentTarget.currentTime = time % e.currentTarget.duration)}
-      style={position ? { objectPosition: position } : undefined}
-      className={`h-full w-full ${className}`}
-    />
+    <>
+      <video
+        ref={video}
+        src={fileUrl(proxy.file)}
+        muted
+        loop
+        playsInline
+        preload="auto"
+        style={position ? { objectPosition: position } : undefined}
+        className={`h-full w-full ${className}`}
+      />
+      {slow && <Spinner className="pointer-events-none absolute bottom-2 left-2 size-3 text-white/70" />}
+      {mark}
+    </>
+  );
+}
+
+/** The preview copy's state on the picture, and (clicked) make it again or play the original for this clip. The
+ *  render always uses the original. */
+function ProxyBadge({ proxy }: { proxy: Proxy }) {
+  const [open, setOpen] = useState(false);
+  const s = proxy.status?.state;
+  if (!proxy.original && s !== "ready" && s !== "queued" && s !== "generating" && s !== "failed") return null;
+  const label = proxy.original ? "Original" : s === "ready" ? "Proxy" : s === "failed" ? "Proxy failed" : `Proxy ${Math.round((proxy.status?.progress ?? 0) * 100)}%`;
+  const item = "block w-full cursor-pointer rounded bg-transparent px-2 py-1 text-left text-[11px] whitespace-nowrap text-white hover:bg-white/15";
+  return (
+    <div className="absolute right-1.5 bottom-1.5 z-20 flex flex-col-reverse items-end gap-1">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+        title={proxy.original ? "Playing the original clip: you turned its preview copy off." : s === "ready" ? "Previewing a smaller copy of this clip. The render uses the original." : s === "failed" ? proxy.status?.error : "Making a smaller preview copy of this big clip…"}
+        className={`cursor-pointer rounded px-1.5 py-0.5 text-[10px] leading-none font-semibold ${s === "failed" ? "bg-danger/80 text-white" : "bg-black/60 text-white/80"}`}>
+        {label}
+      </button>
+      {open && (
+        <div className="grid rounded bg-black/85 p-1 shadow-lg">
+          {proxy.original ? (
+            <button type="button" className={item} onClick={() => { proxy.setOriginal(false); setOpen(false); }}>Use a preview copy again</button>
+          ) : (
+            <>
+              <button type="button" className={item} onClick={() => { proxy.again(); setOpen(false); }}>Make the copy again</button>
+              <button type="button" className={item} onClick={() => { proxy.setOriginal(true); setOpen(false); }}>Play the original for this clip</button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -158,7 +196,7 @@ function Footage({ seg, offset, playing, look = "", pace, measured = false, eye 
   if (scene.layout === "fit") {
     return (
       <div className="absolute inset-0 overflow-hidden">
-        <Media src={src} time={time} rate={rate} playing={playing} className="absolute inset-0 scale-110 object-cover blur-[3cqw] brightness-[0.8]" />
+        <Media src={src} time={time} rate={rate} playing={playing} className="absolute inset-0 scale-110 object-cover blur-[3cqw] brightness-[0.8]" badge={false} />
         <Media src={src} time={time} rate={rate} playing={playing} className={`absolute inset-0 object-contain ${grade}`} />
       </div>
     );
@@ -322,7 +360,8 @@ function usePacing(segments: Segment[], motion: string): Pace[] {
 }
 
 /** The frame at the playhead, drawn like the render. With `edit`, captions, headline and text can be dragged. */
-export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; lang: Lang; edit?: FrameEdits }) {
+export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimeline; lang: Lang; edit?: FrameEdits }) {
+  const timeline = usePlayhead(tl);
   const frame = useRef<HTMLDivElement>(null);
   const [safe] = useSafeZone();
   const [eye] = useEyeTrack();
@@ -331,6 +370,10 @@ export function LiveFrame({ timeline, lang, edit }: { timeline: DraftTimeline; l
   const { segments, pos, playing } = timeline;
   const pace = usePacing(segments, edit?.motion ?? "");
   const seg = segments[pos.i] ?? segments[0];
+  // the next scene's clip gets its preview copy made now, so it's usually ready when the playhead gets there
+  const [proxyMode] = useProxyMode();
+  const [proxySize] = useProxySize();
+  useProxy(segments[pos.i + 1]?.footage ?? "", proxyMode, proxySize);
   const style = { ...DEFAULT_CAPTIONS, ...edit?.captions };
   if (!seg) return null;
   const scene = seg.scene;
@@ -723,7 +766,8 @@ function useMusic(file: string, timeline: DraftTimeline, level = 1) {
 }
 
 /** Play/pause, a scrubber over the whole video and the timeline's status, under the phone frame. */
-export function LiveControls({ timeline, music, edit }: { timeline: DraftTimeline; music: string; edit?: FrameEdits }) {
+export function LiveControls({ timeline: tl, music, edit }: { timeline: DraftTimeline; music: string; edit?: FrameEdits }) {
+  const timeline = usePlayhead(tl);
   const tracks = edit?.tracks;
   const lane = (n: TrackName) => (audible(tracks, n) ? trackOf(tracks, n).volume : 0);
   // a sound marked to dip the music, playing now: the music drops like the render's ducking (roughly: the render
