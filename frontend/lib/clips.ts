@@ -9,6 +9,24 @@ export const DEFAULT_TRACK: TrackState = { mute: false, solo: false, volume: 1, 
 
 const r = (v: number) => Math.round(v * 100) / 100;
 
+/** Seconds of a voiceover cut out (`cuts`) before its second `t`. */
+export const cutBefore = (cuts: [number, number][], t: number) => cuts.reduce((sum, [a, b]) => sum + Math.min(Math.max(t - a, 0), b - a), 0);
+
+type Spoken = { start: number; end: number; text: string; caption?: string };
+/** A scene's captions on the video's clock: its words (less those inside a cut) in groups of `perGroup`, each on
+ *  screen until the next starts, the last 0.15 s past its final word (LivePreview captionAt). */
+export function captionBlocks(seg: { start: number; cuts: [number, number][]; voice?: { words: Spoken[] } | null }, perGroup: number) {
+  const words = (seg.voice?.words ?? []).filter((w) => !seg.cuts.some(([a, b]) => (w.start + w.end) / 2 >= a && (w.start + w.end) / 2 < b));
+  const at = (t: number) => seg.start + t - cutBefore(seg.cuts, t);
+  const out: { start: number; end: number; text: string }[] = [];
+  for (let i = 0; i < words.length; i += perGroup) {
+    const group = words.slice(i, i + perGroup);
+    const next = words[i + perGroup];
+    out.push({ start: at(group[0].start), end: next ? at(next.start) : at(group.at(-1)!.end + 0.15), text: group.map((w) => w.caption ?? w.text).join(" ") });
+  }
+  return out;
+}
+
 export const trackOf = (tracks: Partial<Record<TrackName, TrackState>> | undefined, name: TrackName): TrackState => ({
   ...DEFAULT_TRACK,
   ...tracks?.[name],

@@ -150,9 +150,9 @@ export const LowerThird = ({ title, subtitle, accent, font, ...house }: LowerThi
     <AbsoluteFill>
       <div style={{ position: "absolute", left: side, top: C.y, transform: "translateY(-50%)", maxWidth: 900, display: "flex",
         alignItems: "center", gap: 21, opacity: text }}>
-        <span style={{ fontFamily: clean.tagFace, fontSize: 32, letterSpacing: 6, color: "#101419", background: accent,
+        <span style={{ fontFamily: clean.tagFace, fontSize: 42, letterSpacing: 6, color: "#101419", background: accent,
           padding: "6px 18px", textTransform: "uppercase", whiteSpace: "nowrap" }}>{title}</span>
-        {subtitle && <span style={{ fontFamily: clean.body, fontWeight: 500, fontSize: 30, color: clean.ink, background: clean.panel,
+        {subtitle && <span style={{ fontFamily: clean.body, fontWeight: 500, fontSize: 39, color: clean.ink, background: clean.panel,
           padding: "6px 18px", lineHeight: 1.2, minWidth: 0 }}>{subtitle}</span>}
       </div>
     </AbsoluteFill>
@@ -164,8 +164,8 @@ export const LowerThird = ({ title, subtitle, accent, font, ...house }: LowerThi
       <div style={{ position: "absolute", left: side, top: C.y, transform: "translateY(-50%)", maxWidth: 840, display: "flex",
         alignItems: "baseline", gap: 21, background: clean?.panel ?? "rgba(8,11,16,0.62)", padding: "15px 30px",
         borderRadius: clean?.pill ?? 999, opacity: text }}>
-        <span style={{ fontFamily: family, fontWeight: 800, fontSize: 33, letterSpacing: 4.5, color: clean?.ink ?? "#F8FAFC", textTransform: "uppercase", whiteSpace: "nowrap" }}>{title}</span>
-        {subtitle && <span style={{ fontFamily: family, fontSize: 30, fontStyle: "italic", color: clean?.ink ?? "#D5DEE6", opacity: clean ? 0.85 : 1, lineHeight: 1.2, minWidth: 0 }}>{subtitle}</span>}
+        <span style={{ fontFamily: family, fontWeight: 800, fontSize: 43, letterSpacing: 4.5, color: clean?.ink ?? "#F8FAFC", textTransform: "uppercase", whiteSpace: "nowrap" }}>{title}</span>
+        {subtitle && <span style={{ fontFamily: family, fontSize: 39, fontStyle: "italic", color: clean?.ink ?? "#D5DEE6", opacity: clean ? 0.85 : 1, lineHeight: 1.2, minWidth: 0 }}>{subtitle}</span>}
       </div>
     </AbsoluteFill>
   );
@@ -301,8 +301,8 @@ export const Timeline = ({ title, events, source, accent, font, ...house }: Time
             );
           })}
         </div>
-        {source && <div style={clean ? { fontFamily: clean.body, fontSize: 28, letterSpacing: 2, color: clean.tag, textShadow: clean.shadow }
-          : { fontFamily: family, fontSize: 26, color: "#F3EBDD", opacity: 0.85, ...stroke(4) }}>Source: {source}</div>}
+        {source && <div style={clean ? { fontFamily: clean.body, fontSize: 36, letterSpacing: 2, color: clean.tag, textShadow: clean.shadow }
+          : { fontFamily: family, fontSize: 34, color: "#F3EBDD", opacity: 0.85, ...stroke(4) }}>Source: {source}</div>}
       </div>
     </AbsoluteFill>
   );
@@ -326,7 +326,7 @@ export const DocumentExcerpt = ({ quote, source, date, accent, font }: ExcerptPr
         <div style={{ fontFamily: "Georgia, 'Times New Roman', serif", fontSize: 50, lineHeight: 1.3, fontStyle: "italic" }}>
           “{quote.slice(0, shown)}<span style={{ opacity: 0 }}>{quote.slice(shown)}</span>”
         </div>
-        <div style={{ marginTop: 26, fontFamily: family, fontWeight: 800, fontSize: 30, letterSpacing: 1, textTransform: "uppercase", color: "#4A3F2E" }}>
+        <div style={{ marginTop: 26, fontFamily: family, fontWeight: 800, fontSize: 39, letterSpacing: 1, textTransform: "uppercase", color: "#4A3F2E" }}>
           — {source}{date ? `, ${date}` : ""}
         </div>
       </div>
@@ -348,9 +348,9 @@ export const SourceLabel = ({ kind, source, accent, font, ...house }: SourceLabe
   if (clean) return (
     <AbsoluteFill>
       <div style={{ position: "absolute", left: side, top: C.y, transform: "translateY(-50%)", display: "flex", alignItems: "center", gap: 21, opacity: t, maxWidth: 900 }}>
-        <span style={{ fontFamily: clean.square ? clean.tagFace : family, fontWeight: clean.square ? 400 : 700, fontSize: 30, letterSpacing: 6, color: "#101419", background: accent, padding: "6px 18px",
+        <span style={{ fontFamily: clean.square ? clean.tagFace : family, fontWeight: clean.square ? 400 : 700, fontSize: 39, letterSpacing: 6, color: "#101419", background: accent, padding: "6px 18px",
           borderRadius: clean.pill === 999 ? 999 : 0, whiteSpace: "nowrap" }}>{kind.toUpperCase()}</span>
-        {source && <span style={{ fontFamily: family, fontWeight: 500, fontSize: 30, color: clean.ink, background: clean.panel, padding: "6px 18px",
+        {source && <span style={{ fontFamily: family, fontWeight: 500, fontSize: 39, color: clean.ink, background: clean.panel, padding: "6px 18px",
           borderRadius: clean.pill === 999 ? 999 : 0, lineHeight: 1.2, minWidth: 0 }}>{source}</span>}
       </div>
     </AbsoluteFill>
@@ -359,8 +359,8 @@ export const SourceLabel = ({ kind, source, accent, font, ...house }: SourceLabe
     <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 16, padding: "12px 22px", background: "rgba(16,20,25,0.78)",
         border: `2px solid ${accent}`, borderRadius: 4, opacity: t, maxWidth: 940 }}>
-        <span style={{ fontFamily: family, fontWeight: 800, fontSize: 30, letterSpacing: 3, color: accent, whiteSpace: "nowrap" }}>{kind.toUpperCase()}</span>
-        {source && <span style={{ fontFamily: family, fontWeight: 600, fontSize: 28, color: "#EDE6D6", opacity: 0.92 }}>{source}</span>}
+        <span style={{ fontFamily: family, fontWeight: 800, fontSize: 39, letterSpacing: 3, color: accent, whiteSpace: "nowrap" }}>{kind.toUpperCase()}</span>
+        {source && <span style={{ fontFamily: family, fontWeight: 600, fontSize: 36, color: "#EDE6D6", opacity: 0.92 }}>{source}</span>}
       </div>
     </AbsoluteFill>
   );
@@ -378,16 +378,16 @@ export const Newspaper = ({ masthead, date, headline, deck, source, accent, font
   const serif = "Georgia, 'Times New Roman', serif";
   return (
     <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
-      <div style={{ width: 900, padding: "34px 44px 28px", background: "#EFE8D6", color: "#1A1712", opacity: s,
-        transform: `translateY(${(1 - s) * 50}px) rotate(${-1.5 + (1 - s) * -3}deg)`, boxShadow: "0 20px 60px rgba(0,0,0,0.6)",
-        clipPath: "polygon(0 1%, 4% 0, 30% 1.5%, 62% 0, 96% 1%, 100% 0, 99% 50%, 100% 99%, 70% 100%, 35% 98.5%, 3% 100%, 0 97%, 1% 50%)" }}>
+      <div style={{ filter: DROP, opacity: s, transform: `translateY(${(1 - s) * 50}px) rotate(${-1.5 + (1 - s) * -3}deg)` }}>
+      <div style={{ width: 900, padding: "34px 44px 28px", background: "#EFE8D6", color: "#1A1712", clipPath: torn(4, 1.6) }}>
         <div style={{ fontFamily: serif, fontWeight: 700, fontSize: 46, textAlign: "center", letterSpacing: 1 }}>{masthead}</div>
         <div style={{ borderTop: "3px solid #1A1712", borderBottom: "1px solid #1A1712", margin: "12px 0 18px", padding: "5px 0",
-          fontFamily: family, fontSize: 22, letterSpacing: 2, textAlign: "center", textTransform: "uppercase" }}>{date}</div>
+          fontFamily: family, fontSize: 29, letterSpacing: 2, textAlign: "center", textTransform: "uppercase" }}>{date}</div>
         <div style={{ fontFamily: serif, fontWeight: 900, fontSize: 64, lineHeight: 1.08, textAlign: "center" }}>{headline}</div>
-        {deck && <div style={{ fontFamily: serif, fontStyle: "italic", fontSize: 34, lineHeight: 1.3, textAlign: "center", marginTop: 14 }}>{deck}</div>}
-        <div style={{ marginTop: 22, fontFamily: family, fontWeight: 700, fontSize: 22, letterSpacing: 1, color: "#4A3F2E",
+        {deck && <div style={{ fontFamily: serif, fontStyle: "italic", fontSize: 44, lineHeight: 1.3, textAlign: "center", marginTop: 14 }}>{deck}</div>}
+        <div style={{ marginTop: 22, fontFamily: family, fontWeight: 700, fontSize: 29, letterSpacing: 1, color: "#4A3F2E",
           borderLeft: `8px solid ${accent}`, paddingLeft: 12 }}>Source: {source}</div>
+      </div>
       </div>
     </AbsoluteFill>
   );
@@ -413,7 +413,22 @@ export const ripPath = (seed: number, y: number, thick: number, n = 160) => {
     ...pts.reverse().map(([x, , low]) => `${x.toFixed(1)},${low.toFixed(1)}`)].join(" ");
 };
 
-export const LEAF = "M0,-60 C34,-40 40,10 0,60 C-40,10 -34,-40 0,-60 Z M0,-52 L0,56";
+/** A CSS clip-path for a sheet torn along its top and bottom: many small irregular steps (a few long straight
+ *  segments read as cut card, not torn paper). `depth`: how far the tear bites in, as % of the height. */
+export const torn = (seed = 1, depth = 3) => {
+  const rnd = (i: number) => { const r = Math.sin((i + 1) * 12.9898 + seed * 78.233) * 43758.5453; return r - Math.floor(r); };
+  const edge = (i: number, x: number) => depth * (0.45 + 0.3 * Math.sin(x / 11 + seed) + 0.25 * rnd(i));
+  const xs = Array.from({ length: 81 }, (_, i) => i * 1.25);
+  const top = xs.map((x, i) => `${x}% ${edge(i, x).toFixed(2)}%`);
+  const bottom = xs.map((x, i) => `${x}% ${(100 - edge(i + 200, x)).toFixed(2)}%`).reverse();
+  return `polygon(${[...top, ...bottom].join(", ")})`;
+};
+// a sheet lying on the picture: a tight contact shadow under a soft wide one (one big blur alone looks pasted on).
+// SHADOW for box-shadow; DROP as a filter for a clipped (torn) sheet, set on a wrapper: clip-path cuts a box-shadow off
+export const SHADOW = "0 2px 3px rgba(0,0,0,.32), 0 18px 46px rgba(0,0,0,.42)";
+export const DROP = "drop-shadow(0 2px 2px rgba(0,0,0,.35)) drop-shadow(0 14px 22px rgba(0,0,0,.4))";
+
+export const LEAF ="M0,-60 C34,-40 40,10 0,60 C-40,10 -34,-40 0,-60 Z M0,-52 L0,56";
 
 export const WildlifePoster = ({ badge, headline, body, footer, accent, paper, font }: WildlifePosterProps) => {
   const frame = useCurrentFrame();
@@ -454,7 +469,7 @@ export const WildlifePoster = ({ badge, headline, body, footer, accent, paper, f
             textAlign: "center", maxWidth: 820, marginTop: 30, opacity: t, transform: `translateY(${(1 - t) * 30}px)` }}>{body}</div>
         )}
         {footer && (
-          <div style={{ fontFamily: family, fontWeight: 800, fontSize: 30, letterSpacing: 4, color: accent, marginTop: 44,
+          <div style={{ fontFamily: family, fontWeight: 800, fontSize: 39, letterSpacing: 4, color: accent, marginTop: 44,
             textTransform: "uppercase", opacity: f }}>{footer}</div>
         )}
       </div>

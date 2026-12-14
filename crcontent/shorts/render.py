@@ -164,7 +164,13 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     from .. import sfx
 
     # a soft whoosh that lands on each cut between beats (not the loop tail's: that join must stay unnoticed)
-    whooshes = [(sfx.sound("whoosh"), e - sfx.WHOOSH_LEAD, 0.3) for e in ends if e >= sfx.WHOOSH_LEAD]
-    kw = dict(music=bed, music_volume=volume, fade_out=0.0, progress=progress_reporter(log), effects=whooshes)
+    # (a rip or shutter cut brings its own sound instead)
+    whooshes = [(sfx.sound(name), e - lead, vol) for e, k in zip(ends, cuts)
+                for name, lead, vol in [sfx.cut_sound(k)] if e >= lead]
+    # an effect transition (flash, glitch, blur, dip) gets the music dropping out into it, so it lands as a hit;
+    # plain cuts keep the music flowing (a drop on every cut would chop the bed up)
+    drops = [e for e, k in zip(ends, cuts) if k != "cut"]
+    kw = dict(music=bed, music_volume=volume, fade_out=0.0, progress=progress_reporter(log), effects=whooshes,
+              music_drops=drops)
     enc = export(work, picture, "text.ass", final, kw.pop("music"), log, cfg["render"]["encoder"], **kw)
     return {"music": [str(t) for t in used], "encoder": enc, "tail": tail}

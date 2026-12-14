@@ -370,8 +370,12 @@ def house(style, lang: str, fallback_file: str = "") -> dict:
 
 
 def still_key(template: str, props: dict, seconds: float, house: dict | None = None) -> str:
+    from .shorts import motion
+
     v = TEMPLATES[template]["version"] if template in TEMPLATES else 0
-    return hashlib.sha1(json.dumps([template, v, props, round(seconds, 2), house or {}], sort_keys=True).encode()).hexdigest()[:20]
+    # the bundle's name changes with the Remotion source: a redesigned template gets new previews, not cached old ones
+    design = _bundle_dir(motion.PROJECT).name
+    return hashlib.sha1(json.dumps([template, v, props, round(seconds, 2), house or {}, design], sort_keys=True).encode()).hexdigest()[:20]
 
 
 def render_stills(jobs: list[dict], house: dict | None = None, timeout: int = 300) -> dict[str, str]:

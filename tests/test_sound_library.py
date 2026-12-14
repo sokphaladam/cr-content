@@ -109,6 +109,17 @@ def test_a_ducking_sound_dips_the_music(lib):
 
 
 @FFMPEG
+def test_the_music_drops_out_before_an_effect_cut_and_slams_back_on_it(lib):
+    _voice_video(lib / "v.mp4")  # no speech: nothing ducks the music
+    music = wav(lib / "music.wav", seconds=6, freq=110, level=0.6)
+    name = render._mix_audio(lib, "v.mp4", music, 0.25, None, [], music_drops=[3.0])
+    before, gap, after = _levels(lib / name, [(1.5, 2.6), (2.78, 2.98), (3.05, 3.5)])
+    assert gap < before * 0.2   # near silence in the 0.3 s before the cut
+    assert after > before * 0.8  # and back at full level on it
+    assert render.music_drop_filter([]) == "" and render.music_drop_filter([0.1]) == ""  # too early to drop
+
+
+@FFMPEG
 def test_timeline_sounds_stay_under_the_voice_and_never_click(lib):
     _voice_video(lib / "v.mp4", speech=[(1.0, 3.0)])
     loud = wav(lib / "loud.wav", seconds=4, freq=1000, level=0.9)

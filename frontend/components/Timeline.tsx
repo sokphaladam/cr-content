@@ -2,8 +2,8 @@
 
 import { ArrowLeftToLine, ChevronDown, Maximize2, ChevronUp, Copy, Eye, EyeOff, Keyboard, Lock, LockOpen, Pause, Play, Plus, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
-import { api, fileUrl, type Clip, type TrackName, type TrackState } from "@/lib/api";
-import { duplicateIn, makeClip, moveTo, nudge, pasteAt, replace, rippleDelete, snap, SNAP_PX, snapTargets, splitAt, trackOf, trimEnd, trimStart } from "@/lib/clips";
+import { api, fileUrl, TRANSITIONS, type Clip, type TrackName, type TrackState } from "@/lib/api";
+import { captionBlocks, duplicateIn, makeClip, moveTo, nudge, pasteAt, replace, rippleDelete, snap, SNAP_PX, snapTargets, splitAt, trackOf, trimEnd, trimStart } from "@/lib/clips";
 import { houseProps, templateDefaults } from "@/lib/templates";
 import { soundLength, useCatalog } from "./ClipInspector";
 import { isImagePath } from "@/lib/format";
@@ -123,7 +123,7 @@ function LaneToggle({ on, label, onClick, children }: { on: boolean; label: stri
   );
 }
 
-const LANES: Record<TrackName, string> = { voice: "Voice", music: "Music", graphics: "Graphics", sfx: "Sounds" };
+const LANES: Record<TrackName, string> ={ voice: "Voice", music: "Music", graphics: "Graphics", sfx: "Sounds" };
 
 /**
  * The draft on a time axis: scene blocks with filmstrips of their footage, cutaways and text, the voiceover's
@@ -603,6 +603,8 @@ export function Timeline({
             <div className="flex items-center font-semibold text-ink-soft" style={{ height: VIDEO_H }}>Scenes</div>
             <div className="mt-1 flex h-5 items-center font-semibold text-ink-soft">B-roll</div>
             <div className="mt-1 flex h-5 items-center font-semibold text-ink-soft">Text</div>
+            <div className="mt-1 flex h-5 items-center font-semibold text-ink-soft">Headline</div>
+            <div className="mt-1 flex h-5 items-center font-semibold text-ink-soft">Captions</div>
             <div style={{ height: stacks.graphics.rows * ROW_PX }} className="mt-1">{laneHead("graphics", "h-6")}</div>
             <div style={{ height: stacks.sfx.rows * ROW_PX }} className="mt-1">{laneHead("sfx", "h-6")}</div>
             {laneHead("voice", "mt-1 h-[30px]")}
@@ -675,6 +677,10 @@ export function Timeline({
                         {seg.index + 1}
                         {s.layout && s.layout !== "fill" ? ` · ${s.layout === "fit" ? "Fit" : "Split"}` : ""}
                         {speed !== 1 ? ` · ${speed}x` : ""}
+                        {/* what the render adds that has no lane of its own: the cut into the scene, its sound, its effects */}
+                        {seg.index > 0 && s.transition && s.transition !== "cut" ? ` · ${TRANSITIONS.find((x) => x.value === s.transition)?.label ?? s.transition} cut` : ""}
+                        {s.sound ? ` · ♪ ${s.sound}` : ""}
+                        {s.effects?.length ? ` · ✦ ${s.effects.join(", ")}` : ""}
                       </span>
                       {seg.footage && !photo && (
                         <span
@@ -737,6 +743,41 @@ export function Timeline({
                   )}
                 </div>
               ))}
+
+              {/* the headline (scene.on_screen_text) for its whole scene; click to edit that scene */}
+              <div className="relative mt-1 h-5">
+                {shown.filter((seg) => seg.scene.on_screen_text?.trim()).map((seg) => (
+                  <button
+                    key={seg.scene.uid}
+                    type="button"
+                    title={`Headline “${seg.scene.on_screen_text}”: click to edit it in scene ${seg.index + 1}`}
+                    onClick={() => {
+                      onActive(seg.scene.uid);
+                      timeline.seekTime(seg.start);
+                    }}
+                    className="absolute top-0 h-full overflow-hidden rounded bg-[#d97706]/85 px-1.5 text-left text-2xs leading-5 font-semibold whitespace-nowrap text-white"
+                    style={{ left: seg.start * pps, width: Math.max(seg.length * pps - 2, 6) }}
+                  >
+                    {seg.scene.on_screen_text}
+                  </button>
+                ))}
+              </div>
+
+              {/* the spoken captions, grouped as the preview and render show them; click to jump there */}
+              <div className="relative mt-1 h-5">
+                {shown.flatMap((seg) => captionBlocks(seg, draft.captions?.words || (draft.lang === "km" ? 1 : 3)).map((b, g) => (
+                  <button
+                    key={`${seg.scene.uid}-${g}`}
+                    type="button"
+                    title={`Caption “${b.text}”: click to jump there`}
+                    onClick={() => timeline.seekTime(b.start)}
+                    className="absolute top-0 h-full overflow-hidden rounded-sm border-r border-panel bg-ink/15 px-1 text-left text-2xs leading-5 whitespace-nowrap text-ink"
+                    style={{ left: b.start * pps, width: Math.max((b.end - b.start) * pps, 4) }}
+                  >
+                    {b.text}
+                  </button>
+                )))}
+              </div>
 
               {/* graphics and sound effects: clips on the video's own clock */}
               {(["graphics", "sfx"] as const).map((lane) => {

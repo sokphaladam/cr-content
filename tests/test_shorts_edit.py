@@ -1,3 +1,7 @@
+import re
+import shutil
+import subprocess
+
 import pytest
 
 from crcontent.shorts import captions, edit, match, preflight
@@ -35,6 +39,26 @@ def test_cut_filter_only_for_effects():
     assert "between(t,0.900,1.100)" in edit.cut_filter([1.0], "dip")
     each = edit.cut_filter([1.0, 2.0, 3.0], ["cut", "glitch", "blur"])   # one per cut
     assert "rgbashift" in each and "between(t,2.000" in each and "gblur" in each and "1.000" not in each
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_rip_and_shutter_cuts_draw_and_bring_their_sounds():
+    from crcontent import sfx
+
+    # 2 s of grey cut at 1.0 s: the shutter is black for the two frames before the cut, then over-bright on it;
+    # the rip covers the frame with paper exactly on the cut
+    def frames(kind):
+        out = subprocess.run(["ffmpeg", "-v", "info", "-f", "lavfi", "-i", "color=gray:s=64x96:r=30:d=2",
+                              "-vf", f"{edit.cut_filter([1.0], kind)},signalstats,metadata=print:key=lavfi.signalstats.YAVG",
+                              "-f", "null", "-"], capture_output=True, text=True, check=True).stderr
+        times = [round(float(t), 3) for t in re.findall(r"pts_time:([0-9.]+)", out)]
+        return dict(zip(times, (float(y) for y in re.findall(r"YAVG=([0-9.]+)", out))))
+    shut = frames("shutter")
+    assert shut[0.933] == shut[0.967] == 16 and shut[1.0] > 200 and abs(shut[0.9] - shut[1.2]) < 2
+    rip = frames("rip")
+    assert 200 < rip[1.0] < 220 and abs(rip[0.8] - rip[1.2]) < 2  # paper (~209, grain and tone) on the cut
+    assert sfx.cut_sound("rip")[0] == "rip" and sfx.cut_sound("shutter")[0] == "shutter"
+    assert sfx.cut_sound("flash")[0] == sfx.cut_sound("")[0] == "whoosh"
 
 
 def test_caption_size_and_height(tmp_path):

@@ -231,9 +231,52 @@ def _flap():
     return _lowpass(rng.standard_normal(n), 1400) * env
 
 
+RIP_LEAD = 0.14      # the rip is placed this long before its cut: the paper sweeps in, the cut hides under it
+SHUTTER_LEAD = 0.067  # the shutter's first click is the black frame before the cut, its second the cut
+
+
+def _rip():
+    """Paper tearing (0.42 s): a dry crackle of tiny fibre snaps, bright, swelling then trailing off."""
+    import numpy as np
+
+    rng = np.random.default_rng(29)
+    n = int(RATE * 0.42)
+    t = np.arange(n) / RATE
+    noise = rng.standard_normal(n)
+    band = _lowpass(noise, 6500) - _lowpass(noise, 900)
+    # the crackle: grains every 2-7 ms at random strength, each a sharp 1.5 ms snap
+    grains = np.zeros(n)
+    at = np.cumsum(rng.uniform(0.002, 0.007, 200) * RATE).astype(int)
+    at = at[at < n]
+    grains[at] = rng.uniform(0.3, 1.0, at.size)
+    grains = np.convolve(grains, np.exp(-np.arange(int(RATE * 0.004)) / (RATE * 0.0015)))[:n]
+    env = np.clip(t / 0.05, 0, 1) * np.where(t < 0.2, 1.0, np.exp(-(t - 0.2) * 14))
+    return band * (0.25 + grains) * env
+
+
+def _shutter():
+    """A camera shutter (0.25 s): two mechanical clicks SHUTTER_LEAD apart, each a bright tick on a small low thunk."""
+    import numpy as np
+
+    rng = np.random.default_rng(31)
+    n = int(RATE * 0.25)
+    t = np.arange(n) / RATE
+    out = np.zeros(n)
+    for at, loud in ((0.0, 1.0), (SHUTTER_LEAD, 0.8)):
+        d = t - at
+        on = d >= 0
+        dd = np.clip(d, 0, None)
+        noise = rng.standard_normal(n)
+        tick = (noise - _lowpass(noise, 3000)) * np.exp(-dd * 300)
+        thunk = np.sin(2 * math.pi * 190 * dd) * np.exp(-dd * 60) * 0.6
+        out += np.where(on, (tick + thunk) * np.clip(dd / 0.0005, 0, 1), 0) * loud
+    return out
+
+
 SOUNDS = {"impact": _impact, "whoosh": _whoosh, "thunder": _thunder,
           "rain": _rain, "wind": _wind, "water": _water, "birds": _birds,
-          "riser": _riser, "drone": _drone, "pulse": _pulse, "chime": _chime, "flap": _flap}
+          "riser": _riser, "drone": _drone, "pulse": _pulse, "chime": _chime, "flap": _flap,
+          "rip": _rip, "shutter": _shutter}
 AMBIENT = {"rain", "wind", "water", "birds"}
 QUIET = {"drone": 0.4}  # peak of a bed that sits under the voice (ambience: AMBIENT_LEVEL)
 
@@ -252,7 +295,17 @@ INFO = {
     "birds": ("ambience", "Birdsong over quiet outdoor air."),
     "flap": ("action", "Wings flapping: only when a bird or bat is seen taking off."),
     "chime": ("reveal", "A soft bell for a payoff or discovery."),
+    "rip": ("transition", "Paper tearing: the sound of the Paper rip cut."),
+    "shutter": ("transition", "A camera shutter's two clicks: the sound of the Shutter cut."),
 }
+
+# the sound each cut style brings with it: (sound, seconds it starts before the cut, volume)
+CUT_SOUNDS = {"rip": ("rip", RIP_LEAD, 0.5), "shutter": ("shutter", SHUTTER_LEAD, 0.5)}
+
+
+def cut_sound(transition: str) -> tuple[str, float, float]:
+    """The sound on a cut: the cut style's own (rip, shutter), else the soft whoosh that lands on it."""
+    return CUT_SOUNDS.get(transition, ("whoosh", WHOOSH_LEAD, 0.3))
 SYNTH_LICENCE = "Synthesized by the app (no licence needed)"
 
 

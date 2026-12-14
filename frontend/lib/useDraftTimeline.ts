@@ -20,7 +20,8 @@ export interface Segment {
   footage2: string | null; // split layout: the clip below, chosen or picked automatically
 }
 
-export const cutBefore = (cuts: [number, number][], t: number) => cuts.reduce((sum, [a, b]) => sum + Math.min(Math.max(t - a, 0), b - a), 0);
+import { cutBefore } from "./clips";
+export { cutBefore };
 
 /** Seconds into a scene's voiceover for `offset` seconds of the scene on the video (cut stretches are skipped). */
 function audioTime(seg: Segment, offset: number) {

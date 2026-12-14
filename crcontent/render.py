@@ -436,8 +436,22 @@ def _gain(measured: float, target: float, most: float = 24.0) -> float:
     return 0.0 if measured <= -69 else min(target - measured, most)
 
 
+MUSIC_DROP = 0.3     # seconds the music falls away before a cut...
+MUSIC_DROP_TO = 0.1  # ...to this share of its level (-20 dB), then slams back on the cut
+
+
+def music_drop_filter(cuts) -> str:
+    """An ffmpeg audio filter that drops the music to near silence for MUSIC_DROP s before each of `cuts` (seconds)
+    and brings it back hard on the cut: the gap a whoosh fills and the cut's hit lands in. "" for no cuts."""
+    terms = [f"(1-{1 - MUSIC_DROP_TO}*min(clip((t-{c - MUSIC_DROP:.3f})/0.04,0,1),clip(({c:.3f}-t)/0.01,0,1)))"
+             for c in sorted(cuts) if c >= MUSIC_DROP]
+    # small frames: the volume is evaluated per frame, so the 10-40 ms ramps need ~3 ms steps to stay click-free
+    return f"asetnsamples=n=128,volume='{'*'.join(terms)}':eval=frame" if terms else ""
+
+
 def _mix_audio(workdir: Path, video_name: str, music: Path | None, music_volume: float,
-               soundtrack: Path | None, effects: list[tuple], voice_gain: float = 1.0, music_duck: float = 1.0) -> str:
+               soundtrack: Path | None, effects: list[tuple], voice_gain: float = 1.0, music_duck: float = 1.0,
+               music_drops=()) -> str:
     """Mix the voice (the video's own audio), ducked music and sound effects, or a music video's song, into a WAV
     at TARGET_LUFS. Returns its name in workdir."""
     raw, final = "mix_raw.wav", "mix.wav"
@@ -461,7 +475,8 @@ def _mix_audio(workdir: Path, video_name: str, music: Path | None, music_volume:
             # music_volume (0.25 by default, as before) nudges the level around MUSIC_BELOW
             music_db = _gain(loudness(music), VOICE_LUFS - MUSIC_BELOW) + 20 * math.log10(max(music_volume, 0.01) / 0.25)
             cmd += ["-stream_loop", "-1", "-i", str(music.resolve())]
-            parts.append(f"[1:a]{stereo},volume={music_db:.2f}dB[bg]")
+            drop = music_drop_filter(music_drops)
+            parts.append(f"[1:a]{stereo},volume={music_db:.2f}dB{',' + drop if drop else ''}[bg]")
             mixed.append("[duck]" if duck_music else "[bg]")
         for k, (path, at, vol, *rest) in enumerate(effects):
             idx = (2 if music else 1) + k  # inputs: 0 the video, 1 the music (if any), then the effects
@@ -535,7 +550,7 @@ def finalize(workdir: Path, video_name: str, ass_name: str, out: Path,
              music: Path | None, music_volume: float = 0.25, soundtrack: Path | None = None,
              fade_out: float = 0.0, effects: list[tuple] = (), progress=None,
              animation: bool = False, out_size: tuple[int, int] | None = None, encoder: str = "x264",
-             voice_gain: float = 1.0, music_duck: float = 1.0) -> None:
+             voice_gain: float = 1.0, music_duck: float = 1.0, music_drops=()) -> None:
     """Burn captions, mix the audio (voice, ducked music, sound effects) at -14 LUFS, and write a web-optimized mp4.
 
     soundtrack replaces the video's own audio entirely (a music video's song); music is then ignored.
@@ -544,6 +559,7 @@ def finalize(workdir: Path, video_name: str, ass_name: str, out: Path,
     {in, dur, fade_in, fade_out} for a timeline clip (timeline.sound_events).
     voice_gain: the voice lane's volume (0 = muted) before the mix is brought to TARGET_LUFS.
     music_duck: how far the music dips under the voice, 0 (not at all) to 1 (the default, ratio 6).
+    music_drops: cut times (seconds) the music drops out just before and slams back on (music_drop_filter).
     progress: called with 0..1 during the final encode (minutes for a full song).
     animation: tune the encoder for drawn pictures (flat colour, hard lines: anime, cartoons).
     out_size: (width, height) to upload at, when it differs from the video's: the picture is scaled first (Lanczos)
@@ -561,8 +577,9 @@ def finalize(workdir: Path, video_name: str, ass_name: str, out: Path,
         vf += f",fade=t=out:st={max(length - fade_out, 0):.3f}:d={fade_out:.3f}"
     # tag the frames BT.709 (the encoder's -colorspace options alone don't reach frames that went through filters)
     vf += ",setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"
-    mix = _mix_audio(workdir, video_name, music, music_volume, soundtrack, list(effects), voice_gain, music_duck)
-    cmd = ["ffmpeg", "-y", "-hide_banner", "-i", video_name, "-i", mix,
+    mix = _mix_audio(workdir, video_name, music, music_volume, soundtrack, list(effects), voice_gain, music_duck,
+                     music_drops)
+    cmd =["ffmpeg", "-y", "-hide_banner", "-i", video_name, "-i", mix,
            "-filter_complex", f"[0:v]{vf}[v]", "-map", "[v]", "-map", "1:a"]
     # the one encode that matters (the shots are near-lossless intermediates): quality-based at crf 16, slow preset,
     # aq-mode 3 (keeps dark gradients from banding), keyframes every 2 s, BT.709 tags (what the shots are converted

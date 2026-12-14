@@ -58,7 +58,8 @@ export function placed<P extends object>(Inner: ComponentType<P>, fit = false, W
     const { at_x: x = hx, at_y: y = hy, scale = 1, rotation = 0, opacity = 1, enter = "none", exit = "none" } = props;
     const a = look(enter, interpolate(frame, [0, IN], [0, 1], ease));
     const b = look(exit, interpolate(frame, [durationInFrames - OUT, durationInFrames], [1, 0], ease));
-    const body = own ? <AbsoluteFill>{createElement(own, props)}</AbsoluteFill> : <Design fit={fit}><Inner {...props} /></Design>;
+    // balanced lines everywhere (text-wrap is inherited): no lone word left on a headline's last line
+    const body = <AbsoluteFill style={{ textWrap: "balance" }}>{own ? createElement(own, props) : <Design fit={fit}><Inner {...props} /></Design>}</AbsoluteFill>;
     const identity = x === hx && y === hy && scale === 1 && !rotation && opacity === 1 && enter === "none" && exit === "none";
     if (identity) return body;
     return (

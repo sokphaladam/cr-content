@@ -589,8 +589,11 @@ function cutStyle(segments: Segment[], i: number, offset: number, length: number
   const next = at(i + 1);
   let kind = "", d = 0; // signed distance from the cut
   if (into && offset < into.around) [kind, d] = [into.value, offset / into.around];
-  else if (next && (next.value === "dip" || next.value === "blur") && length - offset < next.around) [kind, d] = [next.value, (offset - length) / next.around];
+  else if (next && ["dip", "blur", "rip", "shutter"].includes(next.value) && length - offset < next.around) [kind, d] = [next.value, (offset - length) / next.around];
   const k = 1 - Math.abs(d);
+  // the rip and shutter only roughly: the render draws the torn paper sweep and the black frame for real
+  if (kind === "rip") return { filter: `sepia(${k}) brightness(${1 + 0.6 * k})` };
+  if (kind === "shutter") return { filter: d < 0 ? "brightness(0)" : `brightness(${1 + 0.7 * k})` }; // closed, then opens bright
   if (kind === "flash") return { filter: `brightness(${1 + 0.55 * k})` };
   if (kind === "dip") return { filter: `brightness(${1 - k})` };
   if (kind === "blur") return { filter: `blur(${(28 / 1080) * 100 * k}cqw)` };

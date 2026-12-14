@@ -1,7 +1,8 @@
 import type { CSSProperties } from "react";
 import { AbsoluteFill, Easing, interpolate, useCurrentFrame } from "remotion";
 import { useFont } from "./font";
-import { clamp, MARKER, popStyle, sizeFor, usePop } from "./Paper";
+import { SHADOW } from "./Templates";
+import { clamp, MARKER, paperFace, popStyle, sizeFor, usePop } from "./Paper";
 
 // The History Paper style pack (crcontent/style_packs.py), after the Canva history pages in Hidden History Files'
 // palette: crumpled coloured paper, a serif title (the channel's headline face, title_font), a typed case-file
@@ -13,10 +14,17 @@ const TYPE = "'Courier New', Courier, monospace";
 const INK = "#1E1A14";
 const RED = "#B45D52";
 const TEAL = "#315C60";
-// crumpled paper: light and dark folds over the paper colour
-const CRUMPLE = "linear-gradient(115deg, rgba(255,255,255,.10) 0 12%, transparent 12% 30%, rgba(0,0,0,.10) 30% 38%, transparent 38% 60%, " +
-  "rgba(255,255,255,.08) 60% 66%, transparent 66%), linear-gradient(35deg, transparent 0 40%, rgba(0,0,0,.12) 40% 44%, transparent 44% 75%, " +
-  "rgba(255,255,255,.07) 75% 80%, transparent 80%)";
+// crumpled paper: each fold a crease line, shadow deepening up to it on one side and light catching the other,
+// both fading off softly (hard-edged bands read as tape, not folds)
+const fold = (deg: number, at: number) =>
+  `linear-gradient(${deg}deg, transparent ${at - 9}%, rgba(60,40,15,.11) ${at}%, rgba(255,250,235,.16) ${at + 0.4}%, transparent ${at + 7}%)`;
+const CRUMPLE = [fold(115, 34), fold(35, 46), fold(160, 68), fold(80, 18)].join(", ");
+
+/** The pack's paper: grain, uneven tone and aged edges (paperFace) with the crumple folds over them. */
+const crumpled = (color: string): CSSProperties => {
+  const face = paperFace(color);
+  return { ...face, backgroundImage: `${CRUMPLE}, ${face.backgroundImage}` };
+};
 
 type Base = { accent: string; paper: string; font?: string; title_font?: string; seconds?: number };
 const useTitle = (title_font?: string) => useFont(title_font, "HouseTitle", SERIF);
@@ -24,7 +32,7 @@ const useTitle = (title_font?: string) => useFont(title_font, "HouseTitle", SERI
 /** The case-file header, typed: the channel on the left, date and place on the right. */
 const Header = ({ left, right, color }: { left: string; right: string; color: string }) => (
   <div style={{ position: "absolute", top: 110, left: 80, right: 80, display: "flex", justifyContent: "space-between", fontFamily: TYPE,
-    fontSize: 30, lineHeight: 1.4, letterSpacing: 2, color, textTransform: "uppercase", whiteSpace: "pre-line" }}>
+    fontSize: 34, lineHeight: 1.4, letterSpacing: 2, color, textTransform: "uppercase", whiteSpace: "pre", gap: 24 }}>
     <span>{left}</span><span style={{ textAlign: "right" }}>{right}</span>
   </div>
 );
@@ -55,10 +63,10 @@ const Page = ({ bg, ink, line, header, headline, tagline, drawing_url, stamp, fa
   const pop = usePop();
   const under = interpolate(frame, [8, 18], [0, 1], clamp);
   return (
-    <AbsoluteFill style={{ backgroundColor: bg, backgroundImage: CRUMPLE }}>
+    <AbsoluteFill style={{ ...crumpled(bg) }}>
       <Header left={header[0]} right={header[1]} color={ink} />
       {/* title, underline and tagline stack, so a long title pushes them down instead of running through them */}
-      <div style={{ position: "absolute", top: 250, left: 80, right: 80, display: "flex", flexDirection: "column", gap: 18 }}>
+      <div style={{ position: "absolute", top: 250, left: 80, right: 80, bottom: 190, display: "flex", flexDirection: "column", gap: 18 }}>
         <div style={{ fontFamily: family, fontWeight: 800, color: ink, fontSize: sizeFor(headline, 2600, 132), lineHeight: 1.06,
           opacity: Math.min(1, pop(2, 14) * 1.5) }}>{headline}</div>
         <svg width={760} height={30} viewBox="0 0 760 30">
@@ -67,12 +75,22 @@ const Page = ({ bg, ink, line, header, headline, tagline, drawing_url, stamp, fa
         </svg>
         {tagline && <div style={{ alignSelf: "flex-end", marginRight: 10, fontFamily: MARKER, fontWeight: 700, fontSize: 70, color: line,
           transform: "rotate(-4deg)", opacity: interpolate(frame, [14, 22], [0, 1], clamp) }}>{tagline}</div>}
+        {/* the drawing takes the room left under the text (bottom: 190 clears the end card's handle), never under it */}
+        <div style={{ position: "relative", flex: 1, minHeight: 0, marginTop: 24 }}>
+          <Drawing url={drawing_url} color={ink} style={{ inset: "0 60px", opacity: interpolate(frame, [6, 20], [0, 0.95], clamp) }} />
+        </div>
       </div>
-      <Drawing url={drawing_url} color={ink} style={{ left: 200, right: 200, top: 1000, height: 760, opacity: interpolate(frame, [6, 20], [0, 0.95], clamp) }} />
       {stamp && <Stamp text={stamp} color={line} size={250} at={20} style={{ right: 70, top: 1080 }} />}
     </AbsoluteFill>
   );
 };
+
+// where the hook's page tears in two: a ragged line down the middle, in many small steps (a few long zigzags read as cut)
+const SEAM = Array.from({ length: 97 }, (_, i) => {
+  const r = Math.sin((i + 1) * 12.9898) * 43758.5453;
+  const x = 50 + 3.5 * Math.sin(i / 6) + 1.6 * Math.sin(i / 1.7) + 1.4 * (r - Math.floor(r) - 0.5);
+  return `${x.toFixed(2)}% ${((i * 100) / 96).toFixed(2)}%`;
+}).join(", ");
 
 /* Setup: the hook. The Canva page for the first ~1.8 s, then it tears open onto the footage; the title stays small. */
 export type HistHookProps = Base & { header: string; headline: string; tagline: string; stamp: string; drawing_url?: string };
@@ -83,9 +101,7 @@ export const HistHook = ({ header, headline, tagline, stamp, drawing_url = "", a
   const small = interpolate(frame, [62, 72], [0, 1], clamp);
   const page = <Page bg={TEAL} ink="#F0E8D8" line={accent} header={["Hidden History\nFiles", header]} headline={headline}
     tagline={tagline} drawing_url={drawing_url} stamp={stamp} family={family} />;
-  const tear = (side: "l" | "r") => side === "l"
-    ? "polygon(0 0, 54% 0, 47% 9%, 55% 21%, 46% 34%, 54% 48%, 45% 61%, 53% 74%, 46% 87%, 52% 100%, 0 100%)"
-    : "polygon(54% 0, 100% 0, 100% 100%, 52% 100%, 46% 87%, 53% 74%, 45% 61%, 54% 48%, 46% 34%, 55% 21%, 47% 9%)";
+  const tear = (side: "l" | "r") => side === "l" ? `polygon(0 0, ${SEAM}, 0 100%)` : `polygon(${SEAM}, 100% 100%, 100% 0)`;
   return (
     <AbsoluteFill>
       {open < 1 && (["l", "r"] as const).map((s) => (
@@ -109,9 +125,9 @@ export const HistQuestion = ({ question, accent, paper }: HistQuestionProps) => 
   return (
     <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
       <div style={{ position: "relative", ...popStyle(pop(0, 14), -2) }}>
-        <div style={{ width: 840, boxSizing: "border-box", padding: "44px 50px", backgroundColor: paper, backgroundImage: CRUMPLE, color: INK,
-          boxShadow: "0 20px 60px rgba(0,0,0,0.6)" }}>
-          <div style={{ fontFamily: TYPE, fontSize: 30, letterSpacing: 4, color: "#7A6A4F" }}>OPEN QUESTION</div>
+        <div style={{ width: 840, boxSizing: "border-box", padding: "44px 50px", ...crumpled(paper), color: INK,
+          boxShadow: SHADOW }}>
+          <div style={{ fontFamily: TYPE, fontSize: 39, letterSpacing: 4, color: "#7A6A4F" }}>OPEN QUESTION</div>
           <div style={{ fontFamily: SERIF, fontWeight: 700, fontSize: sizeFor(question, 3600, 78), lineHeight: 1.12, marginTop: 12 }}>{question}</div>
         </div>
         <div style={{ position: "absolute", top: -26, left: 330, width: 180, height: 50, background: "rgba(237,227,204,.7)", transform: "rotate(-4deg)",
@@ -130,10 +146,10 @@ export const HistTag = ({ title, subtitle, accent, paper, title_font }: HistTagP
   const pop = usePop();
   return (
     <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
-      <div style={{ background: paper, color: INK, padding: "24px 36px", borderLeft: `14px solid ${accent}`, boxShadow: "0 14px 40px rgba(0,0,0,0.55)",
+      <div style={{ ...crumpled(paper), color: INK, padding: "24px 36px", borderLeft: `14px solid ${accent}`, boxShadow: SHADOW,
         ...popStyle(pop(0, 14), -1.5) }}>
         <div style={{ fontFamily: family, fontWeight: 800, fontSize: 66, lineHeight: 1, textTransform: "uppercase" }}>{title}</div>
-        {subtitle && <div style={{ fontFamily: TYPE, fontSize: 30, letterSpacing: 3, marginTop: 10, textTransform: "uppercase" }}>{subtitle}</div>}
+        {subtitle && <div style={{ fontFamily: TYPE, fontSize: 39, letterSpacing: 3, marginTop: 10, textTransform: "uppercase" }}>{subtitle}</div>}
       </div>
     </AbsoluteFill>
   );
@@ -146,8 +162,8 @@ export const HistBanner = ({ text, title_font }: HistBannerProps) => {
   const s = usePop()(0, 14);
   return (
     <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
-      <div style={{ width: 1200, padding: "34px 0", background: RED, color: "#F0E8D8", textAlign: "center", fontFamily: family, fontWeight: 800,
-        fontSize: sizeFor(text, 1900, 100), lineHeight: 1.05, textTransform: "uppercase", boxShadow: "0 20px 50px rgba(0,0,0,0.55)",
+      <div style={{ width: 1200, padding: "34px 0", ...crumpled(RED), color: "#F0E8D8", textAlign: "center", fontFamily: family, fontWeight: 800,
+        fontSize: sizeFor(text, 1900, 100), lineHeight: 1.05, textTransform: "uppercase", boxShadow: SHADOW,
         opacity: Math.min(1, s * 1.5), transform: `rotate(-3deg) translateX(${(1 - s) * -300}px)` }}>{text}</div>
     </AbsoluteFill>
   );
@@ -160,11 +176,11 @@ export const HistEvidence = ({ shown, unit, source, accent, paper, title_font }:
   const pop = usePop();
   return (
     <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
-      <div style={{ position: "relative", width: 760, boxSizing: "border-box", padding: "40px 44px 30px", backgroundColor: paper, backgroundImage: CRUMPLE,
-        color: INK, textAlign: "center", boxShadow: "0 20px 60px rgba(0,0,0,0.6)", ...popStyle(pop(0), 1.5) }}>
+      <div style={{ position: "relative", width: 760, boxSizing: "border-box", padding: "40px 44px 30px", ...crumpled(paper),
+        color: INK, textAlign: "center", boxShadow: SHADOW, ...popStyle(pop(0), 1.5) }}>
         <div style={{ fontFamily: family, fontWeight: 800, fontSize: sizeFor(shown, 1400, 190), lineHeight: 1 }}>{shown}</div>
         {unit && <div style={{ fontFamily: TYPE, fontSize: 38, letterSpacing: 4, textTransform: "uppercase", marginTop: 8 }}>{unit}</div>}
-        <div style={{ fontFamily: "Arial, sans-serif", fontWeight: 700, fontSize: 24, color: "#5B4C36", marginTop: 22, paddingTop: 10,
+        <div style={{ fontFamily: "Arial, sans-serif", fontWeight: 700, fontSize: 31, color: "#5B4C36", marginTop: 22, paddingTop: 10,
           borderTop: `3px solid ${accent}`, textAlign: "left" }}>SOURCE · {source}</div>
         <div style={{ position: "absolute", top: -24, right: 90, width: 170, height: 46, background: "rgba(237,227,204,.7)", transform: "rotate(6deg)" }} />
       </div>
@@ -178,7 +194,7 @@ export const HistCompare = ({ title, left_label, left_value, right_label, right_
   const family = useTitle(title_font);
   const pop = usePop();
   const card = (label: string, value: string, bg: string, deg: number, s: number) => (
-    <div style={{ width: 410, padding: "30px 22px", background: bg, color: INK, textAlign: "center", boxShadow: "0 18px 50px rgba(0,0,0,0.55)", ...popStyle(s, deg) }}>
+    <div style={{ width: 410, padding: "30px 22px", ...crumpled(bg), color: INK, textAlign: "center", boxShadow: SHADOW, ...popStyle(s, deg) }}>
       <div style={{ fontFamily: family, fontWeight: 800, fontSize: 38, letterSpacing: 2, textTransform: "uppercase" }}>{label}</div>
       <div style={{ fontFamily: SERIF, fontWeight: 700, fontSize: sizeFor(value, 900, 120), lineHeight: 1.1, marginTop: 10 }}>{value}</div>
     </div>
@@ -197,9 +213,9 @@ export const HistClue = ({ label, text, paper }: HistClueProps) => {
   const pop = usePop();
   return (
     <AbsoluteFill>
-      <div style={{ position: "absolute", top: 260, right: 60, maxWidth: 560, background: paper, color: INK, padding: "20px 28px",
-        borderTop: "8px solid #76AFA7", boxShadow: "0 14px 40px rgba(0,0,0,0.55)", ...popStyle(pop(0, 14), 3) }}>
-        <div style={{ fontFamily: TYPE, fontSize: 28, letterSpacing: 4, color: TEAL, textTransform: "uppercase" }}>{label}</div>
+      <div style={{ position: "absolute", top: 260, right: 60, maxWidth: 560, ...crumpled(paper), color: INK, padding: "20px 28px",
+        borderTop: "8px solid #76AFA7", boxShadow: SHADOW, ...popStyle(pop(0, 14), 3) }}>
+        <div style={{ fontFamily: TYPE, fontSize: 36, letterSpacing: 4, color: TEAL, textTransform: "uppercase" }}>{label}</div>
         <div style={{ fontFamily: "Arial, sans-serif", fontWeight: 700, fontSize: 44, lineHeight: 1.2, marginTop: 6 }}>{text}</div>
       </div>
     </AbsoluteFill>
@@ -215,8 +231,8 @@ export const HistVerdict = ({ verdict, answer, paper }: HistVerdictProps) => {
       <div style={{ position: "relative", width: 900, height: 900 }}>
         <Stamp text={verdict.replace(" ", "\n")} color={RED} size={420} at={4}
           style={{ left: 240, top: 60, background: "rgba(16,20,25,0.6)", fontSize: 64 }} />
-        {answer && <div style={{ position: "absolute", top: 540, left: 70, right: 70, background: paper, color: INK, fontFamily: SERIF, fontWeight: 700,
-          fontSize: 54, lineHeight: 1.2, padding: "22px 36px", textAlign: "center", boxShadow: "0 14px 40px rgba(0,0,0,0.55)",
+        {answer && <div style={{ position: "absolute", top: 540, left: 70, right: 70, ...crumpled(paper), color: INK, fontFamily: SERIF, fontWeight: 700,
+          fontSize: 54, lineHeight: 1.2, padding: "22px 36px", textAlign: "center", boxShadow: SHADOW,
           ...popStyle(pop(14, 14), 1) }}>{answer}</div>}
       </div>
     </AbsoluteFill>
@@ -232,7 +248,7 @@ export const HistEndCard = ({ headline, tagline, handle, drawing_url = "", title
     <AbsoluteFill style={{ opacity: interpolate(frame, [0, 8], [0, 1], clamp) }}>
       <Page bg="#B99A60" ink="#101419" line={TEAL} header={["Hidden History\nFiles", "New file\nevery week"]} headline={headline} tagline={tagline}
         drawing_url={drawing_url} stamp={"Case\nfile\nclosed"} family={family} />
-      {handle && <div style={{ position: "absolute", bottom: 90, left: 0, right: 0, textAlign: "center", fontFamily: TYPE, fontSize: 34, letterSpacing: 4,
+      {handle && <div style={{ position: "absolute", bottom: 90, left: 0, right: 0, textAlign: "center", fontFamily: TYPE, fontSize: 44, letterSpacing: 4,
         color: "#101419", textTransform: "uppercase" }}>{handle}</div>}
     </AbsoluteFill>
   );

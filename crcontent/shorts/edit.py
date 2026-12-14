@@ -7,11 +7,12 @@ import json
 import subprocess
 from pathlib import Path
 
+from ..sfx import RIP_LEAD, SHUTTER_LEAD  # the picture's timing is the sound's: one constant each
 from ..styles import LOOKS, look_filter
 from . import captions
 
 TRANSITIONS = {"cut": "Hard cut", "flash": "Flash on the cut", "dip": "Dip to black", "glitch": "Glitch on the cut",
-               "blur": "Blur whip"}
+               "blur": "Blur whip", "rip": "Paper rip", "shutter": "Camera shutter"}
 DEFAULT = {"look": "", "caption": "classic", "transition": "cut", "graphics": [], "beats": {}, "caption_size": 1.0,
            "caption_y": 0.64, "music_volume": None, "push": True, "voice": "", "rate": ""}
 # the fine-tune sliders: (lowest, highest). caption_y is the caption's middle as a share of the height: 0.72 keeps two
@@ -19,6 +20,7 @@ DEFAULT = {"look": "", "caption": "classic", "transition": "cut", "graphics": []
 NUMBERS = {"caption_size": (0.7, 1.4), "caption_y": (0.45, 0.72), "music_volume": (0.0, 1.0)}
 PER_BEAT = ("look", "transition")   # what a beat can set for itself; the rest is the whole Short's
 FLASH, DIP, GLITCH, WHIP = 0.09, 0.1, 0.12, 0.07   # seconds
+SHUTTER_OPEN = 0.08  # the overexposure after the shutter opens
 
 
 def options() -> dict:
@@ -224,7 +226,39 @@ def _cut(b: float, transition: str) -> str:
         return f"rgbashift=rh=-16:bh=16:{on},noise=alls=40:allf=t:{on}"
     if transition == "blur":
         return f"gblur=sigma=28:enable='between(t,{b - WHIP:.3f},{b + WHIP:.3f})'"
+    if transition == "shutter":
+        # the shutter closes (black) for two frames, then opens on the new scene with a little overexposure
+        # half a frame (at 30 fps) of slack each way: the cut may sit a hair off the frame grid (lengths rounded)
+        h = 1 / 60
+        return (f"drawbox=c=black:t=fill:enable='between(t,{b - SHUTTER_LEAD - h:.4f},{b - h:.4f})',"
+                f"eq=brightness='0.7*max(0,1-(t-{b:.3f})/{SHUTTER_OPEN})':eval=frame:"
+                f"enable='between(t,{b - h + 0.0001:.4f},{b + SHUTTER_OPEN:.3f})'")
+    if transition == "rip":
+        return _rip(b)
     return ""
+
+
+def _rip(b: float) -> str:
+    """A paper sheet with a torn edge sweeps in from the left over RIP_LEAD s, covers the frame on the cut, then
+    tears away to the right. What makes it read as paper (like the Remotion paper graphics): a frayed white core
+    along the tear, fine grain and an uneven tone that move with the sheet, and a soft shadow on the picture beside
+    the tear. Sizes relative to W/H, so the chroma planes (half size) line up with the luma."""
+    r = RIP_LEAD
+    tear = "W*(0.03*sin(Y/H*40)+0.017*sin(Y/H*97+1)+0.008*sin(Y/H*230))"
+    edge = f"if(lt(T,{b:.3f}),W*(1.2*(T-{b - r:.3f})/{r}-0.06),W*(1.2*(T-{b:.3f})/{r}-0.06))+{tear}"
+    # ld(0): how far into the uncovered side (< 0 under the paper); ld(1): this row's white rim width, frayed (each
+    # thin row its own width, like torn fibres)
+    hash_ = "abs(mod(sin({})*43758.5453,1))".format
+    setup = (f"st(0,if(lt(T,{b:.3f}),X-({edge}),({edge})-X));"
+             f"st(1,W*(0.005+0.012*{hash_('floor(Y/H*700)*12.9898')}))")
+    tone = "6*sin(ld(0)/W*9+Y/H*4)*sin(Y/H*11-ld(0)/W*5)"  # the sheet's coordinates: the texture moves with it
+    grain = f"9*({hash_('floor(ld(0)/W*540)*0.7311+floor(Y/H*960)*1.37')}-0.5)"
+    # paper #EDE3CC and its white core as limited-range YUV; the shadow fades out over 2% of the width
+    lum = (f"{setup};if(lt(ld(0),-ld(1)),209+{tone}+{grain},if(lt(ld(0),0),236,"
+           f"if(lt(ld(0),W*0.02),lum(X,Y)*(0.5+25*ld(0)/W),lum(X,Y))))")
+    cb = f"{setup};if(lt(ld(0),-ld(1)),116,if(lt(ld(0),0),126,cb(X,Y)))"
+    cr = f"{setup};if(lt(ld(0),-ld(1)),134,if(lt(ld(0),0),129,cr(X,Y)))"
+    return f"geq=lum='{lum}':cb='{cb}':cr='{cr}':enable='between(t,{b - r:.3f},{b + r:.3f})'"
 
 
 def cut_filter(boundaries: list[float], transition: str | list[str]) -> str:

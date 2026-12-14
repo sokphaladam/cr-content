@@ -1,5 +1,6 @@
+import type { CSSProperties } from "react";
 import { AbsoluteFill, Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
-import { LEAF, ripPath } from "./Templates";
+import { DROP, LEAF, ripPath, SHADOW, torn } from "./Templates";
 
 // The Wildlife Poster style pack (crcontent/style_packs.py): one graphic per story beat, all in one look: Impact
 // capitals, a yellow accent, off-white torn paper. Each draws on a transparent 1080 x 1920 frame; the centred ones
@@ -9,8 +10,47 @@ import { LEAF, ripPath } from "./Templates";
 const IMPACT = "Impact, 'Arial Narrow Bold', sans-serif";
 export const MARKER = "'Segoe Print', 'Comic Sans MS', cursive";
 const INK = "#1A1712";
-const TORN = "polygon(0 4%, 9% 0, 38% 3%, 72% 0, 100% 3%, 99% 96%, 62% 100%, 27% 97%, 0 100%)";
+const TORN = torn(1, 4);
 export const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
+
+// What makes a flat colour read as paper: faint streaky fibres, a soft uneven tone and edges a little darker and
+// warmer than the middle (aged paper). The noise is darks only, so it works over any paper colour; kept faint, or it
+// reads as sandstone. The tone is one frame-sized tile, so it never repeats (a repeat shows as a seam).
+const FIBRE = { freq: "0.7", octaves: 3, alpha: "0 0 0 -0.75 0.44", seed: 3 };  // fine, every direction, low contrast
+const TONE = { freq: "0.006", octaves: 3, alpha: "0 0 0 -0.8 0.45", seed: 8 };
+const INKISH = "0 0 0 0 0.28  0 0 0 0 0.21  0 0 0 0 0.12";  // the noise's colour: a warm brown
+const NOISE = (n: typeof FIBRE, w: number, h: number) =>
+  `url("data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='${n.freq}' numOctaves='${n.octaves}' seed='${n.seed}' stitchTiles='stitch'/>` +
+    `<feColorMatrix values='${INKISH}  ${n.alpha}'/></filter><rect width='${w}' height='${h}' filter='url(#n)'/></svg>`)}")`;
+const FIBRES = NOISE(FIBRE, 600, 600);
+const BLOTCH = NOISE(TONE, 1200, 1920);
+const AGED = "radial-gradient(ellipse at 50% 42%, rgba(255,252,240,.18), rgba(255,252,240,0) 60%, rgba(110,78,34,.18) 100%)";
+/** A paper surface: the colour, its fibres and tone. Spread it into a style in place of `background: paper`. */
+export const paperFace = (paper: string): CSSProperties => ({ backgroundColor: paper, backgroundImage: `${FIBRES}, ${BLOTCH}, ${AGED}` });
+
+/** The same grain for paper drawn in SVG (torn bands): put <PaperDefs /> in the <svg>, then
+ *  filter="url(#paper-grain)" on the shape and draw its torn rim under it with filter="url(#paper-rim)". */
+export const PaperDefs = () => (
+  <defs>
+    <filter id="paper-grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency={FIBRE.freq} numOctaves={FIBRE.octaves} seed={FIBRE.seed} result="f" />
+      <feTurbulence type="fractalNoise" baseFrequency={TONE.freq} numOctaves={TONE.octaves} seed={TONE.seed} result="b" />
+      <feColorMatrix in="f" values={`${INKISH}  ${FIBRE.alpha}`} result="fa" />
+      <feColorMatrix in="b" values={`${INKISH}  ${TONE.alpha}`} result="ba" />
+      <feMerge result="tex"><feMergeNode in="ba" /><feMergeNode in="fa" /></feMerge>
+      <feComposite in="tex" in2="SourceGraphic" operator="in" result="clipped" />
+      <feMerge><feMergeNode in="SourceGraphic" /><feMergeNode in="clipped" /></feMerge>
+    </filter>
+    {/* torn paper shows its white fibrous core along the tear: a lighter copy, its edge frayed by noise */}
+    <filter id="paper-rim" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.5" numOctaves={2} seed={5} result="t" />
+      <feDisplacementMap in="SourceGraphic" in2="t" scale={8} xChannelSelector="R" yChannelSelector="G" />
+    </filter>
+  </defs>
+);
+/** The colour of that rim. */
+export const RIM = "#FBF7EC";
 
 type Base = { accent: string; paper: string; font?: string; seconds?: number };
 
@@ -29,8 +69,13 @@ const Rips = ({ paper, tops }: { paper: string; tops: [number, number] }) => {
   return (
     <svg width={1080} height={1920} style={{ position: "absolute", inset: 0, filter: "drop-shadow(0 3px 4px rgba(0,0,0,0.45))",
       clipPath: `inset(0 ${100 - rip}% 0 0)` }}>
-      <polygon points={ripPath(1, tops[0], 16)} fill={paper} transform={`rotate(-3 540 ${tops[0]})`} />
-      <polygon points={ripPath(2, tops[1], 16)} fill={paper} transform={`rotate(1.5 540 ${tops[1]})`} />
+      <PaperDefs />
+      {([[1, tops[0], -3], [2, tops[1], 1.5]] as const).map(([seed, top, deg]) => (
+        <g key={seed} transform={`rotate(${deg} 540 ${top})`}>
+          <polygon points={ripPath(seed, top, 16)} fill={RIM} stroke={RIM} strokeWidth={8} filter="url(#paper-rim)" />
+          <polygon points={ripPath(seed, top, 16)} fill={paper} filter="url(#paper-grain)" />
+        </g>
+      ))}
     </svg>
   );
 };
@@ -61,10 +106,9 @@ export const PaperQuestion = ({ question, accent, paper }: PaperQuestionProps) =
   const [n, q] = [pop(0, 14), pop(7)];
   return (
     <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
-      <div style={{ position: "relative", ...popStyle(n, -2) }}>
-        <div style={{ width: 860, boxSizing: "border-box", padding: "46px 50px", background: paper, color: INK, clipPath: TORN,
-          fontFamily: IMPACT, fontSize: sizeFor(question, 4200, 84), lineHeight: 1.08, textTransform: "uppercase",
-          boxShadow: "0 20px 60px rgba(0,0,0,0.6)" }}>{question}</div>
+      <div style={{ position: "relative", filter: DROP, ...popStyle(n, -2) }}>
+        <div style={{ width: 860, boxSizing: "border-box", padding: "46px 50px", ...paperFace(paper), color: INK, clipPath: TORN,
+          fontFamily: IMPACT, fontSize: sizeFor(question, 4200, 84), lineHeight: 1.08, textTransform: "uppercase" }}>{question}</div>
         <div style={{ position: "absolute", top: -54, right: -30, width: 120, height: 120, borderRadius: "50%", background: accent,
           color: "#14301B", fontFamily: IMPACT, fontSize: 86, display: "flex", alignItems: "center", justifyContent: "center",
           boxShadow: "0 8px 20px rgba(0,0,0,0.5)", ...popStyle(q, 12) }}>?</div>
@@ -81,7 +125,7 @@ export const PaperTag = ({ title, subtitle, paper }: PaperTagProps) => {
   return (
     <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
       <div style={{ position: "relative", ...popStyle(t, -1.5) }}>
-        <div style={{ background: paper, color: INK, padding: "22px 34px", boxShadow: "0 14px 40px rgba(0,0,0,0.55)" }}>
+        <div style={{ ...paperFace(paper), color: INK, padding: "22px 34px", boxShadow: SHADOW }}>
           <div style={{ fontFamily: IMPACT, fontSize: 68, lineHeight: 1, textTransform: "uppercase" }}>{title}</div>
           {subtitle && <div style={{ fontFamily: "Georgia, serif", fontStyle: "italic", fontSize: 36, marginTop: 8 }}>{subtitle}</div>}
         </div>
@@ -102,10 +146,10 @@ export const PaperBanner = ({ text, paper }: PaperBannerProps) => {
   const line = interpolate(frame, [8, 18], [0, 1], clamp);
   return (
     <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
-      <div style={{ width: 1180, padding: "34px 0", background: paper, color: INK, textAlign: "center", fontFamily: IMPACT,
-        fontSize: sizeFor(text, 1700, 130), lineHeight: 1, textTransform: "uppercase", boxShadow: "0 20px 50px rgba(0,0,0,0.55)",
-        clipPath: "polygon(0 8%, 20% 0, 50% 6%, 80% 0, 100% 7%, 100% 92%, 70% 100%, 35% 94%, 0 100%)",
-        opacity: Math.min(1, b * 1.5), transform: `rotate(-4deg) translateX(${(1 - b) * -300}px)` }}>{text}</div>
+      <div style={{ filter: DROP, opacity: Math.min(1, b * 1.5), transform: `rotate(-4deg) translateX(${(1 - b) * -300}px)` }}>
+        <div style={{ width: 1180, padding: "34px 0", ...paperFace(paper), color: INK, textAlign: "center", fontFamily: IMPACT,
+          fontSize: sizeFor(text, 1700, 130), lineHeight: 1, textTransform: "uppercase", clipPath: torn(2, 7) }}>{text}</div>
+      </div>
       <div style={{ position: "absolute", top: 1060, left: 260, width: 560 * line, height: 14, background: "#E5484D", borderRadius: 7, transform: "rotate(-4deg)", transformOrigin: "left" }} />
     </AbsoluteFill>
   );
@@ -118,10 +162,11 @@ export const PaperFact = ({ shown, unit, paper }: PaperFactProps) => {
   const s = pop(0);
   return (
     <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
-      <div style={{ background: paper, color: INK, padding: "34px 64px 30px", textAlign: "center", clipPath: TORN,
-        boxShadow: "0 20px 60px rgba(0,0,0,0.6)", ...popStyle(s, 3) }}>
-        <div style={{ fontFamily: IMPACT, fontSize: sizeFor(shown, 1500, 230), lineHeight: 1 }}>{shown}</div>
-        {unit && <div style={{ fontFamily: IMPACT, fontSize: 44, letterSpacing: 5, textTransform: "uppercase", marginTop: 6 }}>{unit}</div>}
+      <div style={{ filter: DROP, ...popStyle(s, 3) }}>
+        <div style={{ ...paperFace(paper), color: INK, padding: "34px 64px 30px", textAlign: "center", clipPath: TORN }}>
+          <div style={{ fontFamily: IMPACT, fontSize: sizeFor(shown, 1500, 230), lineHeight: 1 }}>{shown}</div>
+          {unit && <div style={{ fontFamily: IMPACT, fontSize: 44, letterSpacing: 5, textTransform: "uppercase", marginTop: 6 }}>{unit}</div>}
+        </div>
       </div>
     </AbsoluteFill>
   );
@@ -153,7 +198,7 @@ export type PaperCompareProps = Base & { title: string; left_label: string; left
 export const PaperCompare = ({ title, left_label, left_value, right_label, right_value, accent, paper }: PaperCompareProps) => {
   const pop = usePop();
   const card = (label: string, value: string, bg: string, deg: number, s: number) => (
-    <div style={{ width: 400, padding: "30px 20px", background: bg, color: INK, textAlign: "center", boxShadow: "0 18px 50px rgba(0,0,0,0.55)", ...popStyle(s, deg) }}>
+    <div style={{ width: 400, padding: "30px 20px", ...paperFace(bg), color: INK, textAlign: "center", boxShadow: SHADOW, ...popStyle(s, deg) }}>
       <div style={{ fontFamily: IMPACT, fontSize: 40, letterSpacing: 3, textTransform: "uppercase" }}>{label}</div>
       <div style={{ fontFamily: IMPACT, fontSize: sizeFor(value, 700, 170), lineHeight: 1.05 }}>{value}</div>
     </div>
@@ -172,9 +217,9 @@ export const PaperClue = ({ label, text, paper }: PaperClueProps) => {
   const pop = usePop();
   return (
     <AbsoluteFill>
-      <div style={{ position: "absolute", top: 260, right: 60, maxWidth: 560, background: paper, color: INK, padding: "20px 28px",
-        boxShadow: "0 14px 40px rgba(0,0,0,0.55)", ...popStyle(pop(0, 14), 3) }}>
-        <div style={{ fontFamily: IMPACT, fontSize: 34, letterSpacing: 4, color: "#15803D", textTransform: "uppercase" }}>✓ {label}</div>
+      <div style={{ position: "absolute", top: 260, right: 60, maxWidth: 560, ...paperFace(paper), color: INK, padding: "20px 28px",
+        boxShadow: SHADOW, ...popStyle(pop(0, 14), 3) }}>
+        <div style={{ fontFamily: IMPACT, fontSize: 44, letterSpacing: 4, color: "#15803D", textTransform: "uppercase" }}>✓ {label}</div>
         <div style={{ fontFamily: "Arial, sans-serif", fontWeight: 700, fontSize: 44, lineHeight: 1.2, marginTop: 6 }}>{text}</div>
       </div>
     </AbsoluteFill>
@@ -191,8 +236,8 @@ export const PaperAnswer = ({ stamp, answer, paper }: PaperAnswerProps) => {
     <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", gap: 40 }}>
       <div style={{ border: "12px solid #4ADE80", color: "#4ADE80", fontFamily: IMPACT, fontSize: 110, padding: "0 40px", borderRadius: 18, textTransform: "uppercase",
         background: "rgba(11,26,16,0.8)", opacity: interpolate(frame, [4, 6], [0, 1], clamp), transform: `rotate(-8deg) scale(${slam})` }}>{stamp}</div>
-      {answer && <div style={{ background: paper, color: INK, fontFamily: "Arial, sans-serif", fontWeight: 800, fontSize: 52, lineHeight: 1.2,
-        padding: "20px 36px", maxWidth: 860, textAlign: "center", boxShadow: "0 14px 40px rgba(0,0,0,0.55)", ...popStyle(pop(12, 14), 1) }}>{answer}</div>}
+      {answer && <div style={{ ...paperFace(paper), color: INK, fontFamily: "Arial, sans-serif", fontWeight: 800, fontSize: 52, lineHeight: 1.2,
+        padding: "20px 36px", maxWidth: 860, textAlign: "center", boxShadow: SHADOW, ...popStyle(pop(12, 14), 1) }}>{answer}</div>}
     </AbsoluteFill>
   );
 };
@@ -206,8 +251,12 @@ export const PaperRip = ({ paper }: PaperRipProps) => {
   return (
     <AbsoluteFill>
       <svg width={1080} height={1920} style={{ position: "absolute", inset: 0, filter: "drop-shadow(0 8px 12px rgba(0,0,0,0.6))" }}>
+        <PaperDefs />
         <g transform={`translate(${x} 0) rotate(-62 540 960)`}>
-          <polygon points={ripPath(5, 960, 300)} fill={paper} transform="translate(540 960) scale(2.2 1) translate(-540 -960)" />
+          <g transform="translate(540 960) scale(2.2 1) translate(-540 -960)">
+            <polygon points={ripPath(5, 960, 300)} fill={RIM} stroke={RIM} strokeWidth={14} filter="url(#paper-rim)" />
+            <polygon points={ripPath(5, 960, 300)} fill={paper} filter="url(#paper-grain)" />
+          </g>
         </g>
       </svg>
     </AbsoluteFill>

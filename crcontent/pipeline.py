@@ -2199,10 +2199,12 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
                  if (path := _existing(b.media)) and b.duration > 0 and b.at * f < length]
         cut_sounds += [(sfx.sound(b.sound), scene_at + b.at * f, 0.5) for b, f in zip(scene.broll, stretch)
                        if b.sound in sfx.SOUNDS and _existing(b.media) and b.at * f < length]
+        name, lead, vol = sfx.cut_sound(scene.transition)
         if scene.sound in sfx.SOUNDS:  # the plan's sound on the cut into the scene
             cut_sounds.append((sfx.sound(scene.sound), scene_at, 0.5))
-        elif i > 0 and scene_at >= sfx.WHOOSH_LEAD:  # no planned sound: a soft whoosh that lands on the cut
-            cut_sounds.append((sfx.sound("whoosh"), scene_at - sfx.WHOOSH_LEAD, 0.3))
+        if i > 0 and scene_at >= lead and (name != "whoosh" or scene.sound not in sfx.SOUNDS):
+            # the cut style's own sound (rip, shutter); else, with no planned sound, a soft whoosh that lands on it
+            cut_sounds.append((sfx.sound(name), scene_at - lead, vol))
         clip = work / f"scene_{i:02d}.mp4"
         eye = eye if i else None  # where the last shot left the viewer's eye (render_scene's eye trace)
         still = picked[i] is not None and picked[i].suffix.lower() in IMAGE_EXTS
@@ -2293,10 +2295,13 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
     final = job / "video.mp4"
     track = pick_music(music, script.mood)
     lanes = timeline.mix(script)
+    # the music drops out into each styled cut (flash, glitch, blur, dip), so it lands with the whoosh as a hit
+    starts = [sum(length for _, _, length in timed[:i]) for i in range(len(timed))]
+    drops = [at for i, (scene, at) in enumerate(zip(script.scenes, starts)) if i and scene.transition not in ("", "cut", "dissolve")]
     enc = export(work, picture, "captions.ass", final, track if lanes["music_on"] else None, log,
                  music_volume=lanes["music_volume"], voice_gain=lanes["voice_gain"], music_duck=lanes["music_duck"],
                  effects=sfx.impact_track(pacing.sound_times(hits)) + cut_sounds + timeline.sound_events(script, t, log, left_out),
-                 animation=bool(art_style))  # on x264, drawn scenes get its tune for flat colour and line art
+                 music_drops=drops, animation=bool(art_style))  # on x264, drawn scenes get its tune for flat colour and line art
     log(f"      encoded on the {'GPU (NVENC)' if enc == 'nvenc' else 'CPU (x264)'}")
     try:
         if 1 <= script.key_scene <= len(clips):  # the cover shows the key visual

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Clip } from "./api.ts";
-import { audible, duplicate, duplicateIn, makeClip, moveTo, newId, nudge, pasteAt, replace, rippleDelete, snap, snapTargets, split, splitAt, trimEnd, trimStart } from "./clips.ts";
+import { audible, captionBlocks, duplicate, duplicateIn, makeClip, moveTo, newId, nudge, pasteAt, replace, rippleDelete, snap, snapTargets, split, splitAt, trimEnd, trimStart } from "./clips.ts";
 
 const sound = (over: Partial<Clip> = {}) => makeClip([], "sfx", 2, { sound: "impact", duration: 1, ...over });
 
@@ -109,4 +109,15 @@ test("ripple delete closes the gap on the deleted clips' lane only", () => {
   const out = rippleDelete([a, b, c, g], ["a", "b"]);
   assert.deepEqual(out.map((x) => [x.id, x.start]), [["c", 2], ["g", 5]]);
   assert.deepEqual(rippleDelete([a, c], ["c"]).map((x) => [x.id, x.start]), [["a", 0]]);
+});
+
+test("captions on the timeline: grouped like the preview, cut words dropped, shifted past the cut", () => {
+  const w = (text: string, start: number) => ({ text, start, end: start + 0.3 });
+  const seg = { start: 10, cuts: [[1, 2]] as [number, number][], voice: { words: [w("a", 0), w("b", 0.5), w("gone", 1.2), w("c", 2.1), w("d", 2.6)] } };
+  const blocks = captionBlocks(seg, 2);
+  assert.deepEqual(blocks.map((b) => b.text), ["a b", "c d"]);
+  assert.equal(blocks[0].start, 10);
+  assert.ok(Math.abs(blocks[0].end - 11.1) < 1e-9); // "c" at 2.1 s, less the 1 s cut
+  assert.ok(Math.abs(blocks[1].end - 12.05) < 1e-9); // 0.15 s past "d"
+  assert.deepEqual(captionBlocks({ start: 0, cuts: [], voice: null }, 3), []);
 });
