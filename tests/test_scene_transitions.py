@@ -48,3 +48,17 @@ def test_styled_cuts_keep_length_and_audio(tmp_path):
     stamp = after.stat().st_mtime_ns
     pipeline._transitions(tmp_path, plain, [1.0, 1.0])
     assert after.stat().st_mtime_ns == stamp
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_zoom_and_shake_cuts_keep_frames(tmp_path):
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=108x192:rate=30:duration=3",
+                    "-f", "lavfi", "-i", "sine=duration=3", "-c:v", "libx264", "-c:a", "aac", "-shortest",
+                    str(tmp_path / "joined.mp4")], check=True)
+    scenes = [Scene(narration=n, visual_query="x", transition=t)
+              for n, t in (("a", ""), ("b", "zoom"), ("c", "shake"), ("d", "grid"), ("e", "zoom"))]  # two zooms: their labels differ
+    pipeline._transitions(tmp_path, scenes, [0.6] * 5, log=lambda *_: None)
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+                            "stream=width,height,nb_frames", "-of", "csv=p=0", str(tmp_path / "joined.mp4")],
+                           capture_output=True, text=True, check=True).stdout.strip()
+    assert probe == "108,192,90"

@@ -285,7 +285,7 @@ export const ART_STYLES: { value: ArtStyle; label: string; hint: string }[] = [
 export type HitStyle = "punch" | "soft" | "flash" | "shake" | "glitch" | "shockwave" | "none";
 export type Motion = "push_in" | "pull_out" | "pan_left" | "pan_right" | "tilt_up" | "tilt_down" | "orbit_3d" | "dolly_3d" | "rise_3d" | "still" | "breathe";
 // the cut styles a Short can use (crcontent/shorts/edit.py TRANSITIONS), with how long each runs around the cut (s)
-export type SceneTransition = "" | "cut" | "flash" | "dip" | "glitch" | "blur" | "rip" | "shutter" | "dissolve"; // dissolve: long videos only
+export type SceneTransition = "" | "cut" | "flash" | "dip" | "glitch" | "blur" | "rip" | "shutter" | "zoom" | "shake" | "grid" | "dissolve"; // dissolve: long videos only
 /** A long video's cuts (crcontent/longform/video.TRANSITIONS): what its render can draw. */
 export const LONG_TRANSITIONS: { value: "cut" | "dissolve" | "dip"; label: string }[] = [
   { value: "dissolve", label: "Dissolve" },
@@ -294,12 +294,15 @@ export const LONG_TRANSITIONS: { value: "cut" | "dissolve" | "dip"; label: strin
 ];
 export const TRANSITIONS: { value: Exclude<SceneTransition, "">; label: string; around: number }[] = [
   { value: "cut", label: "Cut", around: 0 },
-  { value: "flash", label: "Flash", around: 0.09 },
-  { value: "dip", label: "Dip", around: 0.1 },
-  { value: "glitch", label: "Glitch", around: 0.12 },
-  { value: "blur", label: "Blur", around: 0.07 },
+  { value: "flash", label: "Flash", around: 0.3 },
+  { value: "dip", label: "Dip", around: 0.16 },
+  { value: "glitch", label: "Glitch", around: 0.16 },
+  { value: "blur", label: "Whip blur", around: 0.12 },
   { value: "rip", label: "Paper rip", around: 0.14 },
   { value: "shutter", label: "Shutter", around: 0.08 },
+  { value: "zoom", label: "Zoom punch", around: 0.15 },
+  { value: "shake", label: "Shake", around: 0.12 },
+  { value: "grid", label: "Grid split", around: 0.17 },
 ];
 export type Effect = "glow" | "light_leak" | "dust" | "snow" | "embers" | "sparkles" | "petals" | "bokeh" | "rain" | "neon_glow" | "speed_lines" | "chromatic" | "grain" | "vignette" | "flash";
 /** Effects you pick per scene; bloom, grain and vignette come with the art style. */

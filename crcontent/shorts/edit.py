@@ -12,15 +12,18 @@ from ..styles import LOOKS, look_filter
 from . import captions
 
 TRANSITIONS = {"cut": "Hard cut", "flash": "Flash on the cut", "dip": "Dip to black", "glitch": "Glitch on the cut",
-               "blur": "Blur whip", "rip": "Paper rip", "shutter": "Camera shutter"}
+               "blur": "Blur whip", "rip": "Paper rip", "shutter": "Camera shutter",
+               "zoom": "Zoom punch", "shake": "Camera shake", "grid": "Grid split"}
 DEFAULT = {"look": "", "caption": "classic", "transition": "cut", "graphics": [], "beats": {}, "caption_size": 1.0,
            "caption_y": 0.64, "music_volume": None, "push": True, "voice": "", "rate": ""}
 # the fine-tune sliders: (lowest, highest). caption_y is the caption's middle as a share of the height: 0.72 keeps two
 # rows clear of the bottom 20% the apps draw over
 NUMBERS = {"caption_size": (0.7, 1.4), "caption_y": (0.45, 0.72), "music_volume": (0.0, 1.0)}
 PER_BEAT = ("look", "transition")   # what a beat can set for itself; the rest is the whole Short's
-FLASH, DIP, GLITCH, WHIP = 0.09, 0.1, 0.12, 0.07   # seconds
+FLASH, DIP, GLITCH, WHIP = 0.3, 0.16, 0.16, 0.12   # seconds after the cut (dip and whip: each side)
+FLASH_LEAD, GLITCH_LEAD = 0.067, 0.04  # the build-up before the cut
 SHUTTER_OPEN = 0.08  # the overexposure after the shutter opens
+ZOOM, SHAKE, GRID = 0.15, 0.12, 0.17  # seconds each side of the cut
 
 
 def options() -> dict:
@@ -216,16 +219,35 @@ def suggest(job: Path) -> dict:
 
 def _cut(b: float, transition: str) -> str:
     if transition == "flash":
-        return (f"eq=brightness='0.55*max(0,1-(t-{b:.3f})/{FLASH})':eval=frame:"
-                f"enable='between(t,{b:.3f},{b + FLASH:.3f})'")
+        # exposure blowing out, not a grey wash: highlights clip first, the colour drains, two frames of lead-in so it
+        # swells into the cut, then an exponential fade (geq only runs inside the window)
+        f = f"(if(lt(T,{b:.3f}),(T-{b - FLASH_LEAD:.3f})/{FLASH_LEAD},exp(-(T-{b:.3f})/{FLASH / 3:.3f})))"
+        return (f"geq=lum='min(235,lum(X,Y)*(1+4*{f})+190*{f}*{f})':cb='128+(cb(X,Y)-128)*(1-0.85*{f})':"
+                f"cr='128+(cr(X,Y)-128)*(1-0.85*{f})':"
+                f"enable='between(t,{b - FLASH_LEAD:.3f},{b + FLASH:.3f})'")
     if transition == "dip":
-        return (f"eq=brightness='-1*max(0,1-abs(t-{b:.3f})/{DIP})':eval=frame:"
+        # a real fade to black (scales toward black instead of shifting brightness, which went muddy red), eased
+        f = f"(1-pow(abs(T-{b:.3f})/{DIP},2))"
+        return (f"geq=lum='16+(lum(X,Y)-16)*(1-{f})':cb='128+(cb(X,Y)-128)*(1-{f})':cr='128+(cr(X,Y)-128)*(1-{f})':"
                 f"enable='between(t,{b - DIP:.3f},{b + DIP:.3f})'")
     if transition == "glitch":
-        on = f"enable='between(t,{b:.3f},{b + GLITCH:.3f})'"
-        return f"rgbashift=rh=-16:bh=16:{on},noise=alls=40:allf=t:{on}"
+        # a digital tear: random bands of rows jump sideways (new bands each frame), the colour planes split apart
+        # and alternate lines flicker; strongest on the cut. Sizes are shares of W/H, so the half-size chroma planes
+        # tear in step with the luma
+        amp = f"(if(lt(T,{b:.3f}),(T-{b - GLITCH_LEAD:.3f})/{GLITCH_LEAD},1-(T-{b:.3f})/{GLITCH}))"
+        band = f"abs(mod(sin(floor(Y/H*28)*12.9898+floor(T*30)*78.233)*43758.5453,1))"
+        off = f"(W*{amp}*if(gt({band},0.55),({band}-0.775)*0.6,0))"
+        split = f"(W*0.018*{amp})"
+        on = f"enable='between(t,{b - GLITCH_LEAD:.3f},{b + GLITCH:.3f})'"
+        return (f"geq=lum='lum(X+{off},Y)*(1-0.18*{amp}*mod(floor(Y/H*480),2))':"
+                f"cb='cb(X+{off}+{split},Y)':cr='cr(X+{off}-{split},Y)':{on}")
     if transition == "blur":
-        return f"gblur=sigma=28:enable='between(t,{b - WHIP:.3f},{b + WHIP:.3f})'"
+        # a whip: a sideways motion blur that builds into the cut and eases off after (a plain blur just switched on
+        # and off). The blurred copy is blended in by T.
+        tag = f"blur{round(b * 1000)}"
+        f = f"(1-pow(abs(T-{b:.3f})/{WHIP},2))"
+        return (f"split[{tag}a][{tag}b];[{tag}b]avgblur=sizeX=36:sizeY=1,avgblur=sizeX=36:sizeY=1[{tag}m];"
+                f"[{tag}a][{tag}m]blend=all_expr='A+(B-A)*{f}':enable='between(t,{b - WHIP:.3f},{b + WHIP:.3f})'")
     if transition == "shutter":
         # the shutter closes (black) for two frames, then opens on the new scene with a little overexposure
         # half a frame (at 30 fps) of slack each way: the cut may sit a hair off the frame grid (lengths rounded)
@@ -235,6 +257,25 @@ def _cut(b: float, transition: str) -> str:
                 f"enable='between(t,{b - h + 0.0001:.4f},{b + SHUTTER_OPEN:.3f})'")
     if transition == "rip":
         return _rip(b)
+    # zoom and shake: an enlarged copy laid over the frame around the cut (overlay keeps the frame size); the labels
+    # carry the cut's time, so several such cuts in one chain don't clash
+    tag = f"{transition}{round(b * 1000)}"
+    if transition == "zoom":
+        k = f"(1+0.3*max(0,1-abs(t-{b:.3f})/{ZOOM}))"
+        return (f"split[{tag}a][{tag}b];[{tag}b]scale=w='iw*{k}':h='ih*{k}':eval=frame[{tag}s];"
+                f"[{tag}a][{tag}s]overlay=x='(W-w)/2':y='(H-h)/2':eval=frame:"
+                f"enable='between(t,{b - ZOOM:.3f},{b + ZOOM:.3f})'")
+    if transition == "shake":
+        return (f"split[{tag}a][{tag}b];[{tag}b]scale=iw*1.08:ih*1.08[{tag}s];"
+                f"[{tag}a][{tag}s]overlay=x='-W*0.04+W*0.035*sin(t*97)':y='-H*0.04+H*0.035*cos(t*83)':"
+                f"enable='between(t,{b - SHAKE / 2:.3f},{b + SHAKE:.3f})'")
+    if transition == "grid":
+        # the picture shrinks onto black as 3x2 cards with thin white gaps, the old one then the new (a CapCut-style
+        # grid cut); fixed sizes, so the overlay never re-sizes
+        on = f"enable='between(t,{b - GRID:.3f},{b + GRID:.3f})'"
+        return (f"split[{tag}a][{tag}b];[{tag}b]scale=trunc(iw*0.86/2)*2:trunc(ih*0.86/2)*2,"
+                f"drawgrid=w=iw/3:h=ih/2:t='max(2,iw/180)':c=white[{tag}s];"
+                f"[{tag}a]drawbox=c=black:t=fill:{on}[{tag}k];[{tag}k][{tag}s]overlay=x=(W-w)/2:y=(H-h)/2:{on}")
     return ""
 
 

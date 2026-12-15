@@ -589,15 +589,32 @@ function cutStyle(segments: Segment[], i: number, offset: number, length: number
   const next = at(i + 1);
   let kind = "", d = 0; // signed distance from the cut
   if (into && offset < into.around) [kind, d] = [into.value, offset / into.around];
-  else if (next && ["dip", "blur", "rip", "shutter"].includes(next.value) && length - offset < next.around) [kind, d] = [next.value, (offset - length) / next.around];
+  else if (next && ["dip", "blur", "rip", "shutter", "zoom", "grid"].includes(next.value) && length - offset < next.around) [kind, d] = [next.value, (offset - length) / next.around];
+  return kind ? cutCss(kind, d) : undefined;
+}
+
+// the grid cut: the picture shrunk on black, split into 3x2 cards by thin gaps (the render draws them white)
+const gap = (at: string) => `transparent calc(${at} - 0.4cqw) calc(${at} + 0.4cqw)`;
+const GRID_CUT: CSSProperties = {
+  transform: "scale(0.86)",
+  maskImage: `linear-gradient(90deg, #000 0, #000 calc(33.33% - 0.4cqw), ${gap("33.33%")}, #000 0, #000 calc(66.67% - 0.4cqw), ${gap("66.67%")}, #000 0), `
+    + `linear-gradient(#000 0, #000 calc(50% - 0.4cqw), ${gap("50%")}, #000 0)`,
+  maskComposite: "intersect",
+};
+
+/** How cut style `kind` looks at `d` (-1..1, signed distance from the cut in its own lengths). */
+export function cutCss(kind: string, d: number): CSSProperties | undefined {
   const k = 1 - Math.abs(d);
   // the rip and shutter only roughly: the render draws the torn paper sweep and the black frame for real
   if (kind === "rip") return { filter: `sepia(${k}) brightness(${1 + 0.6 * k})` };
   if (kind === "shutter") return { filter: d < 0 ? "brightness(0)" : `brightness(${1 + 0.7 * k})` }; // closed, then opens bright
-  if (kind === "flash") return { filter: `brightness(${1 + 0.55 * k})` };
-  if (kind === "dip") return { filter: `brightness(${1 - k})` };
-  if (kind === "blur") return { filter: `blur(${(28 / 1080) * 100 * k}cqw)` };
-  if (kind === "glitch") return { filter: "hue-rotate(40deg) saturate(2) contrast(1.3)" };
+  if (kind === "flash") { const f = Math.exp(-3 * Math.max(0, d)); return { filter: `brightness(${1 + 2 * f}) saturate(${1 - 0.85 * f})` }; } // blows out, then fades
+  if (kind === "dip") return { filter: `brightness(${1 - (1 - d * d)})` };
+  if (kind === "blur") return { filter: `blur(${(20 / 1080) * 100 * (1 - d * d)}cqw)`, transform: `scaleX(${1 + 0.06 * (1 - d * d)})` }; // the render blurs sideways
+  if (kind === "glitch") return { filter: `hue-rotate(${40 * k}deg) saturate(${1 + k})`, transform: `translateX(${k * 4 * Math.sin(d * 60)}%)` }; // the render tears bands of rows
+  if (kind === "zoom") return { transform: `scale(${1 + 0.3 * k})` };
+  if (kind === "grid") return GRID_CUT;
+  if (kind === "shake") return { transform: `translate(${3.5 * Math.sin(d * 40)}%, ${3.5 * Math.cos(d * 33)}%) scale(1.08)` };
   return undefined;
 }
 

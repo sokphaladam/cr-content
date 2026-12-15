@@ -82,7 +82,7 @@ class Scene(BaseModel):
     calm_note: str = ""  # why (the Edit Director's reason)
     # how the cut INTO this scene looks (shorts/edit.py TRANSITIONS); "" = a hard cut. Ignored on the first scene.
     # "dissolve": a long video's cut (longform/editor.CUT_OUT); a Short has none, so it cuts hard there
-    transition: Literal["", "cut", "flash", "dip", "glitch", "blur", "rip", "shutter", "dissolve"] = ""
+    transition: Literal["", "cut", "flash", "dip", "glitch", "blur", "rip", "shutter", "zoom", "shake", "grid", "dissolve"] = ""
 
     @model_validator(mode="after")
     def _keywords(self) -> "Scene":

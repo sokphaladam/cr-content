@@ -2,14 +2,14 @@
 
 import { Player } from "@remotion/player";
 import { Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
-import { api, fileUrl, type CaptionStyle, type Clip, type Effect, type HitStyle, type Lang, type Motion, type Scene, type TimelineCatalog } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { api, fileUrl, LONG_TRANSITIONS, TRANSITIONS, type CaptionStyle, type Clip, type Effect, type HitStyle, type Lang, type Motion, type Scene, type SceneTransition, type TimelineCatalog } from "@/lib/api";
 import type { DraftScene } from "./SceneCard";
 import { isImagePath } from "@/lib/format";
 import { templateDefaults } from "@/lib/templates";
 import { useCatalog } from "./ClipInspector";
 import { liveComponent, liveProps, playsLive, useLiveGraphics } from "./LiveGraphic";
-import { houseOf, type FrameEdits } from "./LivePreview";
+import { cutCss, houseOf, type FrameEdits } from "./LivePreview";
 import { Spinner } from "./ui";
 
 const ENTER_LABELS: Record<string, string> = { none: "None", fade: "Fade", pop: "Pop", slide_up: "Slide up", slide_left: "Slide in", wipe: "Wipe" };
@@ -29,6 +29,7 @@ export function EffectPicker({ edit, scene, footage, index, lang }: {
       return false;
     }
   });
+  const [tab, setTab] = useState<"effects" | "transitions">("effects");
   const toggle = () => {
     setOpen(!open);
     try {
@@ -46,7 +47,20 @@ export function EffectPicker({ edit, scene, footage, index, lang }: {
         <Sparkles className="size-3.5" />
         {open ? "Hide effects" : `Effects · ${what}`}
       </button>
-      {open && (clip && edit.patchClip
+      {open && (
+        <div role="tablist" className="flex gap-1">
+          {(["effects", "transitions"] as const).map((t) => (
+            <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+              className={`h-7 cursor-pointer rounded-full px-3 text-sm font-semibold ${tab === t ? "bg-ink text-white" : "text-ink-soft hover:bg-ink/[0.05]"}`}>
+              {t === "effects" ? "Effects" : "Transitions"}
+            </button>
+          ))}
+        </div>
+      )}
+      {open && tab === "transitions" && (
+        <TransitionPicker scene={scene} footage={footage} first={index === 0} patch={(p) => edit.patchScene(scene.uid, () => p)} />
+      )}
+      {open && tab === "effects" && (clip && edit.patchClip
         ? <GraphicPicker clip={clip} cat={cat} lang={lang} captions={edit.captions} patch={(p) => edit.patchClip!(clip.id, p)} />
         : <ScenePicker scene={scene} footage={footage} first={index === 0} look={edit.look ?? ""}
             patch={(p) => edit.patchScene(scene.uid, () => p)} />)}
@@ -71,6 +85,66 @@ function Row({ title, children }: { title: string; children: React.ReactNode }) 
       <span className="w-20 shrink-0 text-xs font-semibold tracking-wide text-ink-soft uppercase">{title}</span>
       <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto pb-1">{children}</div>
     </div>
+  );
+}
+
+/* ---------- the cut into a scene ---------- */
+
+function TransitionPicker({ scene, footage, first, patch }: {
+  scene: Scene; footage: string | null; first: boolean; patch: (p: Partial<Scene>) => void;
+}) {
+  if (first) return <p className="m-0 rounded-xl border border-ink/10 bg-paper p-2.5 text-xs text-ink-soft">The first scene has no cut into it. Pick a later scene to set its transition.</p>;
+  // a long video's scene (it carries its job scene number) cuts the way the long render can (as SceneCard's Cut in)
+  const long = scene.source_n !== undefined;
+  const options: { value: string; label: string }[] = long ? LONG_TRANSITIONS : TRANSITIONS;
+  const current = scene.transition || "cut";
+  return (
+    <div className="flex flex-col gap-1.5 rounded-xl border border-ink/10 bg-paper p-2.5">
+      <p className="m-0 text-xs text-ink-soft">How the cut into this scene looks. Hover to play it, click to use it.</p>
+      <div className="flex flex-wrap gap-2">
+        {options.map((o) => (
+          <MiniCut key={o.value} kind={o.value} label={o.label} footage={footage} on={current === o.value}
+            onPick={() => patch({ transition: (o.value === "cut" && !long ? "" : o.value) as SceneTransition })} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** A tile that plays cut style `kind` slowed down while hovered: a dark "scene before" cutting to this scene. */
+function MiniCut({ kind, label, footage, on, onPick }: { kind: string; label: string; footage: string | null; on: boolean; onPick: () => void }) {
+  const [phase, setP] = useState(0.6);
+  const [playing, setPlaying] = useState(false);
+  const p = playing ? phase : 0.6; // -1..1 through the cut; at rest, just after it
+  const raf = useRef(0);
+  useEffect(() => {
+    if (!playing) return;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const t = ((now - start) / 1000) % 1.8; // 1.2 s through the cut, then a short hold
+      setP(Math.min(1, t / 0.6 - 1));
+      raf.current = requestAnimationFrame(tick);
+    };
+    raf.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf.current);
+  }, [playing]);
+  const after = p >= 0 || kind === "dissolve";
+  const opacity = kind === "dissolve" ? (p + 1) / 2 : 1;
+  const url = footage ? fileUrl(footage) : "";
+  return (
+    <button type="button" aria-pressed={on} onClick={onPick} onPointerEnter={() => setPlaying(true)} onPointerLeave={() => setPlaying(false)}
+      onFocus={() => setPlaying(true)} onBlur={() => setPlaying(false)}
+      className="flex w-16 cursor-pointer flex-col items-center gap-1 text-[11px] font-semibold text-ink">
+      <span className={`relative aspect-[9/16] w-full overflow-hidden rounded-lg border-2 bg-[linear-gradient(160deg,#1e3c72,#2a5298_45%,#6a11cb)] ${on ? "border-cobalt" : "border-transparent"}`}>
+        <span className="absolute inset-0" style={cutCss(kind, p)}>
+          {after && url && (isImagePath(footage!)
+            // eslint-disable-next-line @next/next/no-img-element -- a local file served by the engine
+            ? <img src={url} alt="" className="h-full w-full object-cover" style={{ opacity }} />
+            : <video src={url} muted playsInline className="h-full w-full object-cover" style={{ opacity }} />)}
+        </span>
+      </span>
+      <span className={`w-full truncate text-center ${on ? "text-cobalt" : ""}`}>{label}</span>
+    </button>
   );
 }
 

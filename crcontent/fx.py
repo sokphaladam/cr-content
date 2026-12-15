@@ -203,7 +203,7 @@ class _Particles:
         g = torch.Generator().manual_seed(seed)
         self.aspect = aspect or w / h
         # few: a frame full of flakes is noise (and x264 spends the bitrate on them instead of the picture)
-        n = {"dust": 40, "snow": 70, "embers": 45, "sparkles": 36, "petals": 26, "bokeh": 12, "rain": 170}[kind]
+        n = {"dust": 40, "snow": 70, "embers": 60, "sparkles": 36, "petals": 26, "bokeh": 12, "rain": 170}[kind]
         self.kind, self.w, self.h = kind, w, h
         self.pos = torch.rand(n, 2, generator=g)
         self.size = torch.rand(n, generator=g)
@@ -228,10 +228,13 @@ class _Particles:
         """(3, h, w) light to add at time t seconds."""
         import torch
 
-        sway = torch.stack([torch.sin(self.phase + t * 0.9) * 0.01, torch.zeros_like(self.phase)], 1)
-        p = (self.pos + self.vel * t + sway) % 1.0
+        # depth: size doubles as nearness, so near particles drift faster than far ones (parallax), and each one
+        # sways at its own pace (embers ride the heat harder)
+        amp = 0.025 if self.kind == "embers" else 0.01
+        sway = torch.stack([torch.sin(self.phase + t * (0.6 + self.size)) * amp, torch.zeros_like(self.phase)], 1)
+        p = (self.pos + self.vel * (0.6 + 0.8 * self.size)[:, None] * t + sway) % 1.0
         # radius in frame heights: snow is a fleck, not a blob over the subject's face
-        radius = {"dust": 0.0032, "snow": 0.0018, "embers": 0.0018, "sparkles": 0.0014, "petals": 0.0045,
+        radius = {"dust": 0.0032, "snow": 0.0018, "embers": 0.0024, "sparkles": 0.0014, "petals": 0.0045,
                   "bokeh": 0.014, "rain": 0.0008}[self.kind]
         # never thinner than ~0.6 px: a sub-pixel gaussian flickers in brightness as it crosses the pixel grid
         aspect = self.aspect
@@ -249,7 +252,13 @@ class _Particles:
         if self.kind == "embers":
             bright = bright * (0.75 + 0.25 * torch.sin(self.phase + t * 7.0))
         if self.kind == "bokeh":  # big, faint, slowly breathing discs of out-of-focus light
-            bright = bright * 0.2 * (0.7 + 0.3 * torch.sin(self.phase + t * 0.7))
+            bright = bright * 0.32 * (0.7 + 0.3 * torch.sin(self.phase + t * 0.7))
+        elif self.kind in ("dust", "snow", "embers", "petals"):
+            # the nearest ~1 in 9 sit just in front of the lens: big, soft and dim (out of focus), which gives the
+            # layer depth instead of one flat sheet of dots
+            near = self.size > 0.89
+            r = torch.where(near, r * 3.2, r)
+            bright = torch.where(near, bright * 0.35, bright)
         if self.kind == "petals":  # small tumbling ovals
             dx = (self.xs[None] - p[:, 0, None, None]) * aspect
             dy = self.ys[None] - p[:, 1, None, None]
@@ -257,10 +266,18 @@ class _Particles:
             dx, dy = dx * torch.cos(ang) - dy * torch.sin(ang), (dx * torch.sin(ang) + dy * torch.cos(ang)) * 2.2
             blobs = (torch.exp(-(dx * dx + dy * dy) / (r * r)[:, None, None] / 2) * bright[:, None, None]).sum(0)
         else:  # exp(-(dx^2 + dy^2)) = exp(-dx^2) * exp(-dy^2): sum over particles of a row profile times a column one
-            inv = 1 / (2 * r * r)[:, None]
-            gx = torch.exp(-((self.x1[None] - p[:, 0, None]) * aspect) ** 2 * inv)  # (n, w)
-            gy = torch.exp(-(self.y1[None] - p[:, 1, None]) ** 2 * inv) * bright[:, None]  # (n, h)
-            blobs = gy.T @ gx
+            def spots(rx, ry, b):
+                gx = torch.exp(-((self.x1[None] - p[:, 0, None]) * aspect) ** 2 / (2 * rx * rx)[:, None])  # (n, w)
+                gy = torch.exp(-(self.y1[None] - p[:, 1, None]) ** 2 / (2 * ry * ry)[:, None]) * b[:, None]  # (n, h)
+                return gy.T @ gx
+
+            blobs = spots(r, r, bright)
+            # a soft halo round each one: light, not a printed dot
+            halo = {"embers": 0.22, "sparkles": 0.2, "dust": 0.12, "snow": 0.08}.get(self.kind)
+            if halo:
+                blobs = blobs + spots(r * 3.5, r * 3.5, bright * halo)
+            if self.kind == "sparkles":  # a four-point star glint (two thin streaks: still separable)
+                blobs = blobs + spots(r * 10, r * 0.6, bright * 0.5) + spots(r * 0.6, r * 10, bright * 0.5)
         return blobs.clamp(max=1.2)[None] * self.colorv
 
 

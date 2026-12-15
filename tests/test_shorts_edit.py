@@ -35,10 +35,10 @@ def test_per_beat_edits_and_sliders(tmp_path):
 
 def test_cut_filter_only_for_effects():
     assert edit.cut_filter([1.0], "cut") == ""
-    assert edit.cut_filter([1.0, 2.0], "flash").count("eq=") == 2
-    assert "between(t,0.900,1.100)" in edit.cut_filter([1.0], "dip")
+    assert edit.cut_filter([1.0, 2.0], "flash").count("geq=") == 2
+    assert "between(t,0.840,1.160)" in edit.cut_filter([1.0], "dip")
     each = edit.cut_filter([1.0, 2.0, 3.0], ["cut", "glitch", "blur"])   # one per cut
-    assert "rgbashift" in each and "between(t,2.000" in each and "gblur" in each and "1.000" not in each
+    assert "between(t,1.960" in each and "avgblur" in each and "1.000" not in each   # glitch at 2 s, whip at 3 s
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
