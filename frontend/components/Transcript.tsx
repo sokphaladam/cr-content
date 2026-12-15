@@ -312,7 +312,7 @@ export function Transcript({
                           } ${keys.has(keyword(w.text)) ? "font-semibold text-ok" : ""}`}
                         >
                           {written(s.narration, v, j)}
-                        </span>{" "}
+                        </span>{w.glue ? "" : " "}
                         {next && gap >= MIN_PAUSE && (
                           <>
                             <button

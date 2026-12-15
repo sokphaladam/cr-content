@@ -1221,8 +1221,10 @@ function Studio() {
                 }
                 exportKey={exportDetail?.name ?? null}
                 exportPanel={
-                  exportDetail && (
+                  exportDetail && ((extra: React.ReactNode) => (
                     <ExportCards
+                      flat
+                      extra={extra}
                       detail={exportDetail}
                       onThumbnail={(summary) => {
                         setDetail((d) =>
@@ -1240,7 +1242,7 @@ function Studio() {
                       onDeleteVideo={deleteVideo}
                       onOpenSettings={() => setView("settings")}
                     />
-                  )
+                  ))
                 }
                 history={{
                   canUndo: historyFlags[0] === "1",

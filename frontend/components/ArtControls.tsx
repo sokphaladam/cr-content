@@ -274,7 +274,7 @@ export function ScenePicture({
               aria-pressed={on}
               onClick={() => onChange({ effects: on ? effects.filter((x) => x !== e) : [...effects, e] })}
               className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-sm font-semibold transition-colors ${
-                on ? "border-mark-deep bg-mark-soft text-ink" : "border-line bg-panel text-ink-soft hover:border-line-strong hover:text-ink"
+                on ? "border-line-strong bg-select text-ink" : "border-line bg-panel text-ink-soft hover:border-line-strong hover:text-ink"
               }`}
             >
               {on && <Sparkles className="size-3" aria-hidden />}

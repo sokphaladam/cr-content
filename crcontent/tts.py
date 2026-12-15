@@ -24,6 +24,50 @@ class Word:
     text: str
     start: float  # seconds, relative to the start of its audio file
     end: float
+    glue: bool = False  # written together with the next word (Khmer has no spaces): captions put no space after it
+
+
+KHMER_MARKS = "។៕ៗ!?,.)"  # a token of these goes with the word before it
+
+
+def khmer_words(phrase: str) -> list[str]:
+    """One space-free Khmer phrase as its words (punctuation kept on the word before it); [phrase] without
+    khmer-nltk."""
+    try:
+        from khmernltk import word_tokenize
+    except ImportError:
+        return [phrase]
+    toks: list[str] = []
+    for t in word_tokenize(phrase):
+        if not t.strip():
+            continue
+        # punctuation goes with the word before it; សត្វ ("animal") + a word is one name (សត្វល្អិត insect,
+        # សត្វស្លាប bird), which the tokenizer splits
+        if toks and (all(c in KHMER_MARKS for c in t) or toks[-1] == "សត្វ"):
+            toks[-1] += t
+        else:
+            toks.append(t)
+    return toks or [phrase]
+
+
+def split_khmer(words: list[Word]) -> list[Word]:
+    """Khmer timings come per space-separated phrase (a whole clause): each phrase split into its words (khmer-nltk),
+    the phrase's time shared out by length, so captions can show a few words at a time. Unchanged without the
+    package; a word that is already one word stays as it is."""
+    from .align import _weighted
+
+    out: list[Word] = []
+    for w in words:
+        toks = khmer_words(w.text)
+        if len(toks) < 2:
+            out.append(w)
+            continue
+        parts = _weighted(toks, w.start, w.end)
+        for p in parts[:-1]:
+            p.glue = True
+        parts[-1].glue = w.glue
+        out += parts
+    return out
 
 
 async def _synthesize(text: str, voice: str, out_path: Path, rate: str) -> list[Word]:
@@ -83,8 +127,47 @@ def _timed(out_path: Path, text: str, voice: str) -> list[Word]:
             return words
         raise ValueError("the words aligned late or to one moment")
     except Exception as e:  # Whisper missing or alignment failed: spread the words over the audio
-        print(f"  ! voice alignment failed ({type(e).__name__}); caption times are estimated")
-        return _weighted(text.split(), 0.1, max(duration(out_path) - 0.1, 0.2))
+        print(f"  ! voice alignment failed ({type(e).__name__}); caption times are estimated from the pauses")
+        return paused(text.split(), out_path, duration(out_path))
+
+
+def silences(audio: Path, db: int = -35, min_sec: float = 0.15) -> list[tuple[float, float]]:
+    """The quiet stretches in `audio` (seconds), as ffmpeg's silencedetect finds them."""
+    import re
+
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", str(audio), "-af",
+                          f"silencedetect=n={db}dB:d={min_sec}", "-f", "null", "-"],
+                         capture_output=True, text=True, errors="replace").stderr
+    starts = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", err)]
+    ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", err)]
+    return list(zip(starts, ends))
+
+
+def paused(tokens: list[str], audio: Path, total: float) -> list[Word]:
+    """Word times when alignment failed (Whisper can't align Khmer): spread by length, then each pause in the audio
+    is pinned to the word break nearest it, so the gap shows up (the transcript's pause chips, captions that wait)."""
+    from .align import _weighted
+
+    quiet = silences(audio)
+    head = quiet[0][1] if quiet and quiet[0][0] <= 0.05 else 0.1  # speech starts after any leading silence
+    tail = quiet[-1][0] if quiet and quiet[-1][1] >= total - 0.05 else max(total - 0.1, head + 0.2)
+    words = _weighted(tokens, head, tail)
+    if len(words) < 2:
+        return words
+    # anchors: word break k (after word k) -> the pause (a, b); each break takes at most one pause
+    anchors: dict[int, tuple[float, float]] = {}
+    for a, b in (q for q in quiet if head < q[0] and q[1] < tail):
+        k = min((k for k in range(len(words) - 1) if k not in anchors), key=lambda k: abs(words[k].end - (a + b) / 2),
+                default=None)
+        if k is not None:
+            anchors[k] = (a, b)
+    # re-spread each run of words between pinned breaks over its own speech
+    out, first, start = [], 0, head
+    for k in sorted(anchors) + [len(words) - 1]:
+        end = anchors[k][0] if k in anchors else tail
+        out += _weighted(tokens[first:k + 1], start, end)
+        first, start = k + 1, anchors[k][1] if k in anchors else end
+    return out
 
 
 def says_the_line(out_path: Path, text: str) -> bool:

@@ -202,7 +202,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 pop = (r"{\fscx80\fscy80\t(0,80,0.7,\fscx108\fscy108)\t(80,130,\fscx100\fscy100)}"
                        if wi == 0 else "")
                 text = f"{{\\pos({_FRAME.get()[0] // 2},{cap_y}){blur}}}{pop}" + "".join(
-                    ("\\N" if j in breaks else " " if j else "") + part for j, part in enumerate(parts))
+                    ("\\N" if j in breaks else " " if j and not group[j - 1].glue else "") + part
+                    for j, part in enumerate(parts))
                 lines.append(f"Dialogue: 0,{_ts(start)},{_ts(end)},Caption,,0,0,0,,{text}")
     if scenes and style.headline_style != "box":
         # the clean look's dark fade from a little above the captions to the bottom (0 -> 70%), under the captions

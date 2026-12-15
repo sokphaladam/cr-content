@@ -10,7 +10,9 @@ from pathlib import Path
 from . import emoji
 from .config import CACHE_DIR
 from .render import duration, run
-from .tts import EXTRA_SPEECH_SEC, Word, synthesize
+from dataclasses import replace
+
+from .tts import EXTRA_SPEECH_SEC, Word, split_khmer, synthesize
 
 VOICE_CACHE = CACHE_DIR / "voiceover"
 
@@ -37,7 +39,7 @@ def with_emoji(text: str, words: list[Word]) -> list[Word]:
         at = text.find(w.text, cursor)
         cursor = at + len(w.text) if at >= 0 else cursor
         ends.append(cursor if at >= 0 else -1)
-    out = [Word(w.text, w.start, w.end) for w in words]
+    out = [replace(w) for w in words]
     for m in found:
         before = [i for i, end in enumerate(ends) if 0 <= end <= m.start()]
         if not before:
@@ -57,6 +59,17 @@ def keyword(text: str) -> str:
     return _edge(text).lower()
 
 
+def _phrases(words: list[Word]) -> list[Word]:
+    """Split Khmer words joined back into the phrases they came from (each run of glued words)."""
+    out: list[Word] = []
+    for w in words:
+        if out and out[-1].glue:
+            out[-1] = Word(out[-1].text + w.text, out[-1].start, w.end, w.glue)
+        else:
+            out.append(replace(w))
+    return out
+
+
 def scene_voice(text: str, voice: str, rate: str) -> tuple[Path, list[Word]]:
     """The cached voiceover of `text` (synthesized on first use) and its word timings."""
     key = voice_key(text, voice, rate)
@@ -66,11 +79,24 @@ def scene_voice(text: str, voice: str, rate: str) -> tuple[Path, list[Word]]:
         # a Gemini take kept before tts checked them that says more than its line (read twice, its notes read
         # aloud) is made again
         if not (voice.endswith("-Gemini") and words and duration(mp3) - words[-1].end > EXTRA_SPEECH_SEC):
+            # timed before tts.paused: estimated back to back from 0.1 s (no pauses); re-timed from the audio, free
+            if len(words) > 1 and not any(w.glue for w in words) and words[0].start == 0.1 and all(a.end == b.start for a, b in zip(words, words[1:])):
+                from .tts import paused
+
+                words = paused([w.text for w in words], mp3, duration(mp3))
+                words_file.write_text(json.dumps([w.__dict__ for w in words]), encoding="utf-8")
+            if voice.startswith("km-"):  # split again from the phrases: kept before the split, or by older rules
+                split = split_khmer(_phrases(words))
+                if [w.text for w in split] != [w.text for w in words]:
+                    words = split
+                    words_file.write_text(json.dumps([w.__dict__ for w in words]), encoding="utf-8")
             return mp3, words
     VOICE_CACHE.mkdir(parents=True, exist_ok=True)
     tmp = mp3.with_suffix(".part")
     try:
         words = synthesize(spoken(text), voice, tmp, rate=rate)
+        if voice.startswith("km-"):
+            words = split_khmer(words)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
@@ -95,7 +121,7 @@ def word_spans(text: str, words: list[Word]) -> list[dict]:
         if span:
             cursor = span[1]
         out.append({"text": w.text, "start": round(w.start, 3), "end": round(w.end, 3), "at": span,
-                    "caption": shown.text})
+                    "caption": shown.text, **({"glue": True} if w.glue else {})})
     return out
 
 
@@ -123,7 +149,7 @@ def apply_cuts(mp3: Path, words: list[Word], cuts: list[tuple[float, float]], ou
     def shift(t: float) -> float:
         return t - sum(min(b, t) - a for a, b in spans if a < t)
 
-    moved = [Word(w.text, shift(w.start), shift(w.end)) for w in words
+    moved = [replace(w, start=shift(w.start), end=shift(w.end)) for w in words
              if not any(a <= (w.start + w.end) / 2 < b for a, b in spans)]
     return out, moved
 

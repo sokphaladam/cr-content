@@ -4,10 +4,9 @@ import { Check, Copy, Download, Film, ImageIcon, ImageUp, ListMusic, Music, Spar
 import { useEffect, useRef, useState } from "react";
 import { API_BASE, api, fileUrl, outputUrl, type Job, type Lang, type MusicVideoSettings, type Options, type PostSuggestion, type Scene, type ThumbStyle, type ThumbSuggestion, type ThumbSuggestions, type VideoDetail, type VideoSummary } from "@/lib/api";
 import { isImagePath, relativeTime } from "@/lib/format";
-import { usePlayheadScene, type DraftTimeline } from "@/lib/useDraftTimeline";
+import { type DraftTimeline } from "@/lib/useDraftTimeline";
 import { Button, DropZone, IconButton, Segmented, buttonClass, useToast } from "./ui";
 import { HighlightsCard } from "./HighlightsCard";
-import { EffectPicker } from "./EffectPicker";
 import { CaptionPanel, LiveControls, LiveFrame, type FrameEdits } from "./LivePreview";
 import { MusicVideoOptions } from "./MusicVideoOptions";
 import { PackagingReview } from "./PackagingReview";
@@ -437,13 +436,13 @@ ${o.description}
   const description = rest.join("\n").trim();
 
   return (
-    <section aria-label="Post text" className="mx-auto w-full max-w-[300px] card">
+    <section aria-label="Post text" className="card">
       {post ? (
-        <div className="grid max-h-[200px] gap-1.5 overflow-auto p-3.5">
+        <div className="grid max-h-[200px] gap-1.5 overflow-y-auto p-3.5">
           <span className="text-2xs font-semibold tracking-wide text-ink-soft uppercase">Title</span>
           <p lang={detail.lang} className="m-0 font-display text-md leading-snug font-bold">{postTitle}</p>
           <span className="mt-1 text-2xs font-semibold tracking-wide text-ink-soft uppercase">Description</span>
-          <p lang={detail.lang} className="m-0 text-base leading-relaxed whitespace-pre-wrap">{description}</p>
+          <p lang={detail.lang} className="m-0 text-base leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{description}</p>
         </div>
       ) : (
         <p className="m-0 p-3.5 text-base text-ink-soft">No caption saved for this video.</p>
@@ -671,7 +670,7 @@ function ThumbnailCard({ detail, onChange }: { detail: VideoDetail; onChange: (s
     i.text === saved.text && i.at === saved.at && i.style === saved.style && i.emphasis === saved.emphasis && (i.image ?? "") === saved.image;
 
   return (
-    <section aria-label="Thumbnail" className="mx-auto w-full max-w-[300px] card">
+    <section aria-label="Thumbnail" className="card">
       <DropZone accept="image/jpeg,image/png,image/webp" label="Drop to use this photo" disabled={uploading} onFiles={(f) => void uploadPhoto(f[0])} onReject={(m) => toast(m, "error")} className="grid gap-3 p-3.5">
         <div className="grid gap-2">
           <label className="field-label" htmlFor={`cover-idea-${detail.name}`}>
@@ -795,7 +794,7 @@ function ThumbnailCard({ detail, onChange }: { detail: VideoDetail; onChange: (s
         </div>
         <div className="grid gap-1">
           <label className="field-label flex justify-between" htmlFor="thumb-at">
-            {image ? "Background" : "Frame"} <span className="font-normal text-ink-soft tabular-nums">{image ? "photo" : `${at.toFixed(1)} s`}</span>
+            {image ? "Background photo" : "Frame"} {!image && <span className="font-normal text-ink-soft tabular-nums">{at.toFixed(1)} s</span>}
           </label>
           {image ? (
             <Button size="sm" variant="ghost" className="justify-self-start" icon={<Film className="size-3.5" />} onClick={() => setImage("")}>
@@ -847,12 +846,36 @@ function ThumbnailCard({ detail, onChange }: { detail: VideoDetail; onChange: (s
 export type PreviewView = "scene" | "video";
 
 /** The finished video's covers, post text, fact check and publishing (the editor's Export panel). */
-export function ExportCards({ detail, onThumbnail, onDeleteVideo, onOpenSettings }: {
+/** One section of the Publish tab: an optional small title, and the card inside it drawn flat (no border or
+ *  background), so the tab reads as one list. Empty (a card with nothing to show) draws nothing. */
+function PublishGroup({ title, children }: { title?: string; children: React.ReactNode }) {
+  return (
+    <div className="grid gap-0 py-2 empty:hidden [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent [&>section]:shadow-none">
+      {title && <h3 className="m-0 px-3.5 pt-2 text-xs font-semibold tracking-wide text-ink-soft uppercase">{title}</h3>}
+      {children}
+    </div>
+  );
+}
+
+export function ExportCards({ detail, onThumbnail, onDeleteVideo, onOpenSettings, flat = false, extra }: {
   detail: VideoDetail;
   onThumbnail: (summary: VideoSummary) => void;
   onDeleteVideo: (name: string) => void;
   onOpenSettings: () => void;
+  flat?: boolean; // the editor's Publish tab: one full-width list of titled sections, not floating cards
+  extra?: React.ReactNode; // the editor's own post fields, placed after the title and description
 }) {
+  if (flat) {
+    return (
+      <div className="divide-y divide-line">
+        <PublishGroup title="Cover"><ThumbnailCard key={`thumb-${detail.name}`} detail={detail} onChange={onThumbnail} /></PublishGroup>
+        <PublishGroup title="Title and description"><PostCard key={`post-${detail.name}`} detail={detail} onDelete={onDeleteVideo} /></PublishGroup>
+        {extra && <PublishGroup title="Caption and hashtags">{extra}</PublishGroup>}
+        <PublishGroup><FactsCard key={`facts-${detail.name}`} detail={detail} /></PublishGroup>
+        <PublishGroup><PublishCard key={`publish-${detail.name}`} detail={detail} onOpenSettings={onOpenSettings} /></PublishGroup>
+      </div>
+    );
+  }
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4">
       <ThumbnailCard key={`thumb-${detail.name}`} detail={detail} onChange={onThumbnail} />
@@ -904,7 +927,6 @@ export function PreviewPane({
   onOpenSettings: () => void;
   onVideosChanged: () => void; // new videos were made outside the page's own jobs (Smart Highlights clips)
 }) {
-  const sceneAt = usePlayheadScene(live?.timeline);
   const player = useRef<HTMLVideoElement>(null); // the rendered video, so a quality issue can seek it
   const showProgress = rendering || job?.status === "error";
   const canToggle = !!scene && !!detail?.video && !showProgress;
@@ -927,11 +949,6 @@ export function PreviewPane({
         { value: "video", label: "Rendered" },
       ]}
     />
-  );
-  // the effect picker under the preview: the selected graphic's look, or the scene's camera move and effects
-  const seg = live?.timeline.segments[sceneAt];
-  const picker = live && seg && (
-    <EffectPicker edit={live.edit} scene={seg.scene} footage={seg.footage} index={seg.index} lang={lang} />
   );
   const screen = showProgress ? (
     <Progress job={job} title={job?.kind === "excel" ? job.title : jobTitle} />
@@ -960,13 +977,11 @@ export function PreviewPane({
 
   if (variant === "stage") {
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 px-4">
-          <span className="text-sm font-semibold tracking-wide text-ink-soft uppercase">{title}</span>
-          {toggle}
-        </div>
+      <div className="relative flex h-full min-h-0 flex-col">
+        {/* Edit / Rendered: only once there is a rendered video to switch to */}
+        {toggle && <div className="absolute top-2 left-3 z-10">{toggle}</div>}
         {/* a size container: the frame takes the most room its shape fits in */}
-        <div className="min-h-0 flex-1 px-4 [container-type:size]">
+        <div className="min-h-0 flex-1 px-4 pt-3 [container-type:size]">
           <div className="grid h-full place-items-center">
             <div style={{ width: landscape ? "min(100cqw, calc(100cqh * 16 / 9))" : "min(100cqw, calc(100cqh * 9 / 16))" }}>
               <Phone landscape={landscape} fit>
@@ -975,12 +990,9 @@ export function PreviewPane({
             </div>
           </div>
         </div>
-        <div className="mx-auto w-full max-w-[560px] shrink-0 px-4 pt-3 pb-3">
+        <div className="mx-auto w-full max-w-[560px] shrink-0 px-4 pt-2 pb-2">
           {!showProgress && !showVideo && scene && live ? (
-            <div className="flex flex-col gap-2">
-              <LiveControls timeline={live.timeline} music={live.music} edit={live.edit} />
-              {picker}
-            </div>
+            <LiveControls timeline={live.timeline} music={live.music} edit={live.edit} compact />
           ) : (
             showVideo && <p className="m-0 text-center text-sm text-ink-soft">The rendered video. Switch to Edit to keep changing the draft, then render again.</p>
           )}
@@ -1005,7 +1017,6 @@ export function PreviewPane({
         <Phone landscape={landscape}>{screen}</Phone>
 
         {!showProgress && !showVideo && scene && live && <LiveControls timeline={live.timeline} music={live.music} edit={live.edit} />}
-        {!showProgress && !showVideo && scene && live && picker}
         {!showProgress && !showVideo && scene && live?.options && (
           <CaptionPanel style={live.edit.captions} onChange={live.edit.setCaptions} options={live.options} lang={lang} />
         )}

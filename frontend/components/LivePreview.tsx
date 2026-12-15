@@ -560,7 +560,7 @@ export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimelin
                   }}
                 >
                   {cased(w.caption ?? w.text, style, lang)}
-                  {j < caption.words.length - 1 ? " " : ""}
+                  {j < caption.words.length - 1 && !w.glue ? " " : ""}
                 </span>
               ))}
             </span>
@@ -569,7 +569,7 @@ export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimelin
       )}
       {long && (
         <LongPackageOverlay pkg={long} segments={segments} seg={seg} offset={offset} now={timeline.now} graphics={lane}
-          caption={spoken ? spoken.words.map((w) => w.caption ?? w.text).join(" ") : null} />
+          caption={spoken ? spoken.words.map((w) => (w.caption ?? w.text) + (w.glue ? "" : " ")).join("").trim() : null} />
       )}
       {edit && safe && !long && <SafeZone />}
       {counted.length > 0 && (
@@ -786,7 +786,10 @@ function useMusic(file: string, timeline: DraftTimeline, level = 1) {
 }
 
 /** Play/pause, a scrubber over the whole video and the timeline's status, under the phone frame. */
-export function LiveControls({ timeline: tl, music, edit }: { timeline: DraftTimeline; music: string; edit?: FrameEdits }) {
+export function LiveControls({ timeline: tl, music, edit, compact = false }: {
+  timeline: DraftTimeline; music: string; edit?: FrameEdits;
+  compact?: boolean; // the editor's stage: only the transport (and errors), no hints, so the picture gets the height
+}) {
   const timeline = usePlayhead(tl);
   const tracks = edit?.tracks;
   const lane = (n: TrackName) => (audible(tracks, n) ? trackOf(tracks, n).volume : 0);
@@ -806,7 +809,8 @@ export function LiveControls({ timeline: tl, music, edit }: { timeline: DraftTim
       <div className="flex items-center gap-2">
         <Button
           size="sm"
-          variant="primary"
+          variant="secondary"
+          className="rounded-full"
           aria-label={playing ? "Pause preview" : "Play preview"}
           loading={pending && loading}
           icon={playing ? <Pause className="size-3.5 fill-current" /> : <Play className="size-3.5 fill-current" />}
@@ -823,7 +827,8 @@ export function LiveControls({ timeline: tl, music, edit }: { timeline: DraftTim
           onChange={(e) => timeline.seekTime(Number(e.target.value))}
           className="h-1.5 min-w-0 flex-1 cursor-pointer accent-cobalt"
         />
-        <span className="shrink-0 font-mono text-xs text-ink-soft tabular-nums">
+        <span className="shrink-0 font-mono text-xs text-ink-soft tabular-nums"
+          title={music === "" && timeline.active ? "Music is picked at random when rendering, so it isn't previewed." : undefined}>
           {clock(now)} / {clock(total)}
         </span>
         {edit && (
@@ -850,7 +855,7 @@ export function LiveControls({ timeline: tl, music, edit }: { timeline: DraftTim
         <p role="status" className="m-0 flex items-center gap-1.5 text-sm text-ink-soft">
           <Spinner className="size-3" /> Making the voiceover…
         </p>
-      ) : (
+      ) : compact ? null : (
         <p className="m-0 text-center text-sm text-ink-soft">
           {timeline.active ? "Drag the captions, headline or text on the preview to move them." : "Press play to preview the whole video with its voiceover."}
           {music === "" && timeline.active && " Music is picked at random when rendering, so it isn't previewed."}
@@ -930,7 +935,7 @@ export function CaptionPanel({ style, onChange, options, lang, channel = "", loo
   const looks = options.styles?.looks;
   return (
     <section aria-labelledby="caption-style" className="grid gap-3 card p-3.5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-1">
         <h3 id="caption-style" className="block-title">
           Captions
         </h3>
@@ -973,7 +978,7 @@ export function CaptionPanel({ style, onChange, options, lang, channel = "", loo
               aria-pressed={style.preset === name}
               onClick={() => onChange({ ...look, font: look.font && fonts.includes(look.font) ? look.font : "", preset: name })}
               className={`h-7 cursor-pointer rounded-full border px-3 text-sm font-semibold ${
-                style.preset === name ? "border-ink bg-ink text-on-ink" : "border-line bg-panel text-ink hover:border-cobalt hover:text-cobalt"
+                style.preset === name ? "border-line-strong bg-select text-ink" : "border-line bg-panel text-ink-soft hover:border-line-strong hover:text-ink"
               }`}
             >
               {label}
@@ -981,7 +986,7 @@ export function CaptionPanel({ style, onChange, options, lang, channel = "", loo
           );
         })}
       </div>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2">
         <label className="grid gap-1">
           <span className="field-label">Font</span>
           <select className="field-input h-8 py-0 text-sm" value={style.font} onChange={(e) => onChange({ font: e.target.value })}>

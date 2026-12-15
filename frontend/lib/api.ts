@@ -419,6 +419,7 @@ export interface VoiceWord {
   end: number;
   at: [number, number] | null;
   caption?: string; // the word as captions show it: with the narration's emoji that follow it
+  glue?: boolean; // written together with the next word (Khmer): no space after it
 }
 
 /** A long video's channel package as the live preview draws it (crcontent/longform/editor._package_view). */

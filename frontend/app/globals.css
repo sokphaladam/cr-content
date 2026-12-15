@@ -29,7 +29,10 @@
   --color-mark: #ffd60a;
   --color-mark-deep: var(--mark-deep); /* hover on a marked control */
   --color-on-mark: #151a24; /* text on the highlighter: dark in both themes */
-  --color-mark-soft: var(--mark-soft); /* a selected row: a faint highlighter wash */
+  --color-mark-soft: var(--mark-soft); /* a faint highlighter wash (the live word in lyrics) */
+  /* a selected option, row, tab or clip: neutral, so the highlighter only marks the primary action, the playhead and
+     the spoken word */
+  --color-select: var(--select);
   --color-danger: var(--danger);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
@@ -88,6 +91,8 @@
   --warn: #a87f00;
   --mark-deep: #ecc400;
   --mark-soft: #fff3b8;
+  --select: #e2e6ee;
+  --swipe: #ffffff; /* the chosen segment: white on the grey track */
 }
 
 /* "System" resolves to light or dark in the script in layout.tsx, so one selector covers both ways of getting here */
@@ -110,6 +115,8 @@
   --warn: #e3b62e;
   --mark-deep: #ffe14d;
   --mark-soft: #2e2f23; /* a faint yellow tint: stronger washes turn olive on the dark panels */
+  --select: #2f3747;
+  --swipe: #3a4356;
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-pop: 0 16px 40px -12px rgb(0 0 0 / 0.7), 0 2px 6px rgb(0 0 0 / 0.4);
 }
@@ -223,21 +230,24 @@
   }
 }
 
-/* A highlighter stroke behind the element: slanted ends like a marker swipe, drawn on ::before so focus outlines on
-   the element itself are not clipped. peer-checked:swipe, aria-selected:swipe and the like work as usual. */
+/* The chosen option of a segmented control or toggle group: a raised neutral fill (the highlighter is kept for the
+   primary action). Drawn on ::before so focus outlines on the element itself are not clipped. peer-checked:swipe,
+   aria-selected:swipe and the like work as usual. */
 @utility swipe {
   position: relative;
   isolation: isolate;
-  color: var(--color-on-mark);
+  color: var(--color-ink);
   &::before {
     content: "";
     position: absolute;
     inset: 0;
     z-index: -1;
-    background: var(--color-mark);
-    clip-path: polygon(0.4em 0, 100% 0, calc(100% - 0.4em) 100%, 0 100%);
+    border-radius: inherit;
+    background: var(--swipe);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.18), inset 0 0 0 1px var(--color-line);
   }
 }
+
 
 @media (prefers-reduced-motion: reduce) {
   *,

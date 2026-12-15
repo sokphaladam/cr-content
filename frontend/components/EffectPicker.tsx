@@ -1,7 +1,6 @@
 "use client";
 
 import { Player } from "@remotion/player";
-import { Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, fileUrl, LONG_TRANSITIONS, TRANSITIONS, type CaptionStyle, type Clip, type Effect, type HitStyle, type Lang, type Motion, type Scene, type SceneTransition, type TimelineCatalog } from "@/lib/api";
 import type { DraftScene } from "./SceneCard";
@@ -14,56 +13,32 @@ import { Spinner } from "./ui";
 
 const ENTER_LABELS: Record<string, string> = { none: "None", fade: "Fade", pop: "Pop", slide_up: "Slide up", slide_left: "Slide in", wipe: "Wipe" };
 
-/** Pick a look by seeing it: under the preview, the selected graphic's template and how it comes in and goes out,
- *  or (no graphic selected) the scene's camera move and effects. Hovering an option plays it in the small preview;
- *  clicking applies it. */
-export function EffectPicker({ edit, scene, footage, index, lang }: {
+/** The left panel's Effects tab: the selected graphic's template and how it comes in and goes out, or (no graphic
+ *  selected) the scene's camera move and effects. Hovering an option plays it in the small preview; clicking applies it. */
+export function EffectsPanel({ edit, scene, footage, index, lang }: {
   edit: FrameEdits; scene: DraftScene; footage: string | null; index: number; lang: Lang;
 }) {
   const cat = useCatalog();
-  // folded by default: open, it takes height from the preview (remembered per viewer)
-  const [open, setOpen] = useState(() => {
-    try {
-      return localStorage.getItem("effect-picker-open") === "1";
-    } catch {
-      return false;
-    }
-  });
-  const [tab, setTab] = useState<"effects" | "transitions">("effects");
-  const toggle = () => {
-    setOpen(!open);
-    try {
-      localStorage.setItem("effect-picker-open", open ? "0" : "1");
-    } catch {
-      // a private window: it just isn't remembered
-    }
-  };
   const clip = (edit.clips ?? []).find((c) => c.id === edit.selectedClip && c.track === "graphics");
-  const what = clip ? `Graphic: ${cat?.templates[clip.template]?.label ?? clip.template}` : `Scene ${index + 1}: camera and effects`;
   return (
-    <div className="flex flex-col gap-1.5">
-      <button type="button" aria-expanded={open} onClick={toggle}
-        className="flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-sm font-semibold text-ink-soft hover:bg-ink/[0.05] hover:text-ink">
-        <Sparkles className="size-3.5" />
-        {open ? "Hide effects" : `Effects · ${what}`}
-      </button>
-      {open && (
-        <div role="tablist" className="flex gap-1">
-          {(["effects", "transitions"] as const).map((t) => (
-            <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-              className={`h-7 cursor-pointer rounded-full px-3 text-sm font-semibold ${tab === t ? "bg-ink text-white" : "text-ink-soft hover:bg-ink/[0.05]"}`}>
-              {t === "effects" ? "Effects" : "Transitions"}
-            </button>
-          ))}
-        </div>
-      )}
-      {open && tab === "transitions" && (
-        <TransitionPicker scene={scene} footage={footage} first={index === 0} patch={(p) => edit.patchScene(scene.uid, () => p)} />
-      )}
-      {open && tab === "effects" && (clip && edit.patchClip
+    <div className="grid gap-2 p-3">
+      <p className="m-0 text-sm font-semibold text-ink">
+        {clip ? `Graphic: ${cat?.templates[clip.template]?.label ?? clip.template}` : `Scene ${index + 1}`}
+      </p>
+      {clip && edit.patchClip
         ? <GraphicPicker clip={clip} cat={cat} lang={lang} captions={edit.captions} patch={(p) => edit.patchClip!(clip.id, p)} />
         : <ScenePicker scene={scene} footage={footage} first={index === 0} look={edit.look ?? ""}
-            patch={(p) => edit.patchScene(scene.uid, () => p)} />)}
+            patch={(p) => edit.patchScene(scene.uid, () => p)} />}
+    </div>
+  );
+}
+
+/** The left panel's Transitions tab: how the cut into the scene looks. */
+export function TransitionsPanel({ edit, scene, footage, index }: { edit: FrameEdits; scene: DraftScene; footage: string | null; index: number }) {
+  return (
+    <div className="grid gap-2 p-3">
+      <p className="m-0 text-sm font-semibold text-ink">Cut into scene {index + 1}</p>
+      <TransitionPicker scene={scene} footage={footage} first={index === 0} patch={(p) => edit.patchScene(scene.uid, () => p)} />
     </div>
   );
 }
@@ -73,7 +48,7 @@ function Chip({ on, label, onPick, onHover }: { on: boolean; label: string; onPi
     <button type="button" aria-pressed={on} onClick={onPick} onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)}
       onFocus={() => onHover(true)} onBlur={() => onHover(false)}
       className={`h-8 shrink-0 cursor-pointer rounded-full border px-3 text-sm font-semibold transition-colors ${
-        on ? "border-cobalt bg-cobalt text-white" : "border-ink/15 bg-panel text-ink hover:border-cobalt hover:text-cobalt"}`}>
+        on ? "border-line-strong bg-select text-ink" : "border-line bg-panel text-ink-soft hover:border-line-strong hover:text-ink"}`}>
       {label}
     </button>
   );
@@ -135,7 +110,7 @@ function MiniCut({ kind, label, footage, on, onPick }: { kind: string; label: st
     <button type="button" aria-pressed={on} onClick={onPick} onPointerEnter={() => setPlaying(true)} onPointerLeave={() => setPlaying(false)}
       onFocus={() => setPlaying(true)} onBlur={() => setPlaying(false)}
       className="flex w-16 cursor-pointer flex-col items-center gap-1 text-[11px] font-semibold text-ink">
-      <span className={`relative aspect-[9/16] w-full overflow-hidden rounded-lg border-2 bg-[linear-gradient(160deg,#1e3c72,#2a5298_45%,#6a11cb)] ${on ? "border-cobalt" : "border-transparent"}`}>
+      <span className={`relative aspect-[9/16] w-full overflow-hidden rounded-lg border-2 bg-[linear-gradient(160deg,#1e3c72,#2a5298_45%,#6a11cb)] ${on ? "border-ink" : "border-transparent"}`}>
         <span className="absolute inset-0" style={cutCss(kind, p)}>
           {after && url && (isImagePath(footage!)
             // eslint-disable-next-line @next/next/no-img-element -- a local file served by the engine
@@ -143,7 +118,7 @@ function MiniCut({ kind, label, footage, on, onPick }: { kind: string; label: st
             : <video src={url} muted playsInline className="h-full w-full object-cover" style={{ opacity }} />)}
         </span>
       </span>
-      <span className={`w-full truncate text-center ${on ? "text-cobalt" : ""}`}>{label}</span>
+      <span className={`w-full truncate text-center ${on ? "text-ink" : "text-ink-soft"}`}>{label}</span>
     </button>
   );
 }

@@ -304,7 +304,7 @@ function SectionNav() {
             href={`#${s.id}`}
             aria-current={on ? "true" : undefined}
             className={`rounded-md px-3 py-1.5 font-semibold no-underline transition-colors ${
-              on ? "bg-mark-soft text-ink" : "text-ink-soft hover:bg-ink/[0.05] hover:text-ink"
+              on ? "bg-select text-ink" : "text-ink-soft hover:bg-ink/[0.05] hover:text-ink"
             }`}
           >
             {s.label}

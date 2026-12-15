@@ -12,6 +12,7 @@ import {
   Clapperboard,
   Copy,
   Dices,
+  Ellipsis,
   GalleryHorizontal,
   ImageIcon,
   Languages,
@@ -30,8 +31,9 @@ import {
   Redo2,
   ScrollText,
   Send,
-  Share2,
   SlidersHorizontal,
+  Sparkles,
+  Blend,
   Trash2,
   Undo2,
   Wand2,
@@ -49,7 +51,8 @@ import { PictureReview } from "./PictureReview";
 import { ShortsPreviewCheck } from "./PreviewInspector";
 import { applyFix } from "@/lib/qualityFix";
 import { MusicFinder } from "./MusicFinder";
-import { CaptionPanel, type ItemRef } from "./LivePreview";
+import { CaptionPanel, type FrameEdits, type ItemRef } from "./LivePreview";
+import { EffectsPanel, TransitionsPanel } from "./EffectPicker";
 import { SceneCard, type DraftScene } from "./SceneCard";
 import { Timeline } from "./Timeline";
 import { DirectorPlanPanel, goToShot } from "./DirectorPlanPanel";
@@ -388,7 +391,7 @@ export function Storyboard({
   history: { canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void };
   onMusicAdded: () => void; // a track was added to the music library: reload the list
   stage: ReactNode; // the player in the middle of the editor
-  exportPanel: ReactNode | null; // the rendered video's cover, post text and publishing (null until there is one)
+  exportPanel: ((postFields: ReactNode) => ReactNode) | null; // the rendered video's cover, post text and publishing, with the draft's post fields placed among them (null until there is one)
   exportKey: string | null; // which rendered video exportPanel is about: a new one opens the Export tab
 }) {
   const toast = useToast();
@@ -399,7 +402,6 @@ export function Storyboard({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [translating, setTranslating] = useState(false);
   const [leftTab, setLeftTab] = useState<LeftTab>("scenes");
-  const [rightTab, setRightTab] = useState<RightTab>("scene");
   const [planStamp, setPlanStamp] = useState(""); // the Director Plan's story, so the pre-render check follows it
   const [channel, setChannel] = useState(""); // the project's channel profile ("" = General or no plan)
   const [profiles, setProfiles] = useState<ChannelProfile[]>([]); // for the voice picker's ★ recommended marks
@@ -410,7 +412,7 @@ export function Storyboard({
     if (!draft.id) return;
     api.plan("draft", draft.id).then((p) => setChannel(p.project.channel_profile_id ?? ""), () => setChannel(""));
   }, [draft.id]);
-  const [narrowTab, setNarrowTab] = useState<LeftTab | RightTab>("scene");
+  const [narrowTab, setNarrowTab] = useState<LeftTab | "scene">("scene");
   const wide = useMinWidth(1024);
   // a draft whose scenes have no footage yet: once its plan's footage search is done, put the footage in the video by
   // itself (the Director panel does this too, but only while its tab is open). An ordinary edit: it can be undone.
@@ -449,15 +451,15 @@ export function Storyboard({
     };
   }, [draft.id, setDraft]);
   // the side panels can be dragged wider or narrower; the widths are remembered
-  const leftPane = usePaneWidth("editor-project", 300, 240, 560);
-  const rightPane = usePaneWidth("editor-inspector", 380, 300, 560);
+  const leftPane = usePaneWidth("editor-project", 400, 320, 640);
+  const rightPane = usePaneWidth("editor-inspector", 360, 320, 520);
   // a video just rendered (or opened): show its Export panel
   const [seenExport, setSeenExport] = useState(exportKey);
   if (exportKey !== seenExport) {
     setSeenExport(exportKey);
     if (exportKey) {
-      setRightTab("export");
-      setNarrowTab("export");
+      setLeftTab("post");
+      setNarrowTab("post");
     }
   }
   const [findingMusic, setFindingMusic] = useState(false);
@@ -520,7 +522,6 @@ export function Storyboard({
   const patchClip = (id: string, patch: Partial<Clip>) =>
     setDraft((d) => ({ ...d, clips: d.clips.map((c) => (c.id === id ? touched({ ...c, ...patch }) : c)) }));
   function showInspector() {
-    setRightTab("scene");
     if (!wide) setNarrowTab("scene");
     if (rightPane.collapsed) rightPane.setCollapsed(false); // a selection is never hidden behind a folded panel
   }
@@ -917,7 +918,7 @@ export function Storyboard({
   );
 
   const postPanel = (
-    <div className="grid gap-4 p-3">
+    <div className="grid gap-4 p-3.5">
       <Field label="Caption" htmlFor="caption">
         <textarea id="caption" lang={draft.lang} rows={3} className="field-input resize-y" value={draft.caption} onChange={(e) => setDraft((d) => ({ ...d, caption: e.target.value }))} />
       </Field>
@@ -938,7 +939,22 @@ export function Storyboard({
   );
 
   const keptScenes = draft.scenes.filter((s) => s.narration.trim() || s.seconds); // the scenes toScript() renders
-  const panels: Record<LeftTab | RightTab, ReactNode> = {
+  // the Effects and Transitions tabs edit the scene being edited (or the selected graphic), like the preview does
+  const fxEdit: FrameEdits = {
+    captions: draft.captions,
+    setCaptions: (patch) => setDraft((d) => ({ ...d, captions: { ...d.captions, ...patch } })),
+    look: draft.look,
+    patchScene: (uid, patch) => setDraft((d) => ({ ...d, scenes: d.scenes.map((s) => (s.uid === uid ? { ...s, ...patch(s) } : s)) })),
+    clips: draft.clips,
+    tracks: draft.tracks,
+    selectedClip: activeClip,
+    patchClip,
+  };
+  const fxFootage = activeScene ? timeline.segments.find((g) => g.scene.uid === activeScene.uid)?.footage ?? (activeScene.media || null) : null;
+  const pickScene = <p className="m-0 p-4 text-base text-ink-soft">Select a scene on the timeline or in Scenes first.</p>;
+  const panels: Record<LeftTab | "scene", ReactNode> = {
+    effects: activeScene ? <EffectsPanel edit={fxEdit} scene={activeScene} footage={fxFootage} index={activeIndex} lang={draft.lang} /> : pickScene,
+    transitions: activeScene ? <TransitionsPanel edit={fxEdit} scene={activeScene} footage={fxFootage} index={activeIndex} /> : pickScene,
     research: draft.id ? <ResearchPanel key={draft.id} kind="draft" refId={draft.id} /> : null,
     media: (
       <>
@@ -1005,7 +1021,8 @@ export function Storyboard({
     ),
     visuals: visualsPanel,
     audio: audioPanel,
-    post: postPanel,
+    // finishing: the post text, then (once rendered) the video's cover and publishing
+    post: exportPanel ? exportPanel(postPanel) : postPanel,
     scene: clip ? (
       <ClipInspector
         key={clip.id}
@@ -1091,7 +1108,7 @@ export function Storyboard({
               };
             }
             if (c.category === "captions" && c.scene === undefined)
-              return { label: "open Captions", go: () => { setRightTab("captions"); if (!wide) setNarrowTab("captions"); } };
+              return { label: "open Captions", go: () => { setLeftTab("captions"); if (!wide) setNarrowTab("captions"); } };
             // hook / opening findings carry no scene: the hook is scene 1
             const i = c.scene ?? (/^(story\.hook|history\.hook|pacing\.opening|ai\.story\.hook)/.test(c.id) ? 0 : undefined);
             const scene = i !== undefined ? keptScenes[i] : undefined;
@@ -1106,18 +1123,11 @@ export function Storyboard({
         />
       </div>
     ),
-    export: exportPanel ? (
-      <div className="p-3">{exportPanel}</div>
-    ) : (
-      <p className="m-0 p-4 text-base text-ink-soft">Render the video to pick its cover, write the post text and publish it from here.</p>
-    ),
   };
 
-  const rightTabs = exportPanel ? RIGHT_TABS : RIGHT_TABS.filter((t) => t.value !== "export");
-  const inspectorTab = rightTabs.some((t) => t.value === rightTab) ? rightTab : "scene";
   // Research is part of the history workflow only (spec 5.1: no one else is pushed into research-first)
   const leftTabs = channel === "hidden_history_files" ? LEFT_TABS : LEFT_TABS.filter((t) => t.value !== "research");
-  const narrowTabs = [RIGHT_TABS[0], ...leftTabs, ...rightTabs.slice(1)];
+  const narrowTabs = [INSPECTOR_TAB, ...leftTabs];
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -1158,13 +1168,9 @@ export function Storyboard({
             <span lang={other}>{otherLabel}</span>
           </Button>
           {draft.id && (
-            <Button
-              size="sm"
-              variant={confirmDelete ? "danger" : "ghost"}
-              aria-label={confirmDelete ? "Confirm delete draft" : "Delete draft"}
-              title="Delete draft"
-              icon={<Trash2 className="size-3.5" />}
-              onClick={() => {
+            <DraftMenu
+              confirmDelete={confirmDelete}
+              onDelete={() => {
                 if (!confirmDelete) {
                   setConfirmDelete(true);
                   setTimeout(() => setConfirmDelete(false), 3000);
@@ -1173,9 +1179,7 @@ export function Storyboard({
                 preview.stop();
                 onDeleteDraft();
               }}
-            >
-              {confirmDelete && "Confirm delete"}
-            </Button>
+            />
           )}
           <Button size="sm" variant="primary" onClick={render} loading={rendering} icon={<Clapperboard className="size-3.5" />}>
             {rendering ? "Rendering…" : "Render"}
@@ -1206,12 +1210,15 @@ export function Storyboard({
           {leftPane.collapsed ? (
             <PanelRail side="left" label="Project" items={leftTabs} onOpen={(t) => { setLeftTab(t); leftPane.setCollapsed(false); }} />
           ) : (
-            <aside aria-label="Project" className="relative flex min-h-0 shrink-0 flex-col border-r border-line bg-paper" style={{ width: leftPane.width }}>
-              <PanelTabs label="Project" value={leftTabs.some((t) => t.value === leftTab) ? leftTab : "scenes"} onChange={setLeftTab} items={leftTabs} />
-              <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto">
-                {panels[leftTabs.some((t) => t.value === leftTab) ? leftTab : "scenes"]}
+            <aside aria-label="Project" className="relative flex min-h-0 shrink-0 border-r border-line bg-paper" style={{ width: leftPane.width }}>
+              <PanelNav label="Project" value={leftTabs.some((t) => t.value === leftTab) ? leftTab : "scenes"} onChange={setLeftTab} items={leftTabs} />
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                <PanelHeader title={leftTabs.find((t) => t.value === leftTab)?.label ?? "Scenes"} />
+                <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto">
+                  {panels[leftTabs.some((t) => t.value === leftTab) ? leftTab : "scenes"]}
+                </div>
               </div>
-              <ResizeHandle edge="right" label="Resize project panel" width={leftPane.width} min={240} max={560} onResize={leftPane.setWidth} onReset={leftPane.reset} />
+              <ResizeHandle edge="right" label="Resize project panel" width={leftPane.width} min={320} max={640} onResize={leftPane.setWidth} onReset={leftPane.reset} />
             </aside>
           )}
 
@@ -1231,14 +1238,14 @@ export function Storyboard({
 
           {/* Inspector: the selected scene, the caption look, the finished video */}
           {rightPane.collapsed ? (
-            <PanelRail side="right" label="Inspector" items={rightTabs} onOpen={(t) => { setRightTab(t); rightPane.setCollapsed(false); }} />
+            <PanelRail side="right" label="Inspector" items={[INSPECTOR_TAB]} onOpen={() => rightPane.setCollapsed(false)} />
           ) : (
             <aside aria-label="Inspector" className="relative flex min-h-0 shrink-0 flex-col border-l border-line bg-paper" style={{ width: rightPane.width }}>
-              <PanelTabs label="Inspector" value={inspectorTab} onChange={setRightTab} items={rightTabs} />
-              <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto">
-                {panels[inspectorTab]}
+              <PanelHeader title={clip ? "Clip" : activeScene ? `Scene ${activeIndex + 1}` : "Inspector"} />
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {panels.scene ?? <p className="m-0 p-4 text-base text-ink-soft">Select a scene or a clip to edit it here.</p>}
               </div>
-              <ResizeHandle edge="left" label="Resize inspector" width={rightPane.width} min={300} max={560} onResize={rightPane.setWidth} onReset={rightPane.reset} />
+              <ResizeHandle edge="left" label="Resize inspector" width={rightPane.width} min={320} max={520} onResize={rightPane.setWidth} onReset={rightPane.reset} />
             </aside>
           )}
         </div>
@@ -1259,26 +1266,98 @@ export function Storyboard({
   );
 }
 
-type LeftTab = "scenes" | "media" | "script" | "research" | "director" | "visuals" | "audio" | "post";
-type RightTab = "scene" | "captions" | "check" | "export";
+type LeftTab = "scenes" | "script" | "media" | "captions" | "effects" | "transitions" | "visuals" | "audio" | "director" | "research" | "check" | "post";
 
-// in workflow order: write and check the script, plan shots, edit scenes and media, then style, sound and publish
-const LEFT_TABS: { value: LeftTab; label: string; icon: ReactNode }[] = [
-  { value: "script", label: "Script", icon: <ScrollText className="size-4" /> },
-  { value: "research", label: "Research", icon: <BookOpenCheck className="size-4" /> },
-  { value: "director", label: "Director", icon: <Clapperboard className="size-4" /> },
-  { value: "scenes", label: "Scenes", icon: <ListVideo className="size-4" /> },
-  { value: "media", label: "Media", icon: <Film className="size-4" /> },
-  { value: "visuals", label: "Visuals", icon: <Palette className="size-4" /> },
-  { value: "audio", label: "Audio", icon: <AudioLines className="size-4" /> },
-  { value: "post", label: "Post", icon: <Send className="size-4" /> },
+// in workflow order, in groups: build the story, then style it, the AI helpers, then finish and publish
+const LEFT_TABS: { value: LeftTab; label: string; icon: ReactNode; group: number }[] = [
+  { value: "scenes", label: "Scenes", icon: <ListVideo className="size-[18px]" />, group: 0 },
+  { value: "script", label: "Script", icon: <ScrollText className="size-[18px]" />, group: 0 },
+  { value: "media", label: "Media", icon: <Film className="size-[18px]" />, group: 0 },
+  { value: "captions", label: "Captions", icon: <Captions className="size-[18px]" />, group: 1 },
+  { value: "effects", label: "Effects", icon: <Sparkles className="size-[18px]" />, group: 1 },
+  { value: "transitions", label: "Transitions", icon: <Blend className="size-[18px]" />, group: 1 },
+  { value: "visuals", label: "Style", icon: <Palette className="size-[18px]" />, group: 1 },
+  { value: "audio", label: "Audio", icon: <AudioLines className="size-[18px]" />, group: 1 },
+  { value: "director", label: "Director", icon: <Clapperboard className="size-[18px]" />, group: 2 },
+  { value: "research", label: "Research", icon: <BookOpenCheck className="size-[18px]" />, group: 2 },
+  { value: "check", label: "Check", icon: <ClipboardCheck className="size-[18px]" />, group: 3 },
+  { value: "post", label: "Publish", icon: <Send className="size-[18px]" />, group: 3 },
 ];
-const RIGHT_TABS: { value: RightTab; label: string; icon: ReactNode }[] = [
-  { value: "scene", label: "Scene", icon: <SlidersHorizontal className="size-4" /> },
-  { value: "captions", label: "Captions", icon: <Captions className="size-4" /> },
-  { value: "check", label: "Pre-render check", icon: <ClipboardCheck className="size-4" /> },
-  { value: "export", label: "Export", icon: <Share2 className="size-4" /> },
-];
+const INSPECTOR_TAB = { value: "scene" as const, label: "Inspector", icon: <SlidersHorizontal className="size-4" /> };
+
+/** A panel's title bar: the same height and type in every panel. */
+function PanelHeader({ title }: { title: string }) {
+  return (
+    <div className="flex h-10 shrink-0 items-center border-b border-line px-3">
+      <h2 className="m-0 truncate text-sm font-semibold text-ink">{title}</h2>
+    </div>
+  );
+}
+
+/** The project panel's tabs as a vertical rail of icons with short labels (like a video editor's asset rail), in
+ *  groups. Arrow keys move between them. */
+function PanelNav<T extends string>({ value, onChange, items, label }: {
+  value: T; onChange: (v: T) => void; items: { value: T; label: string; icon: ReactNode; group?: number }[]; label: string;
+}) {
+  return (
+    <div role="tablist" aria-label={label} aria-orientation="vertical"
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        e.preventDefault();
+        const k = items.findIndex((it) => it.value === value);
+        const next = items[(k + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length];
+        onChange(next.value);
+        (e.currentTarget.querySelector(`[data-tab="${next.value}"]`) as HTMLElement | null)?.focus();
+      }}
+      className="flex w-[76px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line bg-panel px-1 py-1.5">
+      {items.map((it, k) => {
+        const active = it.value === value;
+        return (
+          <div key={it.value} className="contents">
+            {k > 0 && it.group !== items[k - 1].group && <span aria-hidden className="mx-2 my-1.5 h-px shrink-0 bg-line" />}
+            <button type="button" role="tab" data-tab={it.value} aria-selected={active} tabIndex={active ? 0 : -1} onClick={() => onChange(it.value)}
+              className={`flex shrink-0 cursor-pointer flex-col items-center gap-0.5 rounded-lg border-0 px-0.5 py-1 text-2xs font-semibold transition-colors ${
+                active ? "bg-ink/[0.09] text-ink" : "bg-transparent text-ink-soft hover:bg-ink/[0.05] hover:text-ink"}`}>
+              {it.icon}
+              <span className="max-w-full truncate">{it.label}</span>
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The draft's rarely used actions, out of the way of Render: delete (click twice). */
+function DraftMenu({ confirmDelete, onDelete }: { confirmDelete: boolean; onDelete: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div
+      className="relative"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false);
+      }}
+      onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+    >
+      <IconButton label="More actions" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Ellipsis className="size-4" />
+      </IconButton>
+      {open && (
+        <div role="menu" aria-label="Draft actions" className="absolute top-full right-0 z-50 mt-1 grid w-[200px] gap-0.5 popover rounded-lg p-1">
+          <button
+            type="button"
+            role="menuitem"
+            autoFocus
+            onClick={onDelete}
+            className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2.5 text-left text-base text-danger hover:bg-danger/[0.07] focus-visible:bg-danger/[0.07] ${confirmDelete ? "bg-danger/[0.07] font-semibold" : ""}`}
+          >
+            <Trash2 className="size-3.5" /> {confirmDelete ? "Click again to delete" : "Delete draft"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Compact icon tabs along the top of an editor panel. */
 function PanelTabs<T extends string>({
@@ -1305,7 +1384,7 @@ function PanelTabs<T extends string>({
             onClick={() => onChange(it.value)}
             title={it.label}
             className={`-mb-px flex min-w-[40px] flex-1 cursor-pointer flex-col items-center gap-0.5 border-b-2 bg-transparent px-1 pt-2 pb-1.5 text-2xs font-semibold transition-colors ${
-              active ? "border-mark text-ink" : "border-transparent text-ink-soft hover:text-ink"
+              active ? "border-ink text-ink" : "border-transparent text-ink-soft hover:text-ink"
             }`}
           >
             {it.icon}
@@ -1412,7 +1491,7 @@ function SceneBin({
                 onClick={() => onActive(s.uid)}
                 aria-current={active ? "true" : undefined}
                 className={`flex w-full cursor-pointer items-start gap-2.5 rounded-lg border p-1.5 text-left transition-colors ${
-                  active ? "border-mark-deep bg-mark-soft" : "border-transparent bg-transparent hover:bg-ink/[0.04]"
+                  active ? "border-line-strong bg-select" : "border-transparent bg-transparent hover:bg-ink/[0.04]"
                 }`}
               >
                 <span className="relative aspect-[9/16] w-10 shrink-0 overflow-hidden rounded bg-media">
@@ -1534,7 +1613,7 @@ function MediaBin({
                     aria-pressed={on}
                     onClick={() => (u.item ? onSelectItem(u.item) : onActive(u.uid))}
                     className={`cursor-pointer rounded border px-1.5 py-0.5 text-2xs font-semibold ${
-                      on ? "border-mark-deep bg-mark-soft text-ink" : "border-line bg-transparent text-ink-soft hover:text-ink"
+                      on ? "border-line-strong bg-select text-ink" : "border-line bg-transparent text-ink-soft hover:text-ink"
                     }`}
                   >
                     {u.label}

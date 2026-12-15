@@ -2,7 +2,7 @@
 
 import { ArrowDown, ArrowUp, Clapperboard, Film, ImageIcon, Palette, Pause, Play, Search, Sparkles, Trash2, Type, Upload, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { api, fileUrl, LONG_TRANSITIONS, TRANSITIONS, type ArtStatus, type ArtStyle, type ArtSubject, type BRoll, type Lang, type Scene, type StockResult, type TextOverlay } from "@/lib/api";
+import { api, fileUrl, type ArtStatus, type ArtStyle, type ArtSubject, type BRoll, type Lang, type Scene, type StockResult, type TextOverlay } from "@/lib/api";
 import { isImagePath } from "@/lib/format";
 import { ScenePicture } from "./ArtControls";
 import { Button, Chip, DropZone, IconButton, Segmented, Spinner } from "./ui";
@@ -390,7 +390,7 @@ export function SceneCard({
       onFocusCapture={onActivate}
       onPointerDown={onActivate}
       className={`@container group grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-3 rounded-xl border bg-panel p-3 transition-shadow ${
-        active ? "border-mark-deep ring-3 ring-mark/30" : "border-line hover:border-line-strong"
+        active ? "border-line-strong ring-2 ring-ink/10" : "border-line hover:border-line-strong"
       }`}
     >
       <DropZone
@@ -473,19 +473,6 @@ export function SceneCard({
           {scene.calm === "auto" && scene.calm_note && <span className="basis-full text-xs text-ink-soft">Edit Director: {scene.calm_note}</span>}
         </label>
 
-        {index > 0 && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <span className="field-label" title="How the cut from the scene before into this one looks">Cut in</span>
-            <Segmented
-              name={`${layoutName}-cut`}
-              size="sm"
-              value={scene.transition || "cut"}
-              // a long video's scene (it carries its job scene number) cuts the way the long render can
-              onChange={(v) => onChange({ transition: v === "cut" && scene.source_n === undefined ? "" : v })}
-              options={scene.source_n !== undefined ? LONG_TRANSITIONS : TRANSITIONS.map(({ value, label }) => ({ value, label }))}
-            />
-          </div>
-        )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <span className="field-label">Layout</span>
           <Segmented

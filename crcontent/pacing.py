@@ -60,24 +60,42 @@ _FILLER = {"the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "at", "
            "just", "very", "than", "then", "when", "what", "why", "how", "if", "not", "no", "do", "does", "did"}
 
 
+# Khmer words too common to colour (pronouns, "is", "and", "of", negation, direction and time particles)
+_KM_FILLER = {"វា", "នេះ", "នោះ", "គឺ", "ជា", "គឺជា", "និង", "ដែល", "មាន", "ទេ", "មិន", "ដោយ", "ឲ្យ", "អោយ", "ក្នុង",
+              "របស់", "នៅ", "ពី", "ទៅ", "មក", "ហើយ", "តែ", "ក៏", "បាន", "ជាមួយ", "ទាំង", "ទាំងនោះ", "ទាំងនេះ", "ណាស់",
+              "ផង", "ដែរ", "យ៉ាង", "ពេល", "គេ", "យើង", "ខ្ញុំ", "អ្នក", "ពួក", "ពួកវា", "ឬ", "ប៉ុន្តែ", "ព្រោះ", "បើ",
+              "នឹង", "កំពុង", "ត្រូវ", "ចំពោះ", "ដល់", "ទៀត", "ច្រើន", "មួយ", "ស៊ី", "សម្រាប់", "ដើម្បី",
+              "ពីព្រោះ", "រួច", "ទើប", "ឡើង", "ចេញ", "ចូល", "ជិត", "ក្រោម", "លើ", "គ្រប់", "ខ្លួន", "សត្វ", "ការ", "ដែលមាន"}
+
+
+def _is_khmer(text: str) -> bool:
+    return any("\u1780" <= c <= "\u17ff" for c in text)
+
+
 def auto_keywords(narration: str, subject: str = "", marked: list[str] = ()) -> list[str]:
     """Words of the narration worth the captions' keyword colour, best first, at most MAX_KEYWORDS: numbers (with a
     unit after them), the script's hit words, punchy words, names (a capital mid-sentence), then the scene's subject
     (words of its English `subject`, the visual query, that are spoken). Lowercase, as Scene.keywords stores them."""
-    raw = narration.split()  # space-separated like the captions' words (Khmer phrases too)
+    raw = narration.split()  # space-separated like the captions' words
+    khmer = _is_khmer(narration)
+    if khmer:  # Khmer captions show words (tts.split_khmer), not the space-separated phrases
+        from .tts import khmer_words
+
+        raw = [t for phrase in raw for t in khmer_words(phrase)]
     words = [_edge(w) for w in raw]
     subj = {_edge(w).lower() for w in subject.split()} - _FILLER
     hits = {_edge(w).lower() for w in marked}
     picks: list[tuple[int, int, str]] = []  # (rank, position, word)
     for k, w in enumerate(words):
         low = w.lower()
-        if not w or low in _FILLER or len(w) < 2 and not w.isdigit():
+        if not w or low in _FILLER or w in _KM_FILLER or len(w) < 2 and not w.isdigit():
             continue
         sentence_start = k == 0 or raw[k - 1].rstrip("\"'”’)").endswith((".", "!", "?", "…", ":"))
         if any(c.isdigit() for c in w):
             picks.append((0, k, low))
             nxt = words[k + 1] if k + 1 < len(words) else ""
-            if any(c.isalpha() for c in nxt) and not any(c.isdigit() for c in nxt) and nxt.lower() not in _FILLER:
+            if (any(c.isalpha() for c in nxt) and not any(c.isdigit() for c in nxt) and nxt.lower() not in _FILLER
+                    and nxt not in _KM_FILLER):
                 picks.append((0, k + 1, nxt.lower()))  # "400 YEARS"
         elif low in hits:
             picks.append((1, k, low))
@@ -87,6 +105,15 @@ def auto_keywords(narration: str, subject: str = "", marked: list[str] = ()) -> 
             picks.append((3, k, low))
         elif low in subj:
             picks.append((4, k, low))
+    if khmer and not picks:
+        # Khmer has no capitals and the subject is in English: the word the scene keeps coming back to (ជើង, legs),
+        # else its longest content word (នេះគឺជាកន្ដ្រាំង -> កន្ដ្រាំង); one only, so it stays an accent
+        content = [(k, w) for k, w in enumerate(words) if len(w) >= 4 and w not in _KM_FILLER
+                   and not any(c.isdigit() for c in w)]
+        if content:
+            seen = [w for _, w in content]
+            k, w = max(content, key=lambda kw: (seen.count(kw[1]), len(kw[1]), -kw[0]))
+            picks.append((5, k, w.lower()))
     out = []
     for _, _, w in sorted(picks):
         if w not in out:

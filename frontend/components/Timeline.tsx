@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftToLine, ChevronDown, Maximize2, ChevronUp, Copy, Eye, EyeOff, Keyboard, Lock, LockOpen, Pause, Play, Plus, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowLeftToLine, ChevronDown, Maximize2, ChevronUp, Copy, Eye, EyeOff, Keyboard, Lock, LockOpen, Plus, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { api, fileUrl, TRANSITIONS, type Clip, type TrackName, type TrackState } from "@/lib/api";
 import { captionBlocks, duplicateIn, makeClip, moveTo, nudge, pasteAt, replace, rippleDelete, snap, SNAP_PX, snapTargets, splitAt, trackOf, trimEnd, trimStart } from "@/lib/clips";
@@ -11,7 +11,6 @@ import { cutBefore, usePlayhead, type DraftTimeline, type Segment } from "@/lib/
 import type { ItemRef } from "./LivePreview";
 import type { DraftScene } from "./SceneCard";
 import type { Draft } from "./Storyboard";
-import { clock } from "./Transcript";
 import { Button, IconButton } from "./ui";
 
 type Strip = { duration: number; frames: number; sprite: string };
@@ -155,7 +154,7 @@ export function Timeline({
   const [pps, setPps] = useState(40); // pixels per second
   const [drag, setDrag] = useState<Drag | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const { segments, total, playing } = timeline;
+  const { segments, total } = timeline;
   const shown = segments.filter((s) => s.length > 0);
 
   const activate = timeline.activate;
@@ -524,12 +523,6 @@ export function Timeline({
         </Button>
         {open && (
           <>
-            <IconButton label={playing ? "Pause" : "Play"} onClick={timeline.toggle}>
-              {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
-            </IconButton>
-            <span className="font-mono text-sm text-ink-soft tabular-nums">
-              <AtPlayhead timeline={timeline}>{(t) => clock(t.now)}</AtPlayhead> / {clock(total)}
-            </span>
             {drag?.kind === "slip" && (
               <span className="text-sm text-ink-soft">
                 Footage starts {(draft.scenes.find((s) => s.uid === drag.uid)?.media_start ?? 0).toFixed(1)}s into the clip
@@ -662,7 +655,7 @@ export function Timeline({
                       onKeyDown={(e) => e.key === "Enter" && onActive(s.uid)}
                       onPointerDown={(e) => begin(e, { kind: "scene", uid: s.uid, x: e.clientX, over: seg.index })}
                       className={`absolute top-0 h-full cursor-grab overflow-hidden rounded-md border-2 bg-[#222b3b] ${
-                        s.uid === activeUid ? "border-mark" : "border-panel"
+                        s.uid === activeUid ? "border-ink" : "border-panel"
                       } ${dragged ? "opacity-60" : ""}`}
                       style={{
                         left: seg.start * pps,

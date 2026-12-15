@@ -240,7 +240,7 @@ export function AnimatedCover<T>({ state, src, calls, onSaved, videoPrompt, disa
               const on = moving.includes(k);
               return (
                 <button key={k} type="button" aria-pressed={on} disabled={off}
-                  className={`h-8 rounded-full border px-3 text-sm transition-colors ${on ? "border-mark-deep bg-mark-soft font-semibold text-ink" : "border-line text-ink-soft hover:text-ink"}`}
+                  className={`h-8 rounded-full border px-3 text-sm transition-colors ${on ? "border-line-strong bg-select font-semibold text-ink" : "border-line text-ink-soft hover:text-ink"}`}
                   onClick={() => setEffects(on ? moving.filter((e) => e !== k) : [...moving, k])}>{label}</button>
               );
             })}

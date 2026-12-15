@@ -9,3 +9,4 @@ resvg_py>=0.5     # renders the SVG art Gemini draws (backgrounds, designed cove
 fonttools>=4.50   # draws colour emoji in captions (emoji.py)
 openpyxl>=3.1
 yt-dlp>=2025.1    # downloads campaign reference videos (YouTube, Drive files...)
+khmer-nltk>=1.6     # splits Khmer phrases into words for captions (tts.split_khmer)

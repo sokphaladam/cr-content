@@ -299,12 +299,12 @@ export function Tabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(it.value)}
             className={`-mb-px flex cursor-pointer items-center gap-1.5 border-b-2 bg-transparent px-0.5 pt-1 pb-2.5 text-md font-semibold transition-colors ${
-              active ? "border-mark text-ink" : "border-transparent text-ink-soft hover:text-ink"
+              active ? "border-ink text-ink" : "border-transparent text-ink-soft hover:text-ink"
             }`}
           >
             {it.label}
             {it.count !== undefined && (
-              <span className={`rounded-full px-1.5 py-px text-xs leading-4 ${active ? "bg-mark text-on-mark" : "bg-ink/[0.07] text-ink-soft"}`}>
+              <span className={`rounded-full px-1.5 py-px text-xs leading-4 ${active ? "bg-ink text-on-ink" : "bg-ink/[0.07] text-ink-soft"}`}>
                 {it.count}
               </span>
             )}
