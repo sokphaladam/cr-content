@@ -126,7 +126,7 @@ def subject_photo(script, name: str):
 
 
 def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", end_card: bool = True,
-            wide: bool = False) -> dict:
+            wide: bool = False, status=lambda text, frac=None: None) -> dict:
     """{beats: [{scene, phase, role, tension, source, gets, skipped}], decisions (EditPlan's shape), gaps, notes}.
     wide: a long (16:9) video: no hook page, rips or end card (it has its own intro, chapter cards and outro), and
     nothing over a chapter's title card."""
@@ -148,6 +148,7 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
     drawing = ""
     if hist:  # one line drawing of the topic for the hook page and the end card (local generator, free)
         from . import drawings
+        status("Drawing the topic's line drawing (local generator)…")
         drawing = drawings.make(subject_full or place_name or script.title, subject_photo(script, name))
     mine = [c for c in script.clips if c.track == "graphics" and c.origin != "pack"]
     taken = [(c.start, c.start + c.duration, c.template) for c in mine]
@@ -172,6 +173,7 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
             decisions.append(d)
 
     for i, sc in enumerate(script.scenes):
+        status(f"Picking scene {i + 1} of {n}'s graphic", i / n)
         L, s0, b = lengths[i], starts[i], bs[i]
         row = {"scene": i, "phase": b["phase"], "role": b["role"], "tension": b["tension"], "source": b["source"],
                "gets": "", "skipped": ""}

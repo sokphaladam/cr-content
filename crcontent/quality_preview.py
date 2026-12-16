@@ -470,18 +470,19 @@ def evidence_checks(checks: list, script: VideoScript, plan, starts: list[float]
     if found and not notes:
         listed = "\n".join(f"Scene {i + 1}: “{c[:90]}”" for i, c in found[:CLAIMS_LISTED])
         more = len(found) - CLAIMS_LISTED
-        _scene(_check(checks, "evidence.claims", "storytelling", "warning",
+        _scene(_fix(_check(checks, "evidence.claims", "storytelling", "warning",
                       f"{len(found)} factual claim{'s' if len(found) != 1 else ''} with no fact-check notes",
                       listed + (f"\n…and {more} more." if more > 0 else ""), "low",
                       "Check each against a reliable source, then write one note per claim in Post → Fact check → "
                       "Notes, with its number and source (\"Octopus: three hearts (Smithsonian)\"). Each claim a note "
-                      "covers drops off this list."), found[0][0])
+                      "covers drops off this list."), "Auto fact-check (Gemini + Google Search)", factcheck=True), found[0][0])
     elif found:
         loose = [(i, c) for i, c in found if not evidence.covered(c, notes)]
         for i, c in loose:
-            _scene(_check(checks, f"evidence.claim.{i}.{evidence.sentences(scenes[i].narration).index(c)}", "storytelling",
+            _scene(_fix(_check(checks, f"evidence.claim.{i}.{evidence.sentences(scenes[i].narration).index(c)}", "storytelling",
                           "warning", f"Scene {i + 1}: no fact-check note backs this claim", f"“{c[:140]}”", "low",
-                          "Check it against a source and add a note in Post → Fact check → Notes, or soften the wording.", *span(i)), i)
+                          "Check it against a source and add a note in Post → Fact check → Notes, or soften the wording.", *span(i)),
+                               "Auto fact-check (Gemini + Google Search)", factcheck=True), i)
         if not loose:
             _check(checks, "evidence.claims", "storytelling", "pass", "Every factual claim has a fact-check note",
                    f"{len(found)} claim(s) matched to your notes by their numbers and key words.")

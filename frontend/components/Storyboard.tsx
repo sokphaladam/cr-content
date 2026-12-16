@@ -410,8 +410,8 @@ export function Storyboard({
   }, []);
   useEffect(() => {
     if (!draft.id) return;
-    api.plan("draft", draft.id).then((p) => setChannel(p.project.channel_profile_id ?? ""), () => setChannel(""));
-  }, [draft.id]);
+    api.plan(long ? "long" : "draft", draft.id).then((p) => setChannel(p.project.channel_profile_id ?? ""), () => setChannel(""));
+  }, [draft.id, long]);
   const [narrowTab, setNarrowTab] = useState<LeftTab | "scene">("scene");
   const wide = useMinWidth(1024);
   // a draft whose scenes have no footage yet: once its plan's footage search is done, put the footage in the video by
@@ -955,7 +955,7 @@ export function Storyboard({
   const panels: Record<LeftTab | "scene", ReactNode> = {
     effects: activeScene ? <EffectsPanel edit={fxEdit} scene={activeScene} footage={fxFootage} index={activeIndex} lang={draft.lang} /> : pickScene,
     transitions: activeScene ? <TransitionsPanel edit={fxEdit} scene={activeScene} footage={fxFootage} index={activeIndex} /> : pickScene,
-    research: draft.id ? <ResearchPanel key={draft.id} kind="draft" refId={draft.id} /> : null,
+    research: draft.id ? <ResearchPanel key={draft.id} kind={long ? "long" : "draft"} refId={draft.id} /> : null,
     media: (
       <>
         <MediaBin scenes={draft.scenes} activeUid={activeUid} activeItem={activeItem} onActive={activate} onSelectItem={selectItem} />
@@ -1078,7 +1078,7 @@ export function Storyboard({
     ),
     check: (
       <div className="p-3">
-        {channel === "hidden_history_files" && draft.id && <HistoryGatePanel draftId={draft.id} refreshKey={planStamp} />}
+        {channel === "hidden_history_files" && draft.id && <HistoryGatePanel draftId={draft.id} kind={long ? "long" : "draft"} refreshKey={planStamp} />}
         <ShortsPreviewCheck
           script={toScript(draft)}
           draftId={draft.id ?? undefined}
@@ -1094,6 +1094,7 @@ export function Storyboard({
             if (c.start !== undefined) timeline.seekTime(c.start);
           }}
           onApply={(c) => setDraft((d) => applyFix(d, c, keptScenes))}
+          onFacts={(notes) => setDraft((d) => ({ ...d, facts: [...d.facts.filter((f) => f.trim()), ...notes] }))}
           fixIn={(c) => {
             if (c.shot) {
               const shot = c.shot;

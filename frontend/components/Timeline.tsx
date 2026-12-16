@@ -612,7 +612,7 @@ export function Timeline({
           }}
         >
           {!shown.length ? (
-            <p className="m-0 px-3 py-6 text-base text-ink-soft">{timeline.loading ? "Making the voiceover…" : "Write a voiceover to see the timeline."}</p>
+            <p className="m-0 px-3 py-6 text-base text-ink-soft">{timeline.loading ? timeline.voiceStatus || "Making the voiceover…" : "Write a voiceover to see the timeline."}</p>
           ) : (
             <div
               className="relative"

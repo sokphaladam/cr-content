@@ -743,7 +743,7 @@ export type Aspect = "16:9" | "9:16";
 
 export interface Job {
   id: string;
-  kind?: "song" | "song_video" | "lyrics_sync" | "excel" | "publish" | "campaign_prepare" | "campaign_clips" | "highlights" | "long_video" | "short" | "lyric_video" | "inspect" | "plan_footage" | "research";
+  kind?: "song" | "song_video" | "lyrics_sync" | "excel" | "publish" | "campaign_prepare" | "campaign_clips" | "highlights" | "long_video" | "short" | "lyric_video" | "inspect" | "plan_footage" | "research" | "style_pack" | "voiceover" | "fact_check";
   status: "queued" | "running" | "done" | "error";
   step: number;
   progress?: number | null; // how far the current step is, 0..1 (null/absent: no measure for it)
@@ -1298,6 +1298,21 @@ export interface GpuMetrics {
   decoder_utilization: number | null;
 }
 
+export type FactProblem = { claim: string; verdict: string; says: string; source: string };
+export type OnStatus = (text: string, progress: number | null) => void;
+
+/** POST to an endpoint that answers {id} of a background job (web.py _background), follow it, return its result. */
+async function runJob<T>(path: string, json: unknown, onStatus?: OnStatus): Promise<T> {
+  const { id } = await request<{ id: string }>(path, { method: "POST", json });
+  for (;;) {
+    const j = await request<Job & { result?: T }>(`/api/jobs/${id}`);
+    if (j.status === "done") return j.result as T;
+    if (j.status === "error") throw new Error(j.error || "It failed.");
+    onStatus?.(j.detail || "Working…", j.progress ?? null);
+    await new Promise((r) => setTimeout(r, 700));
+  }
+}
+
 async function request<T>(path: string, init: RequestInit & { json?: unknown; timeout?: number } = {}): Promise<T> {
   const { json, timeout = TIMEOUT_MS, ...rest } = init;
   let res: Response;
@@ -1541,7 +1556,7 @@ export interface QualityCheck {
   shot?: string; // planned footage findings: the Director Plan shot it's about ("shot-003-1")
   // preview (Shorts): a safe one-click change, applied as one undoable edit: caption-style fields, or fields of the
   // scene's `text`-th non-empty overlay; or `licence`: a media file to record as public domain (saved at once, no undo)
-  fix?: { label: string; captions?: { y?: number; headline_y?: number }; text?: number; set?: { x?: number; y?: number; at?: number }; licence?: string };
+  fix?: { label: string; captions?: { y?: number; headline_y?: number }; text?: number; set?: { x?: number; y?: number; at?: number }; licence?: string; factcheck?: boolean };
   disposition?: Disposition; // render: what you decided about it (kept across re-checks by id)
   reopened?: boolean; // marked fixed, but a later check still found it
 }
@@ -1635,11 +1650,13 @@ export const api = {
     }>(
       "/api/script-video", { method: "POST", json: body, timeout: 0 }),
   profiles: () => request<ChannelProfile[]>("/api/profiles"),
-  historyGate: (draftId: string) => request<HistoryGate>(`/api/history/draft/${encodeURIComponent(draftId)}/gate`),
-  approveGateItem: (draftId: string, key: string, note: string) =>
-    request<HistoryGate>(`/api/history/draft/${encodeURIComponent(draftId)}/gate/approve`, { method: "POST", json: { key, note } }),
-  confirmRights: (draftId: string, shot_id: string, note: string) =>
-    request<HistoryGate>(`/api/history/draft/${encodeURIComponent(draftId)}/rights`, { method: "POST", json: { shot_id, note } }),
+  // kind "long": a long video open in the editor (its plan and research live in its output folder)
+  historyGate: (draftId: string, kind: PlanKind = "draft") => request<HistoryGate>(`/api/history/${kind}/${encodeURIComponent(draftId)}/gate`),
+  approveGateItem: (draftId: string, key: string | string[], note: string, kind: PlanKind = "draft") =>
+    request<HistoryGate>(`/api/history/${kind}/${encodeURIComponent(draftId)}/gate/approve`, {
+      method: "POST", json: typeof key === "string" ? { key, note } : { keys: key, note } }),
+  confirmRights: (draftId: string, shot_id: string, note: string, kind: PlanKind = "draft") =>
+    request<HistoryGate>(`/api/history/${kind}/${encodeURIComponent(draftId)}/rights`, { method: "POST", json: { shot_id, note } }),
   research: (kind: ResearchKind, ref: string) =>
     request<{ brief: ResearchBrief | null; job: string | null; blockers: string[] }>(`/api/research/${kind}/${encodeURIComponent(ref)}`),
   researchTopic: (topic: string) => request<{ id: string; job: string }>("/api/research/topic", { method: "POST", json: { topic } }),
@@ -2076,8 +2093,12 @@ export const api = {
   deleteVideo: (name: string) => request<unknown>(`/api/videos/${encodeURIComponent(name)}`, { method: "DELETE" }),
   /** Returns an mp3 blob for the voice preview. */
   /** Each scene's voiceover with word timings (null for silent scenes); `pad` = silence after each scene. */
-  voiceover: (scenes: string[], voice: string, rate: string) =>
-    request<{ pad: number; scenes: (SceneVoice | null)[] }>("/api/voiceover", { method: "POST", json: { scenes, voice, rate }, timeout: 0 }), // an Audio8 voice takes ~1 min a scene on the GPU; the engine bounds each call
+  /** Gemini + Google Search on the claims no note backs: notes for the confirmed ones, problems for the rest. */
+  factCheck: (script: VideoScript, onStatus?: OnStatus) =>
+    runJob<{ notes: string[]; problems: FactProblem[] }>("/api/facts/check", { script }, onStatus),
+  // an Audio8 voice takes ~1 min a scene on the GPU; onStatus counts the scenes voiced
+  voiceover: (scenes: string[], voice: string, rate: string, onStatus?: OnStatus) =>
+    runJob<{ pad: number; scenes: (SceneVoice | null)[] }>("/api/voiceover", { scenes, voice, rate }, onStatus),
   /** A long (16:9) video job as a draft for the editor, with each scene's ready-made voiceover (null = silent). */
   longDraft: (name: string) =>
     request<{
@@ -2129,8 +2150,9 @@ export const api = {
   },
   editDirect: (body: { script: VideoScript; lengths: number[]; draft: string; ai: boolean }) =>
     request<EditPlan>("/api/edit/direct", { method: "POST", json: body, timeout: 0 }),
-  stylePack: (body: { script: VideoScript; lengths: number[]; draft: string; pack: string; end_card: boolean }) =>
-    request<PackPlan>("/api/style/pack", { method: "POST", json: { ...body, ai: false }, timeout: 0 }),
+  /** Runs in the background; onStatus gets each step ("Picking scene 2 of 6's graphic", 0..1 or null). */
+  stylePack: (body: { script: VideoScript; lengths: number[]; draft: string; pack: string; end_card: boolean },
+    onStatus?: OnStatus) => runJob<PackPlan>("/api/style/pack", { ...body, ai: false }, onStatus),
   suggestSounds: (body: { script: VideoScript; lengths: number[]; draft: string; ai: boolean }) =>
     request<{ source: "ai" | "rules"; note: string; events: SoundSuggestion[] }>("/api/sounds/suggest", { method: "POST", json: body, timeout: 0 }),
   sfxPeaks: (name: string) => request<{ rate: number; peaks: number[] }>(`/api/sfx/${encodeURIComponent(name)}/peaks`),

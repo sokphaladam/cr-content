@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import shutil
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -373,8 +374,15 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     size = (int(rc["width"]), int(rc["height"]))
     fade = float(rc["crossfade"])
     work = job / "work"
-    if work.exists():
-        shutil.rmtree(work)
+    for wait in (0.5, 1, 2, 0):  # Windows: a file the last render or a preview still holds frees up within seconds
+        try:
+            if work.exists():
+                shutil.rmtree(work)
+            break
+        except PermissionError:
+            if not wait:
+                raise
+            time.sleep(wait)
     work.mkdir()
 
     log(f"      {len(tl.slots)} scenes at {size[0]}x{size[1]}")
@@ -400,17 +408,26 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     if len(todo) < len(clips):
         log(f"      {len(clips) - len(todo)} scenes unchanged since the last render: kept")
 
+    report = progress_reporter(log)
+    done = [0]
+
     def one(k: int) -> None:
         part = clips[k].with_suffix(".part.mp4")  # never a half-written clip under the kept name
         scene_clip(entries[k]["chosen"], lengths[k], part, size, look=look)
         part.replace(clips[k])
+        done[0] += 1
         log(f"      scene {tl.slots[k].scene:02d} rendered")
+        # scenes are 0-70% of this step's bar; join, graphics and the final encode report their own
+        report(0.7 * done[0] / len(todo), f"Scene clips: {done[0]} of {len(todo)} made")
 
+    if todo:
+        report(0, f"Scene clips: 0 of {len(todo)} made")
     with ThreadPoolExecutor(3) as pool:
         list(pool.map(one, todo))
     ways = [transition(entries[k], fade) for k in range(len(clips) - 1)]
     planned = any("transition" in e for e in entries)
     log(f"      joining with {'the planned transitions' if planned else f'{fade:.1f}s dissolves'}")
+    report(0.75, f"Joining {len(clips)} scenes with their transitions")
     linked = [work / c.name for c in clips]  # join reads its inputs from work/; a hard link copies nothing
     for c, w in zip(clips, linked):
         os.link(c, w)
@@ -434,6 +451,7 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     todo = tl_edits.graphic_clips(timeline_edits(job), tl.total, house, log=log,
                                   frame_at=tl_edits.frame_taker(work, "joined.mp4", log))  # tutorial zooms, spotlights
     if todo:
+        report(0.85, f"Drawing {len(todo)} graphic{'s' if len(todo) != 1 else ''} (Remotion)")
         drawn = motion.overlay(work, picture, todo, log, panel=size)
         if drawn:
             picture = drawn

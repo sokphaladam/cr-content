@@ -46,7 +46,7 @@ FORMAT_WORDS = re.compile(r"\b(vertical|horizontal|portrait|landscape|9:16|16:9|
 STOCK = ("pexels", "pixabay", "mixkit", "unsplash")
 TYPE_OF = {"own": "own", "card": "graphic", "reconstruction": "reconstruction", "archive": "archival", "nasa": "archival", "met": "museum",
            "commons": "photograph", "inaturalist": "photograph", **{k: "stock" for k in STOCK}}
-LICENSED = re.compile(r"\bcc0\b|\bcc[ -]by|public domain|nasa media|open access|made by the app|your own media|(pexels|pixabay content|unsplash|mixkit stock video free) license", re.I)
+LICENSED = re.compile(r"\bcc0\b|\bcc[ -]by|public domain|no (known copyright )?restrictions|nasa media|open access|made by the app|your own media|(pexels|pixabay content|unsplash|mixkit stock video free) license", re.I)
 
 _INT = {"type": "integer"}
 # subject/action/quality as before; specific (named item / required objects), moment (1-6, 0 = none), crop (a 9:16

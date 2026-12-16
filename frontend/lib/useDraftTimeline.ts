@@ -59,6 +59,7 @@ export function useDraftTimeline(
     }
   }
   const [loading, setLoading] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState(""); // "Voiced 2 of 6 scenes…" while loading
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [auto, setAuto] = useState<{ key: string; media: Record<string, string | null> }>({ key: "", media: {} });
@@ -116,6 +117,7 @@ export function useDraftTimeline(
           stale.map((s) => s.narration),
           voice,
           rate,
+          (text) => setVoiceStatus(text),
         );
         setPad(res.pad);
         setVoices((all) => {
@@ -131,6 +133,7 @@ export function useDraftTimeline(
         setError((e as Error).message);
       } finally {
         setLoading(false);
+        setVoiceStatus("");
       }
     }, 600);
     return () => window.clearTimeout(timer);
@@ -215,6 +218,7 @@ export function useDraftTimeline(
     store,
     playing,
     loading,
+    voiceStatus,
     findingFootage,
     error,
     retry: () => setRetry((r) => r + 1),

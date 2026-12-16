@@ -120,3 +120,21 @@ def test_clues_are_numbered_and_a_banner_is_never_cut_mid_phrase(monkeypatch):
     assert clues == ["Clue 1", "Clue 2", "Clue 3"]
     banners = [d["clip"]["props"]["text"] for d in out["decisions"] if d["clip"]["template"] == "PaperBanner"]
     assert banners == ["Seen = eaten"]  # the 33-character line gets no banner rather than "...learn the"
+
+
+def test_style_pack_endpoint_runs_as_a_job_with_its_plan_as_result():
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from crcontent import web
+
+    c = TestClient(web.app)
+    assert c.post("/api/style/pack", json={"script": script("a").model_dump(), "lengths": [3], "pack": "nope"}).status_code == 400
+    job = c.post("/api/style/pack", json={"script": script("a").model_dump(), "lengths": [0], "draft": ""}).json()["id"]
+    for _ in range(100):
+        j = c.get(f"/api/jobs/{job}").json()
+        if j["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert j["status"] == "done" and "voiceover first" in j["result"]["notes"][0]

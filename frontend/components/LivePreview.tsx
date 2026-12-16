@@ -853,7 +853,7 @@ export function LiveControls({ timeline: tl, music, edit, compact = false }: {
         </p>
       ) : loading ? (
         <p role="status" className="m-0 flex items-center gap-1.5 text-sm text-ink-soft">
-          <Spinner className="size-3" /> Making the voiceover…
+          <Spinner className="size-3" /> {timeline.voiceStatus || "Making the voiceover…"}
         </p>
       ) : compact ? null : (
         <p className="m-0 text-center text-sm text-ink-soft">

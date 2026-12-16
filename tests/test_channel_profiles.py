@@ -69,7 +69,7 @@ def test_long_video_plan_carries_the_profile(client):  # noqa: F811
     for text in (PASTED, TABLE):  # prose (imported) and a ready table both tag the plan
         r = client.post("/api/script-video", json={"text": text, "format": "long", "channel_profile_id": "wildlife_facts"})
         assert r.status_code == 200, r.text
-        _, (_, _, plan, _) = client.started[-1]
+        _, (_, _, plan, _, _) = client.started[-1]
         assert plan.project.channel_profile_id == "wildlife_facts"
 
 

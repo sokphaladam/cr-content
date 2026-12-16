@@ -368,7 +368,16 @@ def unload() -> None:
         try:
             if device() == "mps":
                 raise MemoryError  # a Mac's GPU memory is system memory: parking would just hold on to it
-            pipe.to("cpu")
+            import logging
+
+            # parked, never run on the CPU: diffusers' "float16 can't run on cpu" warning doesn't apply here
+            quiet = logging.getLogger("diffusers.pipelines.pipeline_utils")
+            level = quiet.level
+            quiet.setLevel(logging.ERROR)
+            try:
+                pipe.to("cpu")
+            finally:
+                quiet.setLevel(level)
             _parked, _parked_style = pipe, style
             if _park_timer:
                 _park_timer.cancel()

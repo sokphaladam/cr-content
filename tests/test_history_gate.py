@@ -188,3 +188,55 @@ def test_publishing_needs_a_passing_verdict(client, monkeypatch, tmp_path):  # n
     assert web._history_publish_block(folder) == ""
     (folder / "meta.json").write_text(json.dumps({"kind": "video"}), encoding="utf-8")  # not history: as before
     assert web._history_publish_block(folder) == ""
+
+
+def test_a_long_video_s_shots_show_the_picture_its_storyboard_chose(monkeypatch, tmp_path):
+    """footage.json picks per scene; the gate sees each shot's part (an edited scene by position, an editor pick as own)."""
+    from crcontent import web
+
+    p = plan()
+    for s in p.shots:
+        s.footage = None
+    (tmp_path / "scenes.json").write_text(json.dumps({"scenes": [{"voiceover": SCENES[0]["narration"]},
+                                                                {"voiceover": "Rewritten in the editor."}]}), encoding="utf-8")
+    (tmp_path / "footage.json").write_text(json.dumps([
+        {"scene": 1, "chosen": {"source": "commons", "kind": "photo", "file": "a.jpg", "parts": ["a.jpg", "b.jpg"],
+                                "page": "https://c/a", "licence": "No restrictions"}},
+        {"scene": 2, "chosen": {"source": "editor", "kind": "photo", "file": "mine.jpg"}}]), encoding="utf-8")
+    monkeypatch.setattr(web, "_longform_started", lambda ref: tmp_path)
+    web._long_shot_footage(p, "x")
+    got = {s.id: s.footage for s in p.shots}
+    assert all(got.values())
+    assert [f.file for sid, f in got.items() if sid.startswith("shot-001")][0] == "a.jpg"
+    assert all(f.rights == "licensed" for f in got.values())
+    assert not [it for it in gate.items(p, brief()) if it["key"].startswith(("nofootage", "rights"))]
+
+
+def test_several_review_items_are_approved_with_one_note_and_blockers_refuse_the_lot(tmp_path):
+    p = plan()
+    for s in p.shots:
+        s.footage = None  # two "no picture" review items
+    keys = [it["key"] for it in gate.items(p, brief()) if it["key"].startswith("nofootage")]
+    assert len(keys) == 2
+    v = gate.approve(tmp_path, p, brief(), keys, "Scenes show the script's own pictures")
+    assert not [it for it in v["items"] if it["key"] in keys and not it["approved"]]
+    with pytest.raises(ValueError):
+        gate.approve(tmp_path, p, brief("needs_review"), ["research"], "Trying to wave it through")
+
+
+def test_a_long_render_that_fails_once_tries_again_by_itself_and_keeps_the_error(monkeypatch, tmp_path):
+    from crcontent import longform, web
+
+    calls = []
+
+    def flaky(folder, log=print):
+        calls.append(1)
+        if len(calls) == 1:
+            raise PermissionError("[WinError 32] The process cannot access the file")
+
+    monkeypatch.setattr(longform, "render_video", flaky)
+    web.jobs["t1"] = {"id": "t1", "status": "queued", "step": 5, "log": []}
+    web._run_long_video("t1", tmp_path)
+    assert web.jobs["t1"]["status"] == "done" and len(calls) == 2
+    assert "trying once more" in web.jobs["t1"]["log"][-1]
+    assert "WinError 32" in (tmp_path / "render-errors.log").read_text(encoding="utf-8")

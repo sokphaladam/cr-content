@@ -193,6 +193,32 @@ def watch(job: Path, video: Path, info: dict, lang: str, idea: str = "", client=
     return plan
 
 
+def fit(picture: bytes, size: tuple[int, int]) -> bytes:
+    """Nano Banana sometimes ignores aspectRatio (a 16:9 picture for a 9:16 video). The cover is drawn by filling
+    the frame and cropping, which cuts off the headline it painted, so a picture of the wrong shape is fitted
+    whole instead: scaled to fit, centred over a blurred, darkened copy of itself that fills the frame.
+    A picture already within 3% of the frame's shape is returned as is."""
+    w, h = size
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "in.png"
+        src.write_bytes(picture)
+        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                "stream=width,height", "-of", "csv=p=0:s=x", str(src)],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True)
+        pw, ph = (int(v) for v in probe.stdout.strip().split("x")[:2])
+        if abs((pw / ph) / (w / h) - 1) <= 0.03:
+            return picture
+        out = Path(tmp) / "out.png"
+        vf = (f"split[a][b];"
+              f"[a]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=40:2,eq=brightness=-0.15[bg];"
+              f"[b]scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos[fg];"
+              f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-filter_complex", vf, "-frames:v", "1",
+                        str(out)], stdin=subprocess.DEVNULL, capture_output=True, check=True)
+        print(f"[ai cover] Nano Banana returned {pw}x{ph}, not {w}x{h}'s shape: fitted whole, not cropped", flush=True)
+        return out.read_bytes()
+
+
 def make(job: Path, video: Path, size: tuple[int, int], lang: str, idea: str = "") -> dict:
     """Gemini watches the rendered video and plans one cover; Nano Banana paints its picture from the chosen moment's
     frame. Returns the cover in the shape the thumbnail endpoint takes; `image` is the picture's project path."""
@@ -206,6 +232,7 @@ def make(job: Path, video: Path, size: tuple[int, int], lang: str, idea: str = "
                                          "tag": plan.get("tag", "").strip(), "badge": plan.get("badge", "").strip()}
     picture = paint(prompt(info, plan["picture"], idea, plan["text"], typeset, look(job)),
                     thumbs._frame_jpeg(video, plan["moment"], 768), "16:9" if size[0] >= size[1] else "9:16")
+    picture = fit(picture, size)
     folder = CACHE_DIR / "covers"
     folder.mkdir(parents=True, exist_ok=True)
     out = folder / f"{job.name}-{hashlib.sha1(picture).hexdigest()[:8]}.png"

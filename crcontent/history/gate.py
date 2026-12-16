@@ -103,19 +103,24 @@ def evaluate(plan, brief, folder: Path | None) -> dict:
             "approved": [{"key": it["key"], "title": it["title"], **it["approved"]} for it in found if it["approved"]]}
 
 
-def approve(folder: Path, plan, brief, key: str, note: str) -> dict:
-    """Record the creator's approval of one review item (with why); refused for blockers and rights."""
+def approve(folder: Path, plan, brief, key: str | list[str], note: str) -> dict:
+    """Record the creator's approval of review items (with why), one key or several sharing the note; refused for
+    blockers and rights (all or nothing)."""
     note = " ".join(note.split())
     found = {it["key"]: it for it in items(plan, brief)}
-    it = found.get(key)
-    if it is None:
-        raise KeyError(key)
-    if it["level"] != "review" or not it["overridable"]:
-        raise ValueError("This one can't be approved with a note: " + (it["fix"] or "fix it first."))
+    keys = [key] if isinstance(key, str) else key
+    for k in keys:
+        it = found.get(k)
+        if it is None:
+            raise KeyError(k)
+        if it["level"] != "review" or not it["overridable"]:
+            raise ValueError("This one can't be approved with a note: " + (it["fix"] or "fix it first."))
     if len(note) < NOTE_MIN:
         raise ValueError("Say why it's fine (at least a short sentence); it's kept as your record.")
     data = load(folder)
-    data.setdefault("approvals", {})[key] = {"note": note[:500], "at": datetime.now().isoformat(timespec="seconds")}
+    at = datetime.now().isoformat(timespec="seconds")
+    for k in keys:
+        data.setdefault("approvals", {})[k] = {"note": note[:500], "at": at}
     (folder / FILE).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return evaluate(plan, brief, folder)
 

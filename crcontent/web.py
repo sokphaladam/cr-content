@@ -636,14 +636,26 @@ def make_voiceover(req: VoiceoverRequest):
     def one(text: str):
         return voiceover.transcript(text, req.voice, req.rate) if text.strip() else None
 
-    try:
-        with ThreadPoolExecutor(max_workers=2) as pool:  # more at once makes Edge TTS reject requests
-            scenes = list(pool.map(one, req.scenes))
-    except Exception as e:
-        traceback.print_exc()
-        raise HTTPException(502, f"Couldn't generate the voiceover ({e.__class__.__name__}: {str(e)[:160]}). "
-                                 "Try again in a minute; if it keeps failing, check your internet connection.")
-    return {"pad": SCENE_PAD_SEC, "scenes": scenes}
+    def run(status):
+        n, done = len(req.scenes), [0]
+
+        def counted(text: str):
+            out = one(text)
+            done[0] += 1
+            status(f"Voiced {done[0]} of {n} scenes…", done[0] / n)
+            return out
+
+        status(f"Voicing {n} scene{'s' if n != 1 else ''}…", 0)
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:  # more at once makes Edge TTS reject requests
+                scenes = list(pool.map(counted, req.scenes))
+        except Exception as e:
+            traceback.print_exc()
+            raise HTTPException(502, f"Couldn't generate the voiceover ({e.__class__.__name__}: {str(e)[:160]}). "
+                                     "Try again in a minute; if it keeps failing, check your internet connection.")
+        return {"pad": SCENE_PAD_SEC, "scenes": scenes}
+
+    return _background("voiceover", "Voiceover", "Voicing the scenes…", run)
 
 
 @app.get("/api/voiceover/{key}.mp3")
@@ -843,17 +855,74 @@ class StylePackRequest(SoundSuggestRequest):
 @app.post("/api/style/pack")
 def style_pack(req: StylePackRequest):
     """A style pack's graphics for every scene, picked by its story beat (style_packs.py). Nothing is applied here:
-    the editor applies the ticked ones."""
+    the editor applies the ticked ones. Runs in the background (watch /api/jobs/<id>; the plan is its "result")."""
     from . import style_packs, tutorial
 
-    if req.pack in tutorial.PACKS:  # marks on what changes in the scene's own video, not story beats
-        from .pipeline import script_aspect
-        return tutorial.propose(req.script, req.lengths, req.pack,
-                                wide=_is_long(req.draft) or script_aspect(req.script) == "16:9")
-    if req.pack not in style_packs.PACKS:
+    if req.pack not in tutorial.PACKS and req.pack not in style_packs.PACKS:
         raise HTTPException(400, f"Unknown style pack '{req.pack}'.")
-    return style_packs.propose(req.script, _draft_or_long_plan(req.draft), req.lengths, req.pack, req.end_card,
-                               wide=_is_long(req.draft))
+    def run(status):
+        if req.pack in tutorial.PACKS:  # marks on what changes in the scene's own video, not story beats
+            from .pipeline import script_aspect
+            return tutorial.propose(req.script, req.lengths, req.pack, status=status,
+                                    wide=_is_long(req.draft) or script_aspect(req.script) == "16:9")
+        return style_packs.propose(req.script, _draft_or_long_plan(req.draft), req.lengths, req.pack,
+                                   req.end_card, wide=_is_long(req.draft), status=status)
+
+    return _background("style_pack", req.script.title, "Reading the story beats…", run)
+
+
+class FactCheckRequest(BaseModel):
+    script: VideoScript
+
+
+@app.post("/api/facts/check")
+def facts_check(req: FactCheckRequest):
+    """Fact-check the narration's claims no note backs yet (Gemini + Google Search, facts.auto_check), in the
+    background: {notes} to add to the Fact check notes, {problems} the creator has to fix or soften."""
+    from . import evidence, facts
+
+    if not os.getenv("GEMINI_API_KEY"):
+        raise HTTPException(400, "Auto fact-check needs a Gemini key (Settings).")
+    notes = [f for f in req.script.facts if f.strip()]
+    claims = [c for sc in req.script.scenes for c in evidence.claims(sc.narration) if not evidence.covered(c, notes)]
+    if not claims:
+        raise HTTPException(400, "Every claim already has a fact-check note.")
+
+    def run(status):
+        try:
+            return facts.auto_check(claims, status=status)
+        except llm.APIError as e:
+            raise _llm_error(e)
+
+    return _background("fact_check", req.script.title, f"Checking {len(claims)} claims…", run)
+
+
+def _background(kind: str, title: str, first: str, fn) -> dict:
+    """Run fn(status) on its own thread as a job the UI watches (/api/jobs/<id>): status(text, frac 0..1 or None)
+    shows the step, fn's return value becomes the job's "result". For editor calls too slow to wait on blind."""
+    job_id = uuid.uuid4().hex[:10]
+    with jobs_lock:
+        # "quick": not a video being made, so cleanup and moving the library don't wait on it
+        job = jobs[job_id] = {"id": job_id, "kind": kind, "quick": True, "status": "running", "step": 0, "log": [],
+                              "title": title, "detail": first, "progress": None}
+
+    def status(text: str, frac: float | None = None) -> None:
+        with jobs_lock:
+            job.update(detail=text, progress=frac)
+
+    def run() -> None:
+        try:
+            result = fn(status)
+            with jobs_lock:
+                job.update(status="done", result=result, detail="", progress=1)
+        except HTTPException as e:
+            with jobs_lock:
+                job.update(status="error", error=str(e.detail))
+        except Exception as e:
+            _fail(job, e)
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"id": job_id}
 
 
 MAX_SFX_SEC = 120
@@ -1849,7 +1918,7 @@ def analytics_import(file: UploadFile = File(...)):
     return _analytics_view(saved)
 
 
-def _run_storyboard(job_id: str, script_md: Path, plan=None, choice: dict | None = None) -> None:
+def _run_storyboard(job_id: str, script_md: Path, plan=None, choice: dict | None = None, research=None) -> None:
     from . import longform
 
     job = jobs[job_id]
@@ -1866,6 +1935,11 @@ def _run_storyboard(job_id: str, script_md: Path, plan=None, choice: dict | None
         def started(folder: Path) -> None:  # the script is read: the editor can open it while the rest is made
             if plan is not None:  # a Script-to-Video project keeps its Director Plan beside the storyboard
                 (folder / "plan.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+            if research is not None:  # the pasted script's Research: section: the brief, ready to review and approve
+                from .history import research as hr
+
+                hr.write(folder / "research.json", research.model_copy(update={
+                    "id": folder.name, "project_kind": "long", "project_ref": folder.name, "written_script": []}))
             if plan is not None and plan.project.channel_profile_id:  # its channel's look from the first frame
                 meta = profiles.stamp(_read_meta(folder), plan)
                 (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1997,7 +2071,11 @@ def script_video(req: ScriptVideoRequest):
             plan = director_plan.from_scenes(title, "long", table.lang, req.visual_style, [
                 {"narration": s.voiceover, "visual_query": s.visual, "on_screen_text": s.text} for s in table.scenes])
             plan.project.target_seconds = req.target_seconds
-            return _start_long(req.text, tag(plan), _choice(req)) | {"profile_note": profile_note}
+            from .history import pasted
+
+            body, research_text = pasted.split(req.text)
+            research = pasted.parse(research_text, title) if research_text else None
+            return _start_long(body, tag(plan), _choice(req), research) | {"profile_note": profile_note}
     from .history import pasted
 
     # a research section under the script (the daily scripts routine writes one for History): read into the
@@ -2027,7 +2105,8 @@ def script_video(req: ScriptVideoRequest):
 
         if not req.music and script.mood and (track := pick_music(None, script.mood)):
             choice = {**(choice or {"voice": "", "rate": ""}), "music": track.name}  # same pick a Short makes
-        return _start_long(director_plan.longform_markdown(plan), plan, choice) | {"method": method, "profile_note": profile_note}
+        research = pasted.parse(research_text, script.title) if research_text else None  # kept, as a Short keeps it
+        return _start_long(director_plan.longform_markdown(plan), plan, choice, research) | {"method": method, "profile_note": profile_note}
     problems: list[str] = []
     research = _topic_research(req.research_brief_id, plan) if req.research_brief_id else None
     plan = _direct_or_keep(plan, problems.append, research)
@@ -2081,7 +2160,7 @@ def _choice(req: ScriptVideoRequest) -> dict | None:
     return {"voice": req.voice, "rate": req.rate, "music": req.music} if req.voice or req.rate or req.music else None
 
 
-def _start_long(markdown: str, plan: "director_plan.DirectorPlan", choice: dict | None = None) -> dict:
+def _start_long(markdown: str, plan: "director_plan.DirectorPlan", choice: dict | None = None, research=None) -> dict:
     from .pipeline import slugify
 
     # the file name picks media/<name>/ for the user's own clips: never overwrite another script's file
@@ -2093,7 +2172,7 @@ def _start_long(markdown: str, plan: "director_plan.DirectorPlan", choice: dict 
     job_id = uuid.uuid4().hex[:10]
     with jobs_lock:
         jobs[job_id] = {"id": job_id, "kind": "long_video", "status": "queued", "step": 0, "log": [], "title": plan.project.title}
-    renderer.submit(_run_storyboard, job_id, dest, plan, choice)
+    renderer.submit(_run_storyboard, job_id, dest, plan, choice, research)
     return {"format": "long", "id": job_id, "title": plan.project.title, "scenes": len(plan.scenes)}
 
 
@@ -2104,12 +2183,24 @@ def _run_long_video(job_id: str, folder: Path) -> None:
     log = _job_logger(job, longform.STEPS)
     with jobs_lock:
         job["status"] = "running"
-    try:
-        longform.render_video(folder, log=log)
-        with jobs_lock:
-            job.update(status="done", step=longform.STEPS, video=folder.name)
-    except Exception as e:
-        _fail(job, e)
+    for attempt in (1, 2):
+        try:
+            longform.render_video(folder, log=log)
+            with jobs_lock:
+                job.update(status="done", step=longform.STEPS, video=folder.name)
+            return
+        except Exception as e:
+            if isinstance(e, JobStopped) or job.get("cancel"):
+                return _fail(job, e)
+            # kept for finding the cause: the error shown in the app is only its last line
+            with (folder / "render-errors.log").open("a", encoding="utf-8") as f:
+                f.write(f"--- {datetime.now():%Y-%m-%d %H:%M:%S} attempt {attempt}\n{traceback.format_exc()}\n")
+            if attempt == 2:
+                return _fail(job, e)
+            # a second click usually worked (a file Windows still held, a stalled FFmpeg): try once more by itself;
+            # scene clips already made are kept, so the retry only redoes what failed
+            log(f"      ! the render failed ({str(e).strip().splitlines()[-1][:160] if str(e).strip() else type(e).__name__}); "
+                "trying once more")
 
 
 @app.post("/api/longform/{name}/approve")
@@ -2386,8 +2477,41 @@ def _history_project(kind: str, ref: str):
     plan = _plan_get(kind, ref)
     if not is_history(plan):
         return None
+    if kind == "long":
+        _long_shot_footage(plan, ref)
     path, brief = _research_brief(kind, ref)
     return plan, brief, path.parent
+
+
+def _long_shot_footage(plan, ref: str) -> None:
+    """A long video picks its footage per scene (footage.json), never onto the plan's shots: give each shot with none
+    the picture its scene shows (its k-th part when the scene cuts through several), so the History check judges
+    what is really on screen. In memory only: the plan file keeps its shots as they are."""
+    from . import plan_render, shot_footage
+    from .director_plan import Footage
+
+    folder = _longform_started(ref)
+    try:
+        entries = json.loads((folder / "footage.json").read_text(encoding="utf-8"))
+        narrations = [s.get("voiceover", "") for s in
+                      json.loads((folder / "scenes.json").read_text(encoding="utf-8"))["scenes"]]
+    except (OSError, ValueError, KeyError):
+        return  # footage still being found: the shots stay as they are
+    match = plan_render._match(plan, narrations)
+    for i, entry in enumerate(entries):
+        chosen, sid = entry.get("chosen") or {}, match.get(i)
+        if sid is None and len(entries) == len(plan.scenes):  # narration edited since: the storyboard keeps plan order
+            sid = plan.scenes[i].id
+        if sid is None or not chosen.get("file") or chosen.get("plan"):  # "plan": the shots' own footage already
+            continue
+        parts = chosen.get("parts") or [chosen["file"]]
+        for k, shot in enumerate(s for s in plan.shots if s.scene_id == sid):
+            if shot.footage is None and shot.shot_type != "graphic":
+                shot.footage = shot_footage.provenance(Footage(
+                    # "editor": a picture you put in the scene yourself, like your own file
+                    source="own" if chosen.get("source") == "editor" else chosen.get("source") or "reference", kind="video" if chosen.get("kind") == "video" else "photo",
+                    file=parts[min(k, len(parts) - 1)], page=chosen.get("page", ""), author=chosen.get("author", ""),
+                    licence=chosen.get("licence", ""), licence_url=chosen.get("licence_url", "")))
 
 
 def _history_gate_or_409(kind: str, ref: str) -> dict | None:
@@ -2546,7 +2670,8 @@ def reconstruction_reject(kind: str, ref: str, shot_id: str):
 
 
 class GateApproval(BaseModel):
-    key: str
+    key: str = ""
+    keys: list[str] = Field(default_factory=list, max_length=2000)  # approve several with one note
     note: str
 
 
@@ -2559,7 +2684,9 @@ def history_gate_approve(kind: str, ref: str, req: GateApproval):
     if found is None:
         raise HTTPException(400, "This isn't a history project.")
     try:
-        return gate.approve(found[2], *found[:2], req.key, req.note)
+        if not req.key and not req.keys:
+            raise HTTPException(400, "Nothing to approve.")
+        return gate.approve(found[2], *found[:2], req.keys or req.key, req.note)
     except KeyError:
         raise HTTPException(404, "That item isn't in the check any more. Refresh it.")
     except ValueError as e:
@@ -4474,7 +4601,7 @@ def account_sign_out():
 @app.post("/api/account/sync")
 def account_sync():
     with jobs_lock:
-        if any(j["status"] in ("queued", "running") for j in jobs.values()):
+        if any(j["status"] in ("queued", "running") and not j.get("quick") for j in jobs.values()):
             raise HTTPException(409, "A video is being made. Sync when it's done.")
     if not cloud.user():
         raise HTTPException(401, "Sign in with Google first.")
@@ -4545,7 +4672,7 @@ def settings_cleanup_run(req: CleanupRequest):
     from . import cleanup
 
     with jobs_lock:
-        if any(j["status"] in ("queued", "running") for j in jobs.values()):
+        if any(j["status"] in ("queued", "running") and not j.get("quick") for j in jobs.values()):
             raise HTTPException(409, "A video is being made. Clean up when it's done.")
     unknown = [g for g in req.groups if g not in cleanup.CATEGORIES]
     if unknown:
@@ -4569,7 +4696,7 @@ def save_settings_locations(req: LocationsRequest):
     if os.getenv("CRCONTENT_DATA_DIR"):
         raise HTTPException(400, "The data folder is set by CRCONTENT_DATA_DIR, so it can't be changed here.")
     with jobs_lock:
-        working = any(j.get("status") in ("queued", "running") for j in jobs.values())
+        working = any(j.get("status") in ("queued", "running") and not j.get("quick") for j in jobs.values())
     if working or any(i["status"] == "uploading" for i in schedule.items()):
         raise HTTPException(409, "Wait for the current render or upload to finish, then change the folders.")
     data = Path(os.path.expandvars(req.data.strip())).expanduser()

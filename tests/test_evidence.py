@@ -76,3 +76,18 @@ def test_ai_picture_under_a_claim_needs_a_label():
     checks = []
     qp.evidence_checks(checks, s, None, [0, 4], [4, 4])
     assert not by(checks, "evidence.label.")
+
+
+def test_auto_check_notes_back_confirmed_claims_and_leaves_the_rest_flagged():
+    from crcontent import evidence, facts
+
+    class Fake:
+        def post(self, model, body):
+            text = ("1 | true | WHO's 2024 report puts malaria deaths near 610,000. | WHO\n"
+                    "2 | **false** | Lionfish have 18 spines but only 13 are venomous dorsal ones. | NOAA\n")
+            return {"candidates": [{"content": {"parts": [{"text": text}]}}]}
+
+    claims = ["In 2024, malaria killed about 610,000 people.", "It carries 18 venomous spines.", "Twelve species in 13 countries."]
+    out = facts.auto_check(claims, client=Fake())
+    assert len(out["notes"]) == 1 and evidence.covered(claims[0], out["notes"])
+    assert [p["verdict"] for p in out["problems"]] == ["false", "unclear"]

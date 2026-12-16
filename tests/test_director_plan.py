@@ -125,14 +125,14 @@ def test_script_video_short_makes_a_draft_with_plan(client):
 def test_script_video_long_from_prose_and_from_table(client):
     r = client.post("/api/script-video", json={"text": PASTED, "format": "long"})
     assert r.status_code == 200, r.text
-    name, (job_id, dest, plan, choice) = client.started[-1]
+    name, (job_id, dest, plan, choice, _) = client.started[-1]
     assert name == "_run_storyboard" and r.json()["id"] == job_id
     assert plan.project.aspect_ratio == "16:9" and parse(dest).scenes  # the existing long pipeline can read it
     assert choice is None  # nothing chosen: the Script Video settings as they are
 
     r = client.post("/api/script-video", json={"text": TABLE, "format": "long"})
     assert r.status_code == 200, r.text
-    _, (_, dest2, plan2, _) = client.started[-1]
+    _, (_, dest2, plan2, _, _) = client.started[-1]
     assert dest2.read_text(encoding="utf-8") == TABLE  # a table is used as written (title cards, chapters)
     assert plan2.project.title == "Clever Birds" and len(plan2.scenes) == 2
 
@@ -182,7 +182,7 @@ def test_script_video_long_passes_its_voice_and_music(client, tmp_path, monkeypa
     r = client.post("/api/script-video", json={"text": PASTED, "format": "long", "voice": "en-US-AvaNeural",
                                                "rate": "-10%", "music": "calm.mp3"})
     assert r.status_code == 200, r.text
-    _, (_, _, _, choice) = client.started[-1]
+    _, (_, _, _, choice, _) = client.started[-1]
     assert choice == {"voice": "en-US-AvaNeural", "rate": "-10%", "music": "calm.mp3"}
 
 
@@ -361,7 +361,7 @@ def test_a_routine_script_picked_as_long_keeps_its_footage_links(client, tmp_pat
 
     r = client.post("/api/script-video", json={"text": ROUTINE, "format": "long"})
     assert r.status_code == 200, r.text
-    fn, (_, md, plan, _) = client.started[-1]
+    fn, (_, md, plan, _, _) = client.started[-1]
     first, second = parse(md).scenes
     assert first.files == ["https://upload.wikimedia.org/wikipedia/commons/a/ab/Raven.jpg",
                            "https://cdn.pixabay.com/video/1/raven.mp4"]
@@ -380,13 +380,13 @@ def test_a_music_line_picks_the_track_by_mood(client, tmp_path, monkeypatch):
                            "Description: How ravens make tools.\nMusic: dark tense mysterious\n")
     r = client.post("/api/script-video", json={"text": text, "format": "long"})
     assert r.status_code == 200, r.text
-    *_, choice = client.started[-1][1]
+    choice = client.started[-1][1][3]
     assert choice["music"] == "dark-tense-suspense_Crypto.mp3"
     md = client.started[-1][1][1].read_text(encoding="utf-8")
     assert "mysterious" not in md  # the Music: line is a note, never narration
 
     r = client.post("/api/script-video", json={"text": text, "format": "long", "music": "none"})
-    assert client.started[-1][1][-1]["music"] == "none"  # a track chosen in the form wins
+    assert client.started[-1][1][3]["music"] == "none"  # a track chosen in the form wins
 
     r = client.post("/api/script-video", json={"text": text, "format": "short"})
     assert drafts.load(r.json()["id"]).script.mood == "dark tense mysterious"  # a Short picks by it at render
@@ -409,3 +409,16 @@ def test_a_routine_scripts_style_and_beat_lines_set_the_pack_and_the_beats_free(
 
     r = client.post("/api/script-video", json={"text": text, "format": "long"})
     assert client.started[-1][1][2].project.style_pack == "wildlife_poster"  # the long job keeps it in plan.json
+
+
+def test_a_long_script_keeps_its_research_section_as_the_brief(client):
+    """A pasted long History script's "Research:" section becomes the video's research brief, as a Short's does."""
+    text = ("Title: Lost Scripts\n\n[0:00–0:08]\nVisual: tablet\nVoiceover: In 1864, a missionary saw the tablets.\n\n"
+            "Research:\nSource S1 [reference]: Rongorongo | Wikipedia | https://en.wikipedia.org/wiki/Rongorongo\n"
+            "Quote S1: A missionary saw the tablets in 1864.\n"
+            "Claim [central]: A missionary saw the tablets in 1864. (S1)\n")
+    r = client.post("/api/script-video", json={"text": text, "format": "long", "lang": "en"})
+    assert r.status_code == 200, r.text
+    fn, (_, md, plan, _, research) = client.started[-1]
+    assert research is not None and research.claims and research.sources
+    assert "Research:" not in md.read_text(encoding="utf-8")  # never read into a scene

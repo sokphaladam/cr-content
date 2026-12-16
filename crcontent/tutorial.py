@@ -92,7 +92,8 @@ def shape_for(w: float, h: float, k: int) -> str:
     return ("circle", "arrow")[k % 2]
 
 
-def propose(script, lengths: list[float], pack: str = "tutorial_clean", wide: bool = False) -> dict:
+def propose(script, lengths: list[float], pack: str = "tutorial_clean", wide: bool = False,
+            status=lambda text, frac=None: None) -> dict:
     # wide: a 16:9 frame (a long video, or a Short of landscape uploads: pipeline.script_aspect)
     """{beats, decisions, gaps, notes} in style_packs.propose's shape: one row per scene, a mark per step found."""
     look = PACKS[pack]
@@ -103,6 +104,7 @@ def propose(script, lengths: list[float], pack: str = "tutorial_clean", wide: bo
     taken = [(c.start, c.start + c.duration) for c in script.clips if c.track == "graphics" and c.origin != "pack"]
     rows, decisions, step, s0 = [], [], 0, 0.0
     for i, (sc, L) in enumerate(zip(script.scenes, lengths)):
+        status(f"Scanning scene {i + 1} of {len(lengths)}'s video for steps", i / len(lengths))
         row = {"scene": i, "phase": "", "role": "steps", "tension": 0, "source": "video", "gets": "", "skipped": ""}
         rows.append(row)
         video = ROOT / sc.media if sc.media else None

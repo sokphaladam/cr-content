@@ -14,24 +14,35 @@ const STATUS: Record<HistoryGate["status"], { label: string; tone: string }> = {
 
 /** The history gate (H7): what stops this history video from rendering and publishing, and the creator's decisions.
  * Blockers must be fixed; most review items can be approved with a reason; unknown rights need confirming. */
-export function HistoryGatePanel({ draftId, refreshKey = "" }: { draftId: string; refreshKey?: string }) {
+export function HistoryGatePanel({ draftId, kind = "draft", refreshKey = "" }: { draftId: string; kind?: "draft" | "long"; refreshKey?: string }) {
   const [gate, setGate] = useState<HistoryGate | null>(null);
   const [msg, setMsg] = useState<{ text: string; error?: boolean }>({ text: "" });
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [allNote, setAllNote] = useState("");
 
   const load = useCallback(() => {
-    api.historyGate(draftId).then(setGate, (e) => setMsg({ text: (e as Error).message, error: true }));
-  }, [draftId]);
+    api.historyGate(draftId, kind).then(setGate, (e) => setMsg({ text: (e as Error).message, error: true }));
+  }, [draftId, kind]);
   useEffect(() => {
-    api.historyGate(draftId).then(setGate, (e) => setMsg({ text: (e as Error).message, error: true }));
-  }, [draftId, refreshKey]);
+    api.historyGate(draftId, kind).then(setGate, (e) => setMsg({ text: (e as Error).message, error: true }));
+  }, [draftId, kind, refreshKey]);
 
   async function decide(it: HistoryGateItem) {
     const note = notes[it.key] ?? "";
     try {
       const shot = it.key.split(":")[1];
-      setGate(it.key.startsWith("rights:") ? await api.confirmRights(draftId, shot, note) : await api.approveGateItem(draftId, it.key, note));
+      setGate(it.key.startsWith("rights:") ? await api.confirmRights(draftId, shot, note, kind) : await api.approveGateItem(draftId, it.key, note, kind));
       setMsg({ text: "" });
+    } catch (e) {
+      setMsg({ text: (e as Error).message, error: true });
+    }
+  }
+
+  async function approveAll(keys: string[]) {
+    try {
+      setGate(await api.approveGateItem(draftId, keys, allNote, kind));
+      setAllNote("");
+      setMsg({ text: `Approved ${keys.length} item${keys.length === 1 ? "" : "s"}.` });
     } catch (e) {
       setMsg({ text: (e as Error).message, error: true });
     }
@@ -39,6 +50,8 @@ export function HistoryGatePanel({ draftId, refreshKey = "" }: { draftId: string
 
   if (!gate || gate.status === "not_history") return null;
   const open = gate.items.filter((i) => !i.approved);
+  // rights and blockers stay one at a time: each needs its own check
+  const bulk = open.filter((i) => i.level === "review" && i.overridable && !i.key.startsWith("rights:")).map((i) => i.key);
   return (
     <section className="mb-4 grid gap-2 rounded-lg border border-line p-3" aria-label="History check">
       <div className="flex items-center gap-2">
@@ -51,6 +64,19 @@ export function HistoryGatePanel({ draftId, refreshKey = "" }: { draftId: string
       <p className="m-0 text-xs text-ink-soft">
         Rendering and publishing wait until this is ready. Sources, rights and misleading pictures are checked by rules, not by an AI score.
       </p>
+      {bulk.length > 1 && (
+        <div className="grid gap-1.5 rounded-md border border-line p-2 text-sm">
+          <span className="font-semibold">Approve all {bulk.length} review items with one reason</span>
+          <div className="flex gap-1.5">
+            <input aria-label="Why they're all fine" className="field-input flex-1 text-xs"
+              placeholder="Why they're all fine, e.g. Scenes show the script's own Wikimedia pictures"
+              value={allNote} onChange={(e) => setAllNote(e.target.value)} />
+            <Button size="sm" variant="primary" disabled={allNote.trim().length < 10} onClick={() => void approveAll(bulk)}>
+              Approve all {bulk.length}
+            </Button>
+          </div>
+        </div>
+      )}
       {open.map((it) => (
         <div key={it.key} className="grid gap-1 rounded-md bg-ink/[0.04] p-2 text-sm">
           <span className={it.level === "blocked" ? "font-semibold text-danger" : "font-semibold text-warn"}>

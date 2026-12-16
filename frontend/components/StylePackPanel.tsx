@@ -35,19 +35,23 @@ export function StylePackPanel({
   const [pack, setPack] = useState<string>((STYLE_PACKS.find((p) => p.channel === script.channel) ?? STYLE_PACKS[0]).value);
   const [endCard, setEndCard] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ text: string; progress: number | null } | null>(null);
   const tutorial = pack.startsWith("tutorial"); // marks what changes in the scene's video, not story beats
   const [plan, setPlan] = useState<PackPlan | null>(null);
   const [off, setOff] = useState<Set<number>>(new Set()); // scenes unticked
 
   async function run() {
     setBusy(true);
+    setStatus({ text: "Starting…", progress: null });
     try {
-      setPlan(await api.stylePack({ script, lengths, draft: draftId, pack, end_card: endCard }));
+      setPlan(await api.stylePack({ script, lengths, draft: draftId, pack, end_card: endCard },
+        (text, progress) => setStatus({ text, progress })));
       setOff(new Set());
     } catch (e) {
       toast((e as Error).message, "error");
     } finally {
       setBusy(false);
+      setStatus(null);
     }
   }
 
@@ -90,6 +94,15 @@ export function StylePackPanel({
           </Button>
         )}
       </div>
+      {status && (
+        <div role="status" aria-live="polite" className="grid gap-1">
+          <span className="text-xs text-ink-soft">{status.text}</span>
+          <div className="h-1 overflow-hidden rounded bg-line">
+            <div className={`h-full bg-cobalt transition-[width] ${status.progress == null ? "w-1/3 animate-pulse" : ""}`}
+              style={status.progress == null ? undefined : { width: `${Math.max(4, status.progress * 100)}%` }} />
+          </div>
+        </div>
+      )}
 
       {plan && (
         <div className="grid gap-2">

@@ -210,7 +210,7 @@ export function Transcript({
         </span>
         {loading && (
           <span role="status" className="flex items-center gap-1.5 text-sm text-ink-soft">
-            <Spinner className="size-3.5" /> Making voiceover…
+            <Spinner className="size-3.5" /> {timeline.voiceStatus || "Making voiceover…"}
           </span>
         )}
         <div className="ml-auto flex flex-wrap items-center gap-1">
