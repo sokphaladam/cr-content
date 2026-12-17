@@ -43,6 +43,11 @@ def test_prompt_asks_for_the_subject_and_no_text():
     assert "Sea Cucumbers" in p and "no text" in p and "show the guts" in p and "dark studio light" in p
 
 
+def test_prompt_names_the_shape():
+    assert "vertical 9:16" in aicover.prompt({"title": "X"}, "x", aspect="9:16")
+    assert "16:9 landscape" in aicover.prompt({"title": "X"}, "x")
+
+
 def test_watch_sends_the_video_and_clamps_the_moment(tmp_path, monkeypatch):
     import json
     import subprocess

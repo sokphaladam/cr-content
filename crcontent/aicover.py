@@ -60,12 +60,16 @@ def look(job: Path) -> str:
 
 
 def prompt(info: dict, direction: str, idea: str = "", headline: str = "", typeset: dict | None = None,
-           style: str = "cinematic_wildlife") -> str:
+           style: str = "cinematic_wildlife", aspect: str = "16:9") -> str:
     """typeset {headline, emphasis, tag, badge}: Nano Banana draws the words too (designed type, like the Gemini
     app does); None: a clean picture, our own headline goes on top (Khmer, which image models garble)."""
     lk = LOOKS.get(style, LOOKS["cinematic_wildlife"])
+    # "YouTube thumbnail" alone makes the model paint a 16:9 frame even when asked for 9:16, so name the shape
+    shape = ("a tall vertical 9:16 YouTube Shorts cover, portrait, composed full-bleed for the tall frame "
+             "(no letterbox, borders or blurred bars, not a landscape picture inside it)"
+             if aspect == "9:16" else "a 16:9 landscape YouTube thumbnail")
     lines = [
-        f"Make {'a finished YouTube thumbnail' if typeset else 'the background picture for a YouTube thumbnail'}. "
+        f"Make {'the finished cover' if typeset else 'the background picture for the cover'}: {shape}. "
         "It must make a viewer stop scrolling and click.",
         f"The video: {json.dumps(info, ensure_ascii=False)}",
         f"Show the exact subject the title promises ({lk['subject']}), big, filling about half "
@@ -230,8 +234,9 @@ def make(job: Path, video: Path, size: tuple[int, int], lang: str, idea: str = "
     # Nano Banana sets the type itself (designed, layered) except in Khmer, where our overlay keeps the script right
     typeset = None if lang == "km" else {"headline": plan["text"].strip(), "emphasis": plan["emphasis"].strip(),
                                          "tag": plan.get("tag", "").strip(), "badge": plan.get("badge", "").strip()}
-    picture = paint(prompt(info, plan["picture"], idea, plan["text"], typeset, look(job)),
-                    thumbs._frame_jpeg(video, plan["moment"], 768), "16:9" if size[0] >= size[1] else "9:16")
+    aspect = "16:9" if size[0] >= size[1] else "9:16"
+    picture = paint(prompt(info, plan["picture"], idea, plan["text"], typeset, look(job), aspect),
+                    thumbs._frame_jpeg(video, plan["moment"], 768), aspect)
     picture = fit(picture, size)
     folder = CACHE_DIR / "covers"
     folder.mkdir(parents=True, exist_ok=True)
