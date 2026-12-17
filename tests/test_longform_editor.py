@@ -1,5 +1,6 @@
 """A long video job opened as an editor draft (long-video editor plan, phase 1)."""
 import json
+from pathlib import Path
 
 import pytest
 import re
@@ -255,13 +256,22 @@ def test_cut_ins_map_to_the_long_render_transitions(tmp_path, monkeypatch):
 
 
 def test_graphics_on_a_long_video_are_drawn_on_its_16_9_frame(tmp_path, monkeypatch):
+    from crcontent import graphic_templates as gt
     from crcontent.shorts import motion
 
     cmds = []
     monkeypatch.setattr(motion, "node", lambda: "node")
     monkeypatch.setattr(motion, "PROJECT", tmp_path)
     (tmp_path / "node_modules").mkdir()
-    monkeypatch.setattr(motion, "run", lambda cmd, **k: cmds.append(cmd))
+    monkeypatch.setattr(gt, "CACHE_DIR", tmp_path / "cache")
+
+    def fake_run(cmd, **k):
+        cmds.append(cmd)
+        if cmd[0] == "node":  # Remotion writes the clips it was given
+            for c in json.loads(Path(cmd[-1]).read_text(encoding="utf-8"))["clips"]:
+                Path(c["out"]).write_bytes(b"webm")
+
+    monkeypatch.setattr(motion, "run", fake_run)
     todo = [{"id": "Fact", "at": 3.0, "clip": "clip-1", "props": {}}]
     assert motion.overlay(tmp_path, "picture.mkv", todo, log=lambda *_: None, panel=(1920, 1080)) == "picture_gfx.mkv"
     graph = cmds[-1][cmds[-1].index("-filter_complex") + 1]
@@ -459,3 +469,70 @@ def test_a_split_in_the_silence_after_the_words_makes_a_silent_scene(tmp_path, m
     assert editor.revoice(job, log=lambda *_: None) == 0
     d = editor.draft(job)
     assert d["voices"][1] is None and d["script"]["scenes"][1]["seconds"] == 2.9  # silent: 2.5 s + the 0.4 s pad
+
+
+def test_a_graphic_drawn_once_is_kept_and_not_drawn_again(tmp_path, monkeypatch):
+    from crcontent import graphic_templates as gt
+    from crcontent.shorts import motion
+
+    drawn = []
+
+    def fake_run(cmd, **k):
+        if cmd[0] == "node":  # Remotion: writes each clip it was given
+            for c in json.loads(Path(cmd[-1]).read_text(encoding="utf-8"))["clips"]:
+                drawn.append(c["id"])
+                Path(c["out"]).write_bytes(b"webm")
+
+    monkeypatch.setattr(motion, "node", lambda: "node")
+    monkeypatch.setattr(motion, "PROJECT", tmp_path)
+    monkeypatch.setattr(gt, "CACHE_DIR", tmp_path / "cache")
+    (tmp_path / "node_modules").mkdir()
+    monkeypatch.setattr(motion, "run", fake_run)
+    todo = lambda: [{"id": "Fact", "at": 3.0, "clip": "c1", "props": {"text": "A"}},  # noqa: E731
+                    {"id": "Fact", "at": 9.0, "clip": "c2", "props": {"text": "B"}}]
+    motion.overlay(tmp_path, "picture.mkv", todo(), log=lambda *_: None)
+    assert drawn == ["Fact", "Fact"]
+    moved = todo()
+    moved[0]["at"], moved[1]["props"] = 5.0, {"text": "B changed"}  # moving one doesn't redraw it; editing one does
+    motion.overlay(tmp_path, "picture.mkv", moved, log=lambda *_: None)
+    assert drawn == ["Fact", "Fact", "Fact"]
+    assert (tmp_path / "gfx_00.webm").read_bytes() == b"webm"
+
+
+def _remotion_skipping(tmp_path, monkeypatch, skip_runs):
+    """Remotion that finishes without error but writes nothing on its first `skip_runs` runs."""
+    from crcontent import graphic_templates as gt
+    from crcontent.shorts import motion
+
+    runs = []
+
+    def fake_run(cmd, **k):
+        if cmd[0] == "node":
+            runs.append(1)
+            if len(runs) > skip_runs:
+                for c in json.loads(Path(cmd[-1]).read_text(encoding="utf-8"))["clips"]:
+                    Path(c["out"]).write_bytes(b"webm")
+
+    monkeypatch.setattr(motion, "node", lambda: "node")
+    monkeypatch.setattr(motion, "PROJECT", tmp_path)
+    monkeypatch.setattr(gt, "CACHE_DIR", tmp_path / "cache")
+    (tmp_path / "node_modules").mkdir(exist_ok=True)
+    monkeypatch.setattr(motion, "run", fake_run)
+    return motion, runs
+
+
+def test_a_graphic_remotion_didnt_write_is_drawn_again(tmp_path, monkeypatch):
+    motion, runs = _remotion_skipping(tmp_path, monkeypatch, skip_runs=1)
+    todo = [{"id": "Fact", "at": 3.0, "clip": "c1", "props": {"text": "A"}}]
+    assert motion.overlay(tmp_path, "picture.mkv", todo, log=lambda *_: None, strict=True) == "picture_gfx.mkv"
+    assert len(runs) == 2
+
+
+def test_a_long_video_stops_rather_than_finishing_without_its_graphics(tmp_path, monkeypatch):
+    import pytest
+
+    motion, _ = _remotion_skipping(tmp_path, monkeypatch, skip_runs=9)
+    todo = lambda: [{"id": "Fact", "at": 3.0, "clip": "c1", "props": {"text": "A"}}]  # noqa: E731
+    with pytest.raises(RuntimeError, match="render stopped"):
+        motion.overlay(tmp_path, "picture.mkv", todo(), log=lambda *_: None, strict=True)
+    assert motion.overlay(tmp_path, "picture.mkv", todo(), log=lambda *_: None) is None  # a Short: left out, as before

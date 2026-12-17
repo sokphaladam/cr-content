@@ -374,7 +374,10 @@ def still_key(template: str, props: dict, seconds: float, house: dict | None = N
 
     v = TEMPLATES[template]["version"] if template in TEMPLATES else 0
     # the bundle's name changes with the Remotion source: a redesigned template gets new previews, not cached old ones
-    design = _bundle_dir(motion.PROJECT).name
+    bundle = _bundle_dir(motion.PROJECT)
+    design = bundle.name
+    if design == "bundle":  # the desktop app's prebuilt one keeps its name: an app update changes its date instead
+        design += str((bundle / "index.html").stat().st_mtime_ns)
     return hashlib.sha1(json.dumps([template, v, props, round(seconds, 2), house or {}, design], sort_keys=True).encode()).hexdigest()[:20]
 
 

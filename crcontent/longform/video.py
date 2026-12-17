@@ -289,6 +289,7 @@ def scene_clip(chosen: dict, length: float, out: Path, size: tuple[int, int], lo
 
 
 JOIN_GROUP = 12  # clips dissolved together in one FFmpeg run (each open input holds decoded 1080p frames)
+JOIN_VERSION = 1  # bump when join() joins differently, so kept joined videos are made again
 
 
 CUT = 1 / 30  # a "hard cut" is a one-frame xfade, so every clip keeps the start time the timeline gave it
@@ -386,6 +387,13 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     work.mkdir()
 
     log(f"      {len(tl.slots)} scenes at {size[0]}x{size[1]}")
+    clock = [time.perf_counter()]
+    took: list[tuple[str, float]] = []  # how long each stage took, logged at the end (to find what's slow)
+
+    def lap(name: str) -> None:
+        t = time.perf_counter()
+        took.append((name, t - clock[0]))
+        clock[0] = t
     last = len(tl.slots) - 1
     from . import package as packages
 
@@ -417,8 +425,8 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
         part.replace(clips[k])
         done[0] += 1
         log(f"      scene {tl.slots[k].scene:02d} rendered")
-        # scenes are 0-70% of this step's bar; join, graphics and the final encode report their own
-        report(0.7 * done[0] / len(todo), f"Scene clips: {done[0]} of {len(todo)} made")
+        # one bar for the whole step: scenes 0-40%, join 40-50%, graphics 50-60%, the final encode 60-100%
+        report(0.4 * done[0] / len(todo), f"Scene clips: {done[0]} of {len(todo)} made")
 
     if todo:
         report(0, f"Scene clips: 0 of {len(todo)} made")
@@ -426,13 +434,27 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
         list(pool.map(one, todo))
     ways = [transition(entries[k], fade) for k in range(len(clips) - 1)]
     planned = any("transition" in e for e in entries)
-    log(f"      joining with {'the planned transitions' if planned else f'{fade:.1f}s dissolves'}")
-    report(0.75, f"Joining {len(clips)} scenes with their transitions")
-    linked = [work / c.name for c in clips]  # join reads its inputs from work/; a hard link copies nothing
-    for c, w in zip(clips, linked):
-        os.link(c, w)
-    join(linked, tl, fade, work, "joined.mp4", ways)
+    lap(f"scene clips ({len(todo)} made)")
+    # the joined video, kept between renders too: the same clips, times and transitions join to the same file
+    joins = kept / "joined"
+    joins.mkdir(exist_ok=True)
+    seen = json.dumps([[c.name for c in clips], [s.start for s in tl.slots], ways, fade, JOIN_VERSION], default=str)
+    done_join = joins / f"joined-{hashlib.sha1(seen.encode()).hexdigest()[:12]}.mp4"
+    for old in set(joins.glob("*.mp4")) - {done_join}:
+        old.unlink(missing_ok=True)
+    if done_join.exists():
+        log("      scenes and transitions unchanged since the last render: joined video kept")
+        os.link(done_join, work / "joined.mp4")
+    else:
+        log(f"      joining with {'the planned transitions' if planned else f'{fade:.1f}s dissolves'}")
+        report(0.4, f"Joining {len(clips)} scenes with their transitions")
+        linked = [work / c.name for c in clips]  # join reads its inputs from work/; a hard link copies nothing
+        for c, w in zip(clips, linked):
+            os.link(c, w)
+        join(linked, tl, fade, work, "joined.mp4", ways)
+        os.link(work / "joined.mp4", done_join)  # kept once whole: join writes it in one go before returning
 
+    lap("join")
     log("      voice track")
     voice_track(tl, job / "voice", work / "voice.wav")
     run(["ffmpeg", "-y", "-hide_banner", "-i", "joined.mp4", "-i", "voice.wav", "-map", "0:v", "-map", "1:a",
@@ -448,16 +470,19 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     profile = channel_profiles.PROFILES.get(pkg["id"]) if pkg else None
     house = packages.graphics_house(pkg) if pkg else gt.house(
         channel_profiles.theme_captions(profile, script.lang), script.lang, LANGS[script.lang].font_file)
+    lap("voice track")
     todo = tl_edits.graphic_clips(timeline_edits(job), tl.total, house, log=log,
                                   frame_at=tl_edits.frame_taker(work, "joined.mp4", log))  # tutorial zooms, spotlights
     if todo:
-        report(0.85, f"Drawing {len(todo)} graphic{'s' if len(todo) != 1 else ''} (Remotion)")
-        drawn = motion.overlay(work, picture, todo, log, panel=size)
+        report(0.5, f"Drawing {len(todo)} graphic{'s' if len(todo) != 1 else ''} (Remotion)")
+        # strict: a long video never quietly finishes without the graphics the editor shows
+        drawn = motion.overlay(work, picture, todo, log, panel=size, strict=True)
         if drawn:
             picture = drawn
         else:
             log(f"      ! {len(todo)} graphic(s) from the editor couldn't be drawn and are NOT in this video")
 
+    lap(f"graphics ({len(todo)})")
     tracks = playlist(cfg, script.title)
     bed, used = None, []
     if tracks:
@@ -510,7 +535,10 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
         log("      music lane muted in the editor: no music")
         bed, used = None, []  # nor in the credits
     kw = dict(music=bed, music_volume=float(cfg["music"]["volume"]) * edits.track("music").volume, fade_out=1.0,
-              progress=progress_reporter(log), effects=effects + clips, voice_gain=lanes["voice_gain"],
+              progress=lambda f, d="": report(0.6 + 0.4 * f, d or f"Encoding the final video ({f:.0%})"), effects=effects + clips, voice_gain=lanes["voice_gain"],
               music_duck=lanes["music_duck"])
+    lap("music, captions and sounds")
     enc = export(work, picture, "text.ass", final, kw.pop("music"), log, cfg["render"]["encoder"], **kw)
+    lap("final encode")
+    log("      took: " + " · ".join(f"{name} {int(sec // 60)}:{int(sec % 60):02d}" for name, sec in took))
     return {"cues": cue_list, "music": [str(t) for t in used], "encoder": enc}

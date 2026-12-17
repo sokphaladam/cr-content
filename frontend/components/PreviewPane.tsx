@@ -19,6 +19,8 @@ const SONG_STEPS = ["Lyrics", "Compose", "Lyric timing"];
 const MUSIC_VIDEO_STEPS = ["Lyric timing", "Beats and footage", "Captions", "Final render"];
 const SYNC_STEPS = ["Read lyrics", "Lyric timing"];
 const LONG_STEPS = ["Read the script", "Voiceover", "Timing", "Footage", "Storyboard"]; // up to the storyboard to check
+// rendering an approved storyboard goes on to the engine's steps 6-7 (crcontent/longform STEPS = 7)
+const LONG_RENDER_STEPS = [...LONG_STEPS, "Render", "Captions, description, credits"];
 // Shorts Mode: 1-5 build the pre-flight report to approve, 6-7 render the approved Short
 const SHORT_STEPS = ["Read the plan", "Voiceover", "Timing", "Footage", "Pre-flight", "Render", "Cover and metadata"];
 const stepsFor = (job: Job | null) =>
@@ -29,7 +31,7 @@ const stepsFor = (job: Job | null) =>
       : job?.kind === "lyrics_sync"
         ? SYNC_STEPS
         : job?.kind === "long_video"
-          ? LONG_STEPS
+          ? (job.step > 5 ? LONG_RENDER_STEPS : LONG_STEPS)
           : job?.kind === "short"
             ? SHORT_STEPS
             : STEPS;
@@ -245,6 +247,45 @@ function ScenePreview({ scene, index, total, lang }: { scene: Scene; index: numb
   );
 }
 
+const clockOf = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+/** How long the job has been going and each step took, as this page saw it (steps already done when the page
+ *  opened have no time). Kept per job id, so a new render starts from zero. */
+type Seen = { id: string; start: number; at: Record<number, number>; end: number | null };
+
+function useStepTiming(job: Job | null) {
+  const [s, setSeen] = useState<Seen | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const running = job?.status === "running" || job?.status === "queued";
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [running]);
+  const id = job?.id, status = job?.status, step = job?.step ?? 0;
+  useEffect(() => {
+    if (!id) return;
+    const t = Date.now();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- records when the job reached this step: an outside event
+    setSeen((prev) => {
+      const cur = prev?.id === id ? prev : { id, start: t, at: {}, end: null };
+      const at = status === "running" && cur.at[step] === undefined ? { ...cur.at, [step]: t } : cur.at;
+      const end = status !== "running" && status !== "queued" ? cur.end ?? t : null;
+      return at === cur.at && end === cur.end && cur === prev ? prev : { ...cur, at, end };
+    });
+  }, [id, status, step]);
+  if (!job || !s || s.id !== job.id) return { elapsed: "", took: {} as Record<number, string> };
+  const took: Record<number, string> = {};
+  for (const [k, t] of Object.entries(s.at)) {
+    const next = s.at[Number(k) + 1] ?? (job.step > Number(k) || !running ? s.end ?? now : undefined);
+    if (next !== undefined) took[Number(k)] = clockOf(next - t);
+  }
+  return { elapsed: clockOf((s.end ?? now) - s.start), took };
+}
+
 /** "about 2 min left" from how fast the current step has been going since it started reporting. */
 function useTimeLeft(step: number, progress: number | null | undefined) {
   const start = useRef<{ step: number; at: number; from: number } | null>(null);
@@ -272,8 +313,25 @@ function Progress({ job, title }: { job: Job | null; title: string }) {
   }, [job?.log.length]);
   const step = job?.step ?? 0;
   const finished = job?.status === "done";
+  const failed = job?.status === "error";
   const progress = job?.status === "running" ? job.progress : null;
   const timeLeft = useTimeLeft(step, progress);
+  const timing = useStepTiming(job);
+  const lines = job?.log ?? [];
+  // the engine marks problems the video still renders with by "!" (no music, a graphic that couldn't be drawn)
+  const warnings = lines.map((l) => l.trim()).filter((l) => l.startsWith("!")).map((l) => l.replace(/^!\s*/, ""));
+  // what it's doing now, in its own words, when the step reports no detail of its own
+  const latest = [...lines].reverse().map((l) => l.trim()).find((l) => l && !l.startsWith("!") && !/^\[\d+\/\d+\]/.test(l)) ?? "";
+  const steps = stepsFor(job);
+  const [showLog, setShowLog] = useState(false);
+  async function copyError() {
+    try {
+      await navigator.clipboard.writeText(`${title}\n${job?.error ?? ""}\n\n${lines.join("\n")}`);
+      toast("Copied the error and the render log.", "success");
+    } catch {
+      toast("Couldn't copy. Open the details and select the text.", "error");
+    }
+  }
   const [stoppingId, setStoppingId] = useState<string | null>(null); // per job: a new job starts unstopped
   const stopping = !!job && stoppingId === job.id;
   const toast = useToast();
@@ -292,7 +350,14 @@ function Progress({ job, title }: { job: Job | null; title: string }) {
   return (
     <div className="flex h-full flex-col gap-3.5 px-5 pt-7 pb-4">
       <div className="flex items-start justify-between gap-3">
-        <p className="m-0 font-display text-xl leading-tight font-bold">{title}</p>
+        <div className="grid min-w-0 gap-1">
+          <p className="m-0 font-display text-xl leading-tight font-bold">{title}</p>
+          <p className="m-0 text-xs text-white/60 tabular-nums">
+            {failed ? "Stopped with an error" : finished ? "Done" : job?.status === "queued" ? "Waiting for the previous render to finish"
+              : `Step ${Math.max(step, 1)} of ${steps.length}`}
+            {timing.elapsed ? ` · ${finished || failed ? "took" : "elapsed"} ${timing.elapsed}` : ""}
+          </p>
+        </div>
         {stoppable && (
           <Button size="sm" variant="ghost" loading={stopping} disabled={stopping} icon={<Square className="size-3.5" />} onClick={() => void stop()}
             title="Stops at the next step. Footage, voice and files made so far are kept.">
@@ -301,22 +366,29 @@ function Progress({ job, title }: { job: Job | null; title: string }) {
         )}
       </div>
       <ol className="m-0 grid list-none gap-2 p-0">
-        {stepsFor(job).map((label, i) => {
+        {steps.map((label, i) => {
           const n = i + 1;
           const done = finished || n < step;
           const active = !finished && n === step;
+          const broke = active && failed;
           return (
-            <li key={label} className={`flex items-center gap-2.5 text-md ${done ? "text-white/85" : active ? "font-semibold text-white" : "text-white/45"}`}>
+            <li key={label} className={`flex items-start gap-2.5 text-md ${broke ? "text-[#ff9a8f]" : done ? "text-white/85" : active ? "font-semibold text-white" : "text-white/45"}`}>
               <span
-                className={`grid size-[22px] place-items-center rounded-full text-sm font-semibold ${
-                  done ? "bg-white/15" : active ? "animate-pulse bg-caption text-media" : "border border-white/30"
+                className={`grid size-[22px] shrink-0 place-items-center rounded-full text-sm font-semibold ${
+                  broke ? "bg-[#ff9a8f]/20" : done ? "bg-white/15" : active ? "animate-pulse bg-caption text-media" : "border border-white/30"
                 }`}
               >
-                {done ? <Check className="size-3.5" /> : n}
+                {broke ? "!" : done ? <Check className="size-3.5" /> : n}
               </span>
               <span className="grid min-w-0 flex-1 gap-1">
-                {label}
-                {active && (progress != null || job?.detail) && (
+                <span className="flex justify-between gap-2">
+                  {label}
+                  {done && timing.took[n] && <span className="text-xs font-normal text-white/45 tabular-nums">{timing.took[n]}</span>}
+                </span>
+                {active && !failed && progress == null && !job?.detail && latest && (
+                  <span className="truncate text-xs font-normal text-white/60">{latest}</span>
+                )}
+                {active && !failed && (progress != null || job?.detail) && (
                   <span className="grid gap-1 font-normal">
                     {progress != null && (
                       <span
@@ -344,10 +416,43 @@ function Progress({ job, title }: { job: Job | null; title: string }) {
           );
         })}
       </ol>
-      <pre ref={log} aria-live="polite" className="m-0 flex-1 overflow-auto font-mono text-xs leading-normal break-words whitespace-pre-wrap text-white/55">
-        {job?.log.length ? job.log.join("\n") : job?.status === "queued" ? "Waiting for the previous render to finish…" : "Starting…"}
-        {job?.status === "error" && <span className="mt-2 block text-[#ff9a8f]">{job.error}</span>}
-      </pre>
+      {failed && (
+        <div role="alert" className="grid gap-2 rounded-lg border border-[#ff9a8f]/40 bg-[#ff9a8f]/10 p-3 text-sm">
+          <p className="m-0 font-semibold text-[#ff9a8f]">{job?.cancelled ? "Stopped" : `${steps[step - 1] ?? "The render"} failed`}</p>
+          <p className="m-0 break-words text-white/85">{job?.error}</p>
+          {!job?.cancelled && (
+            <>
+              <p className="m-0 text-xs text-white/60">
+                {job?.kind === "long_video"
+                  ? "It already tried once more by itself. Files made so far are kept, so rendering again only redoes what's missing. The full error is in render-errors.log in the video's folder."
+                  : "Files made so far are kept, so rendering again only redoes what's missing."}
+              </p>
+              <Button size="sm" variant="secondary" className="justify-self-start" icon={<Copy className="size-3.5" />} onClick={() => void copyError()}>
+                Copy error details
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {warnings.length > 0 && (
+        <div className="grid gap-1 rounded-lg border border-caption/40 bg-caption/10 p-3 text-xs">
+          <p className="m-0 font-semibold text-caption">
+            {warnings.length === 1 ? "1 thing to know" : `${warnings.length} things to know`} about this video
+          </p>
+          {warnings.map((w, k) => <p key={k} className="m-0 text-white/80">{w}</p>)}
+        </div>
+      )}
+      <div className="mt-auto grid min-h-0 gap-1.5">
+        <button type="button" onClick={() => setShowLog((s) => !s)} aria-expanded={showLog}
+          className="cursor-pointer justify-self-start bg-transparent p-0 text-xs text-white/55 underline-offset-2 hover:underline">
+          {showLog ? "Hide details" : `Show details${lines.length ? ` (${lines.length} lines)` : ""}`}
+        </button>
+        {showLog && (
+          <pre ref={log} className="m-0 max-h-56 overflow-auto rounded-md bg-black/25 p-2 font-mono text-xs leading-normal break-words whitespace-pre-wrap text-white/55">
+            {lines.length ? lines.join("\n") : "Nothing yet."}
+          </pre>
+        )}
+      </div>
     </div>
   );
 }
