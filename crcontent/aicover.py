@@ -245,5 +245,9 @@ def make(job: Path, video: Path, size: tuple[int, int], lang: str, idea: str = "
     style = plan["style"] if plan["style"] in thumbs.THUMB_STYLES else "bold"
     if typeset:  # the words are in the picture: draw it plain, no second headline on top
         return {"text": "", "emphasis": "", "style": style, "at": round(plan["moment"], 2), "image": project_path(out)}
-    return {"text": plan["text"].strip(), "emphasis": plan["emphasis"].strip(), "style": style,
+    # Khmer: the layout Nano Banana draws in English (ribbon tag, headline, sticker badge), drawn by us in the
+    # channel's Khmer face (captions "poster" style): "tag | headline | badge"
+    tag, badge = plan.get("tag", "").strip(), plan.get("badge", "").strip()
+    text = " | ".join([tag, plan["text"].strip(), badge]) if tag or badge else plan["text"].strip()
+    return {"text": text, "emphasis": plan["emphasis"].strip(), "style": "poster",
             "at": round(plan["moment"], 2), "image": project_path(out)}

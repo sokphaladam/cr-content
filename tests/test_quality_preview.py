@@ -393,3 +393,12 @@ def test_mark_public_domain_records_a_licence_and_keeps_an_existing_one(tmp_path
     assert qp.mark_public_domain(qp.LicenceRequest(rel="cache/x.jpg")) == {"licence": "CC BY"}
     with pytest.raises(HTTPException):
         qp.mark_public_domain(qp.LicenceRequest(rel="../outside.jpg"))
+
+
+def test_khmer_full_stop_ends_a_sentence():
+    """A Khmer script's last line ends with ។: it isn't "mid-sentence" (the check knew only . ! ? 。)."""
+    from crcontent.quality_preview import TERMINAL
+    from crcontent.shorts.preflight import TERMINAL as SHORTS_TERMINAL
+
+    for t in (TERMINAL, SHORTS_TERMINAL):
+        assert t.search("គឺរូបភាពព្រិលៗ ដែលវាចេះអាន។") and t.search("ចប់៕") and not t.search("ដែលវាចេះអាន")

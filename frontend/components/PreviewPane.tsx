@@ -677,6 +677,7 @@ const THUMB_STYLES: { value: ThumbStyle; label: string }[] = [
   { value: "bold", label: "Bold" },
   { value: "box", label: "Box" },
   { value: "stacked", label: "Stacked" },
+  { value: "poster", label: "Poster (tag | headline | badge)" },
   { value: "designed", label: "Designed" },
   { value: "magazine", label: "Magazine" }, // one-cover music videos: the character in front of huge words (else Bold)
 ];

@@ -23,7 +23,14 @@ SOURCES = {
     "Inter": "inter/Inter[opsz,wght].ttf",
     "Montserrat": "montserrat/Montserrat[wght].ttf",
     "Oswald": "oswald/Oswald[wght].ttf",
+    # Khmer
+    "Koulen": "koulen/Koulen-Regular.ttf",
+    "Moul": "moul/Moul-Regular.ttf",
+    "Battambang": "battambang/Battambang-Bold.ttf",
+    "Hanuman": "hanuman/Hanuman[wght].ttf",
+    "Kantumruy Pro": "kantumruypro/KantumruyPro[wght].ttf",
 }
+FILES = {name: file for faces in FONTS.values() for name, file in faces.items()}
 MAX_BYTES = 20 << 20
 
 
@@ -39,15 +46,14 @@ def catalog() -> list[dict]:
     """Each downloadable font: whether this PC has it (in the app's folder or the OS) and which channels use it."""
     out = []
     for family in SOURCES:
-        used_by = []  # "Hidden History Files headline", "Wildlife Facts captions"
+        script = FONTS["km"] if family in FONTS["km"] else FONTS["en"]
+        used_by = []  # "Hidden History Files headline", "Wildlife Facts captions"; the first choice for its script
         for p in PROFILES.values():
-            if p.headline_font_preferences[:1] == [family]:
-                used_by.append(f"{p.display_name} headline")
-            if p.caption_font_preferences[:1] == [family]:
-                used_by.append(f"{p.display_name} captions")
-            if p.emphasis_font_preferences[:1] == [family]:
-                used_by.append(f"{p.display_name} emphasis")
-        out.append({"family": family, "installed": font_path(FONTS["en"][family]) is not None, "used_by": used_by,
+            for role, prefs in (("headline", p.headline_font_preferences), ("captions", p.caption_font_preferences),
+                                ("emphasis", p.emphasis_font_preferences)):
+                if next((f for f in prefs if f in script), None) == family:
+                    used_by.append(f"{p.display_name} {role}")
+        out.append({"family": family, "installed": font_path(FILES[family]) is not None, "used_by": used_by,
                     "weight": WEIGHT_NAMES.get(FONT_WEIGHTS.get(family, 700), "Bold")})
     return out
 
@@ -92,7 +98,7 @@ def download(family: str) -> dict:
             font = _static(font, family, FONT_WEIGHTS.get(family, 700))
     except Exception as e:  # a broken or unexpected file never lands in the folder
         raise FontError(f"{family} downloaded, but the file couldn't be read: {e}") from e
-    target = folder() / FONTS["en"][family]
+    target = folder() / FILES[family]
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(".part")
     font.save(str(tmp))

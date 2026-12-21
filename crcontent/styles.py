@@ -35,6 +35,12 @@ FONTS: dict[str, dict[str, str]] = {
         "Oswald": "Oswald-Bold.ttf",
     },
     "km": {
+        # the channel profiles' Khmer faces (Google Fonts; listed only when installed)
+        "Koulen": "Koulen-Regular.ttf",
+        "Moul": "Moul-Regular.ttf",
+        "Battambang": "Battambang-Bold.ttf",
+        "Hanuman": "Hanuman-Bold.ttf",
+        "Kantumruy Pro": "KantumruyPro-Bold.ttf",
         "Khmer OS Battambang": "KhmerOSbattambang.ttf",
         "Khmer OS Siemreap": "KhmerOSsiemreap.ttf",
         "Khmer OS Content": "KhmerOScontent.ttf",
@@ -64,7 +70,7 @@ MAC_FILES: dict[str, str] = {
 # The weight each brand face is drawn at (its file is cut at this weight; see fonts.py). Any other font is drawn
 # bold, as before. libass takes the number as the style's weight, so it never thickens a face that has no bold.
 FONT_WEIGHTS = {"Inter": 500, "Montserrat": 500, "Cinzel": 800, "Oswald": 700, "Anton": 400, "Bebas Neue": 400,
-                "Cormorant Garamond": 700}
+                "Cormorant Garamond": 700, "Koulen": 400, "Moul": 400}
 
 
 def ass_weight(family: str) -> int:

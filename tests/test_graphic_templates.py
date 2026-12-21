@@ -39,6 +39,7 @@ def test_fact_keeps_its_old_position_and_counts_whole_numbers():
     props, _ = gt.validate("Fact", {"shown": "1,200", "unit": "years", "y": 300})
     assert props["y"] == 960 and props["at_y"] == 0.3  # drawn centred, moved up to 30 % (576 px, where it was)
     assert props["value"] == 1200 and props["unit"] == "YEARS"
+    assert gt.validate("Fact", {"shown": "630", "unit": "nm", "y": 300})[0]["unit"] == "nm"  # a symbol keeps its case
     assert gt.validate("Fact", {"shown": "2.5 MILLION"})[0]["value"] is None
 
 
@@ -171,3 +172,11 @@ def test_a_full_card_takes_the_caption_band_only_while_its_lane_is_on():
     assert gt.card_windows(s) == [(20, 24.5)]
     s.tracks["graphics"] = s.track("graphics").model_copy(update={"hidden": True})
     assert gt.card_windows(s) == []
+
+
+def test_khmer_length_counts_what_takes_room_on_the_line():
+    """Marks drawn above or below a Khmer letter don't count: a 16-letter Khmer headline fits a 16 limit."""
+    h = "គួរឱ្យស្រឡាញ់ ឬក៏សាហាវ?"
+    assert len(h) == 23 and gt.shown_len(h) == 16
+    assert not gt.validate("WildlifePoster", {"headline": h})[1]
+    assert gt.validate("WildlifePoster", {"headline": "Seventeen letters"})[1]  # English unchanged

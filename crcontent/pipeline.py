@@ -2258,7 +2258,8 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
         heads = card_windows(script, OWN_HEADLINE)  # a paper hook draws the scene's headline itself
         for scene, (_, words, length) in zip(script.scenes, timed):
             words = [w for w in words if not any(a <= t + (w.start + w.end) / 2 < b for a, b in cards)]
-            headline = "" if any(a < t + length and t < b for a, b in heads) else scene.on_screen_text
+            # 0.1 s: a hook that ends on the cut (rounding) mustn't take the next scene's headline too
+            headline = "" if any(a < t + length - 0.1 and t < b - 0.1 for a, b in heads) else scene.on_screen_text
             caption_scenes.append((t, t + length, words, headline, set(scene.keywords)))
             overlays += overlay_lines(scene.texts, t, t + length, profile)
             t += length

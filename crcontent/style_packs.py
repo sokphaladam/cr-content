@@ -23,7 +23,7 @@ PACKS = {
     "wildlife_poster": {"label": "Wildlife Poster", "accent": "#FACC15", "paper": "#F4F1EA",
                         "question": "PaperQuestion", "banner": "PaperBanner", "clue": "PaperClue", "answer": "PaperAnswer",
                         "end": "WildlifePoster",
-                        "of": {"Fact": "PaperFact", "LowerThird": "PaperTag", "SplitCompare": "PaperCompare"}},
+                        "of": {"Fact": "PaperFact", "LowerThird": "PaperTag", "SplitCompare": "PaperCompare", "Process": "PaperSteps"}},
     "history_paper": {"label": "History Paper", "accent": "#B99A60", "paper": "#EDE3CC",
                       "question": "HistQuestion", "banner": "HistBanner", "clue": "HistClue", "answer": "HistVerdict",
                       "end": "HistEndCard",
@@ -34,11 +34,12 @@ HIGH = 70                 # tension from which the cut into the next scene tears
 RIP_SEC = 0.8
 POSTER_SEC = 4.5
 CALM = {"explanation", "relief", "complication", "delayed_reveal", "callback"}
-QUESTION = re.compile(r"[^.?!]*\?")
+QUESTION = re.compile(r"[^.?!។]*\?")  # ។: the Khmer full stop ends a sentence too
+KHMER = re.compile(r"[\u1780-\u17FF]")
 
 
 def _first_sentence(text: str, n: int) -> str:
-    s = re.split(r"(?<=[.!?])\s", text.strip(), maxsplit=1)[0].rstrip(".!")
+    s = re.split(r"(?<=[.!?។])\s", text.strip(), maxsplit=1)[0].rstrip(".!។")
     return ed._fit(s, n)
 
 
@@ -184,13 +185,22 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
         role, text, d = b["role"], sc.on_screen_text.strip(), {}
         last = i == n - 1
         spec = (p.graphic if (p := matched.get(i)) else "") or ""
+        badge = ""
+        if i == 0 and not wide and not hist and spec.split("|")[0].strip().lower() in ("label", "name", "subject"):
+            # the opening's name label becomes the hook's badge: the hook headline still opens the video
+            badge, spec = spec.partition("|")[2].strip(), ""
         g = lambda t, props, why, at=0.2, most=3.0: make(t, s0 + at, min(most, L - at), props, i, why)  # noqa: E731
         if spec:
             d = ed.script_graphic(spec, s0, L, i, None, make)
             if d and d["clip"]["template"] in look["of"]:  # redrawn in the pack's look
                 t = look["of"][d["clip"]["template"]]
-                d = make(t, d["clip"]["start"], d["clip"]["duration"], {k: v for k, v in d["clip"]["props"].items()
-                         if k in {f["key"] for f in ed.gt.TEMPLATES[t]["fields"]}}, i, d["reason"])
+                props = {k: v for k, v in d["clip"]["props"].items() if k in {f["key"] for f in ed.gt.TEMPLATES[t]["fields"]}}
+                top, _, line = (x.strip() for x in text.partition("|"))
+                if t == "PaperSteps":  # the card carries the on-screen line ("រីទីន 4 ស្រទាប់ | មនុស្សមានតែ 1")
+                    props["title"] = ed._fit(text, 60)
+                elif t == "PaperFact" and text:  # "ក្រោមពន្លឺក្រហម | លោតខ្លីរាល់ដង": above and under the number
+                    props |= {"label": ed._fit(top, 40), "note": ed._fit(line, 40)}
+                d = make(t, d["clip"]["start"], d["clip"]["duration"], props, i, d["reason"])
         elif i == 0 and wide:
             row["skipped"] = "a long video opens with its own intro"
         elif i == 0 and hist:
@@ -198,7 +208,9 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
                                "headline": ed._fit(text or script.title, 70), "tagline": "", "stamp": "Case open", "drawing": drawing},
                   "The hook: the case-file page, torn open onto the footage after ~2 s.", at=0.0, most=4.0)
         elif i == 0:
-            d = g("PaperHook", {"badge": ed._fit(name or "", 24), "headline": ed._fit(text or script.title, 60)},
+            # the beat's question ("ហេតុអ្វីគ្មានសំណាញ់?") reads as the hook; else the on-screen title's main part
+            head = b["question"] or text.rpartition("|")[2].strip() or script.title
+            d = g("PaperHook", {"badge": ed._fit(badge or name or "", 32), "headline": ed._fit(head, 60)},
                   "The hook: the headline big in the top half, the captions stay free.", at=0.0, most=4.0)
         elif role == "curiosity_gap":
             q = b["question"] or (m.group(0).strip() if (m := QUESTION.search(sc.narration)) else "")
@@ -226,7 +238,9 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
             clue_n = 1 + sum(x["clip"]["template"] == look["clue"] for x in decisions)
             d = g(look["clue"], {"label": "Evidence" if hist else f"Clue {clue_n}", "text": ed._fit(text or _first_sentence(sc.narration, 60), 60)}, "Answers part of the question, small.")
         elif role == "final_payoff" and not (last and end_card and L < POSTER_SEC + 2.5):
-            answer = {"answer": ed._fit(text or _first_sentence(sc.narration, 80), 80)}
+            answer = {"answer": ed._fit(text.partition("|")[0].strip() or _first_sentence(sc.narration, 80), 80)}
+            if not hist:
+                answer["stamp"] = "ចម្លើយ" if KHMER.search(sc.narration) else "Answer"
             if hist:  # never SOLVED on its own: the creator raises it when the research says so
                 answer["verdict"] = "Still unsolved" if UNSOLVED.search(sc.narration) else "Most likely"
             d = g(look["answer"], answer,
@@ -248,7 +262,9 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
         if last and end_card:
             sec = min(POSTER_SEC, L)
             end = ({"headline": "Discover the Files History Forgot", "tagline": "follow for more", "handle": "", "drawing": drawing}
-                   if hist else {"badge": "Protect our", "headline": "Wildlife", "footer": "Follow for more",
+                   if hist else {**({"badge": "ជួយការពារ", "headline": "សត្វព្រៃ", "footer": "តាមដានដើម្បីមើលបន្ថែម"}
+                                    if KHMER.search(script.title + sc.narration) else
+                                    {"badge": "Protect our", "headline": "Wildlife", "footer": "Follow for more"}),
                                  # the caption's closing question fills the space under the headline (captions are off)
                                  "body": ed._fit(qs[-1].strip(), 90) if (qs := QUESTION.findall(script.caption)) else ""})
             p = make(look["end"], s0 + L - sec, sec, end, i,

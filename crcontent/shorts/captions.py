@@ -9,7 +9,7 @@ covers.SAFE holds those edges.
 English and Khmer both work: each language has its own fonts (longform.video._fonts) and libass shapes Khmer with
 HarfBuzz (finalize uses shaping=complex). Emoji in the sheet's text are drawn by finalize (emoji.py).
 """
-from ..captions import _balance, _case, _esc, _hook_events, _rounded, _text_width, _ts
+from ..captions import _balance, _case, _esc, _hook_events, _rounded, _text_width, _ts, _words, khmer_groups, BREAK
 from ..config import HEIGHT, LANGS, WIDTH
 from ..highlights.covers import SAFE
 from ..longform.parse import Script
@@ -56,9 +56,11 @@ def groups(words: list[Word], n: int) -> list[list[Word]]:
     return [g for g in out if g]
 
 
-def _fit(text: str, family: str, px: int, lang: str, width: float, lines: int = 2) -> tuple[list[str], int]:
-    """`text` balanced over at most `lines` rows at the biggest size from `px` down that fits `width`."""
-    words = text.split()
+def _fit(text: str, family: str, px: int, lang: str, width: float, lines: int = 2,
+         words: list[str] | None = None) -> tuple[list[str], int]:
+    """`text` balanced over at most `lines` rows at the biggest size from `px` down that fits `width`; `words`: its
+    words already split (captions._words form), else split here."""
+    words = words or _words(text, lang)
     for size in [px, *(round(px * f) for f in (0.9, 0.8, 0.7, 0.6))]:
         for n in range(1, min(lines, len(words)) + 1):
             rows = _balance(words, n, lambda t, s=size: _text_width(t, family, s, lang))
@@ -96,16 +98,22 @@ def caption_events(words: list[Word], at: float, family: str, lang: str, n: int,
     `until` at most."""
     out = []
     keys = key_words(words) if look.get("key") else set()
-    gs = groups(words, n)
+    gs = khmer_groups(words) if lang == "km" else groups(words, n)
     for gi, g in enumerate(gs):
         g_end = gs[gi + 1][0].start if gi + 1 < len(gs) else min(g[-1].end + 0.3, until - at)
         texts = [_esc(_case(w.text, "upper", lang)) for w in g]
-        rows, size = _fit(" ".join(texts), family, look["px"], lang, RIGHT - LEFT)
+        rows, size = _fit(" ".join(texts), family, look["px"], lang, RIGHT - LEFT,
+                          words=[t + (BREAK if w.glue else "") for t, w in zip(texts, g)])
         # each row is drawn as its words, so the spoken one can be coloured; rows were balanced on the plain text
+        # (counted by letters: Khmer rows have no spaces between a phrase's words)
         per_row, k = [], 0
         for r in rows:
-            per_row.append(list(range(k, k + len(r.split()))))
-            k += len(r.split())
+            idx, letters = [], len(r.replace(" ", ""))
+            while k < len(texts) and letters > 0:
+                letters -= len(texts[k].replace(" ", ""))
+                idx.append(k)
+                k += 1
+            per_row.append(idx)
         for wi, w in enumerate(g):
             s = at + w.start
             e = at + (g[wi + 1].start if wi + 1 < len(g) else g_end)
@@ -116,7 +124,8 @@ def caption_events(words: list[Word], at: float, family: str, lang: str, n: int,
                    if wi == 0 and lo != hi else "")
             colour = [look["hi"] if j == wi else look["key"] if id(g[j]) in keys else look["base"]
                       for j in range(len(g))]
-            body = r"\N".join(" ".join(f"{{\\1c{colour[j]}}}{texts[j]}" for j in idx) for idx in per_row)
+            body = r"\N".join("".join(("" if j == idx[0] or g[j - 1].glue else " ") + f"{{\\1c{colour[j]}}}{texts[j]}"
+                                       for j in idx) for idx in per_row)
             out.append(f"Dialogue: 1,{_ts(s)},{_ts(e)},Caption,,0,0,0,,{{\\an5\\pos({CX},{y})\\fs{size}"
                        f"{pop}}}{body}")
     return out

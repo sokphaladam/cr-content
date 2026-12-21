@@ -4,7 +4,7 @@ import { Copy, Play, Scissors, Square, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { API_BASE, api, type CaptionStyle, type Clip, type GraphicStill, type Lang, type TemplateField, type TimelineCatalog } from "@/lib/api";
 import { MIN_LEN } from "@/lib/clips";
-import { fieldError, templateDefaults, templateErrors } from "@/lib/templates";
+import { fieldError, shownLength, templateDefaults, templateErrors } from "@/lib/templates";
 import { houseOf } from "./LivePreview";
 import { SecondsInput } from "./SceneCard";
 import { Button, Field } from "./ui";
@@ -86,7 +86,7 @@ function PropField({ f, value, onChange }: { f: TemplateField; value: string | n
     <div className="grid min-w-0 gap-1">
       <label htmlFor={id} className="text-sm text-ink-soft">
         {f.label}
-        {f.max_len ? <span className="ml-1 text-2xs">({String(value).length}/{f.max_len})</span> : null}
+        {f.max_len ? <span className="ml-1 text-2xs">({shownLength(String(value))}/{f.max_len})</span> : null}
       </label>
       {f.type === "choice" ? (
         <select id={id} className="field-input h-8 py-0 text-sm" value={String(value)} onChange={(e) => onChange(e.target.value)} aria-invalid={!!error}>

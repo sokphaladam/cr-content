@@ -25,6 +25,15 @@ def _f(key, kind, default, label="", **limits) -> dict:
     return {"key": key, "type": kind, "default": default, "label": label or key.replace("_", " ").capitalize(), **limits}
 
 
+# Khmer marks drawn above or below a letter (a coeng + its subscript, vowel signs, diacritics) take no room on the
+# line: a text's length is what you see (as captions._thumb_width measures a cover), so Khmer gets the same room
+STACKED = re.compile("\u17D2.|[\u17B7-\u17BD\u17C6-\u17D1\u17DD\u200B]")
+
+
+def shown_len(text: str) -> int:
+    return len(STACKED.sub("", text))
+
+
 def _text(key, default, max_len, label="", required=False, group="content"):
     return _f(key, "text", default, label, max_len=max_len, required=required, group=group)
 
@@ -147,8 +156,12 @@ TEMPLATES = {
     "PaperBanner": _t("Paper banner", "What's at stake, in a few words, on a torn banner with a red marker line.", 3, [
         _text("text", "Seen = eaten", 28, "Text", required=True), *_paper()], place={"y": 0.32, "enter": "none", "exit": "fade"}),
     "PaperFact": _t("Paper fact sticker", "The number the voice says, on a torn paper sticker.", 3, [
-        _text("shown", "0.2 s", 16, "Number", required=True), _text("unit", "to change colour", 24, "Unit"), *_paper()],
+        _text("shown", "0.2 s", 16, "Number", required=True), _text("unit", "to change colour", 24, "Unit"),
+        _text("label", "", 40, "Line above"), _text("note", "", 40, "Note under it"), *_paper()],
         place={"y": 0.3, "enter": "none", "exit": "fade"}),
+    "PaperSteps": _t("Paper steps card", "Up to five steps on a paper card; a title like \"4 retina layers | Humans: 1\" heads it.", 3.5, [
+        _text("title", "", 60, "Title (side note after |)"), _text("steps", "Bend the wire; Hook the food; Pull it out", 240, "Steps", required=True),
+        *_paper()], place={"y": 0.4, "enter": "none", "exit": "fade"}),
     "PaperMarker": _t("Marker circle", "A marker circle drawn round a detail, with a handwritten pointer.", 3, [
         _text("label", "watch the skin!", 28, "Label"), _num("spot_x", 0.5, 0, 1, "Detail across", 0.01),
         _num("spot_y", 0.4, 0, 1, "Detail down", 0.01), _num("size", 170, 60, 400, "Size", 5), *_paper()],
@@ -209,7 +222,7 @@ FREEZES = {"Spotlight", "TutZoom"}  # graphics drawn over the frame where they s
 # whole-frame cards that cover the caption band: no captions while one is on screen (pipeline, LivePreview.tsx)
 FULL_CARDS = {"WildlifePoster", "HistEndCard"}
 # graphics that draw the scene's headline themselves (and full cards): the captions' headline steps aside
-OWN_HEADLINE = FULL_CARDS | {"PaperHook", "HistHook"}
+OWN_HEADLINE = FULL_CARDS | {"PaperHook", "HistHook", "PaperSteps"}  # the steps card carries the scene's on-screen line
 
 
 def card_windows(script, kinds: set[str] = FULL_CARDS) -> list[tuple[float, float]]:
@@ -253,8 +266,8 @@ def validate(template: str, props: dict, version: int = 0) -> tuple[dict, list[s
             v = "" if v is None else str(v)
             if f.get("required") and not v.strip():
                 errors.append(f"{label} is empty.")
-            elif len(v) > f["max_len"]:
-                errors.append(f"{label}: {len(v)} characters, at most {f['max_len']}.")
+            elif shown_len(v) > f["max_len"]:
+                errors.append(f"{label}: {shown_len(v)} characters, at most {f['max_len']}.")
         out[k] = v
     if template == "HistoryMap" and not errors:
         derived, errors = history_map(out)
@@ -315,7 +328,7 @@ def _derived(template: str, props: dict) -> dict:
     """Props the composition needs that follow from the others."""
     if template == "Fact":  # it counts up when the number is a whole one
         digits = str(props.get("shown", "")).replace(",", "")
-        return {"value": int(digits) if digits.isdigit() else None, "unit": str(props.get("unit", "")).upper()}
+        return {"value": int(digits) if digits.isdigit() else None, "unit": u if len(u := str(props.get("unit", ""))) <= 3 else u.upper()}  # "nm" (nanometres) isn't "NM" (nautical miles)
     if template == "Spotlight":
         return {"photo": ""}
     if "drawing" in props:  # the history pages' line drawing (drawings.py), by name in the props
@@ -365,7 +378,7 @@ def house(style, lang: str, fallback_file: str = "") -> dict:
         tag = fonts.get(style.emphasis_font, "") if look == "square" else ""  # History's tags: its condensed face
         out |= {"tag_font": motion.font_url(font_path(tag))} if tag else {}
         out |= {"look": look, "title_font": motion.font_url(font_path(head) if head else None), "ink": style.color,
-                "tag_color": style.keyword}
+                "tag_color": style.keyword, "lang": lang}  # lang: no letter spacing, taller lines for Khmer
     return out
 
 

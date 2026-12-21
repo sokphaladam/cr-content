@@ -22,7 +22,7 @@ from . import edit, match, timing
 from .footage import PLACEHOLDERS, placeholders, weak
 from .plan import HASHTAG
 
-TERMINAL = re.compile(r"[.!?。]['\"”’)]*$")
+TERMINAL = re.compile(r"[.!?。។៕]['\"”’)]*$")
 JUDGE_READY = 6  # the hook judge's score a Short needs to be called ready
 
 

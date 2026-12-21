@@ -18,7 +18,7 @@ _STOP = set("the a an and or but of in on at to for with from by is are was were
 
 
 def sentences(text: str) -> list[str]:
-    return [s.strip() for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()]
+    return [s.strip() for s in re.split(r"(?<=[.!?។])\s+", text.strip()) if s.strip()]
 
 
 def claims(narration: str) -> list[str]:

@@ -22,7 +22,7 @@ def test_empty_gemini_reply_tries_the_plain_prompt(monkeypatch, tmp_path):
     replies, prompts = [empty, good], []
 
     def post(*a, json, **k):
-        prompts.append(json["contents"][0]["parts"][0]["text"])
+        prompts.append(json["contents"][0]["parts"][0])
         return replies.pop(0)
 
     monkeypatch.setattr(tts.requests, "post", post)
@@ -35,7 +35,17 @@ def test_empty_gemini_reply_tries_the_plain_prompt(monkeypatch, tmp_path):
     monkeypatch.setattr(render, "duration", lambda p: 0.8)
     assert tts.synthesize("hi there", "en-US-Charon-Gemini", tmp_path / "o.mp3") == [tts.Word("w", 0.1, 0.5)]
     assert not replies and seen  # the empty reply was retried, the second one used
-    assert prompts == [tts.GEMINI_PROMPT.format(style=s, text="hi there") for s in (tts.GEMINI_STYLE, tts.GEMINI_FALLBACK)]
+    # the style rides in speechMetadata (never in the text, where it was read aloud); the retry drops it
+    style = tts.gemini_style("en-US-Charon-Gemini")
+    assert prompts == [{"text": "## Transcript:\nhi there", "speechMetadata": {"style": style}},
+                       {"text": "## Transcript:\nhi there"}]
+    assert "history documentary" in style  # Charon is Hidden History Files' narrator
+
+
+def test_each_channel_narrator_gets_its_own_style():
+    assert "wildlife documentary" in tts.gemini_style("km-KH-Tari-Gemini")
+    assert tts.gemini_style("en-US-Puck-Gemini") == tts.gemini_style("km-KH-Tari-Gemini")
+    assert tts.gemini_style("en-US-Kore-Gemini") == tts.GEMINI_STYLE  # no channel's: the general one
 
 
 def test_always_empty_gives_a_clear_error(monkeypatch, tmp_path):
@@ -64,6 +74,37 @@ def test_an_align_that_starts_late_is_not_trusted(monkeypatch, tmp_path):
     assert tts._timed(tmp_path / "o.mp3", "a b", "km-KH-Sami-Gemini")[0].start < 1
 
 
+def test_words_piled_into_one_moment_are_spread_instead(monkeypatch, tmp_path):
+    """The Khmer spider scene 5: 'Osaka City' aligned, then 10 words in the last 0.04 s (never shown as captions)."""
+    import crcontent.align as align
+    import crcontent.render as render
+    good = [tts.Word("a", 0.0, 1.3), tts.Word("b", 1.3, 1.5), tts.Word("Osaka", 1.5, 1.6), tts.Word("City", 1.6, 2.0)]
+    pile = good + [tts.Word(c, 6.25, 6.27) for c in "cdefghij"]
+    assert not tts.piled(good) and tts.piled(pile)
+    monkeypatch.setattr(align, "_align", lambda *a, **k: [type("S", (), {"words": pile})()])
+    monkeypatch.setattr(render, "duration", lambda p: 6.3)
+    monkeypatch.setattr(tts, "silences", lambda a: [])
+    words = tts._timed(tmp_path / "o.mp3", "a b Osaka City c d e f g h i j", "km-KH-Tari-Gemini")
+    assert len(words) == 12 and not tts.piled(words) and words[-1].start < 6
+
+
+def test_a_khmer_take_that_says_its_line_twice_is_too_long():
+    """Measured: normal Khmer takes 6-12 s per 100 characters, doubled Gemini takes 18-24."""
+    line = "ក" * 100
+    assert not tts.khmer_too_long(line, 12.0)
+    assert tts.khmer_too_long(line, 18.0)
+    assert not tts.khmer_too_long("ក" * 44, 2.3) and tts.khmer_too_long("ក" * 29, 5.7)
+
+
+def test_an_english_gemini_take_that_starts_late_said_something_first(monkeypatch, tmp_path):
+    """gemini-3.8 read its delivery notes aloud before the line: English aligns reliably, so it's asked again."""
+    import pytest
+    import crcontent.align as align
+    monkeypatch.setattr(align, "_align", lambda *a, **k: [type("S", (), {"words": [tts.Word("a", 5.8, 6.0), tts.Word("b", 8.0, 9.0)]})()])
+    with pytest.raises(RuntimeError):
+        tts._timed(tmp_path / "o.mp3", "a b", "en-US-Charon-Gemini")
+
+
 def test_a_take_that_says_more_than_its_line_is_made_again_without_the_notes(monkeypatch, tmp_path):
     """gemini-3.8 read lines twice and read its delivery notes aloud: the take runs long past the line's last word."""
     import crcontent.align as align
@@ -75,7 +116,7 @@ def test_a_take_that_says_more_than_its_line_is_made_again_without_the_notes(mon
     prompts = []
 
     def post(*a, json, **k):
-        prompts.append(json["contents"][0]["parts"][0]["text"])
+        prompts.append(json["contents"][0]["parts"][0])
         return good
 
     monkeypatch.setattr(tts.requests, "post", post)
@@ -85,8 +126,8 @@ def test_a_take_that_says_more_than_its_line_is_made_again_without_the_notes(mon
     lengths = [12.2, 12.2, 5.9]  # twice the line read twice, then a clean take
     monkeypatch.setattr(render, "duration", lambda p: lengths.pop(0))
     assert tts.synthesize("These birds", "en-US-Puck-Gemini", tmp_path / "o.mp3") == [tts.Word("w", 0.1, 5.4)]
-    assert not lengths and prompts[-1] == "These birds"  # the third try: the line alone, no notes to read aloud
-    assert all("DIRECTOR NOTES" in p for p in prompts[:2])
+    assert not lengths and prompts[-1] == {"text": "## Transcript:\nThese birds"}  # the third try: no style
+    assert all("speechMetadata" in p and p["text"] == "## Transcript:\nThese birds" for p in prompts[:2])
 
 
 def _heard(monkeypatch, said):

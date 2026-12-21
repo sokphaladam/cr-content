@@ -39,7 +39,9 @@ STOP = set("a an the and or but of to in on at is are was were be it its this th
            "than then so very can could will would has have had do does did not no they them their there here".split())
 LYRIC_RULES = {"max_chars": 42, "min_line_sec": 0.7, "gap_sec": 12, "min_font_px": 48, "font_px": 66,
                "sync_sec": 0.8, "vocal_silence_db": -35}  # a line this far from the singing is off
-TERMINAL = re.compile(r"[.!?。]['\"”’)]*$")
+from .graphic_templates import shown_len  # noqa: E402
+
+TERMINAL = re.compile(r"[.!?。។៕]['\"”’)]*$")
 CHAR_W = 0.55  # average glyph width as a share of the font size (latin bold), for the text-width estimate
 
 SHORT_NOT_YET = [("audio", "The finished mix (ducking, sound effects): run the Quality check after rendering"),
@@ -301,7 +303,7 @@ def retention_checks(checks: list, scenes: list, lengths: list[float], starts: l
                "Scene 1 has no voiceover yet, so its length isn't known.")
 
     # the same fact said twice: sentences sharing most of their content words
-    sentences = [(i, s.strip()) for i, sc in enumerate(scenes) for s in re.split(r"(?<=[.!?。])\s+", sc.narration)
+    sentences = [(i, s.strip()) for i, sc in enumerate(scenes) for s in re.split(r"(?<=[.!?。។])\s+", sc.narration)
                  if len(_content(s)) >= 4]
     repeats = set()
     for a, (i, s) in enumerate(sentences):
@@ -710,8 +712,8 @@ def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[floa
             if lengths[i] and b.at >= lengths[i]:
                 _scene(_check(checks, f"media.broll_late.{i}.{k}", "technical", "warning", f"Scene {i + 1}: cutaway {k + 1} starts after the scene ends",
                               "", "medium", "Move it earlier; it won't show."), i)
-        if len(sc.on_screen_text) > rules["headline_chars"]:
-            _scene(_check(checks, f"captions.headline.{i}", "captions", "warning", f"Scene {i + 1}: headline is {len(sc.on_screen_text)} characters",
+        if (n := shown_len(sc.on_screen_text)) > rules["headline_chars"]:  # Khmer: marks above/below a letter don't count
+            _scene(_check(checks, f"captions.headline.{i}", "captions", "warning", f"Scene {i + 1}: headline is {n} characters",
                           "Long headlines wrap to several lines and are hard to read in a second.", "low", "Cut it to a few words."), i)
     cs = script.captions
     if not sy[0] <= cs.y <= sy[1]:

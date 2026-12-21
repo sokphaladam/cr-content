@@ -21,7 +21,7 @@ import { Button, IconButton, Segmented, Spinner } from "./ui";
 // The render's look (crcontent/captions.py), in container units of a 1080 x 1920 frame
 const LANG_CAPTION = { en: { size: 92, words: 3 }, km: { size: 100, words: 1 } } as const;
 const FULL_CARDS = new Set(["WildlifePoster", "HistEndCard"]); // graphics_templates.FULL_CARDS: no captions while one is on screen
-const OWN_HEADLINE = new Set([...FULL_CARDS, "PaperHook", "HistHook"]); // graphic_templates.OWN_HEADLINE: they draw the headline
+const OWN_HEADLINE = new Set([...FULL_CARDS, "PaperHook", "HistHook", "PaperSteps"]); // graphic_templates.OWN_HEADLINE: they draw the headline
 const SIZE = { s: 0.8, m: 1, l: 1.25 } as const;
 const OVERLAY_SIZE = { s: 0.6, m: 0.85, l: 1.2 } as const;
 if (typeof window !== "undefined") void loadCaptionFonts(); // the app's own caption fonts, for the preview
@@ -57,13 +57,36 @@ function letterStyle(style: CaptionStyle, px: number): CSSProperties {
 }
 
 /** The caption on screen `t` seconds into a scene's voiceover; when paused between words, the last one shown. */
-function captionAt(seg: Segment, t: number, perGroup: number, hold: boolean) {
+/** captions.khmer_groups: each spoken phrase (glued words) as one caption, a long one cut into near-equal parts of at
+ *  most `most` words, a short one sharing a caption with the one before it (not across a sentence end). */
+function khmerGroups<W extends { text: string; glue?: boolean }>(words: W[], most = 5): W[][] {
+  const phrases: W[][] = [];
+  let cur: W[] = [];
+  for (const w of words) {
+    cur.push(w);
+    if (!w.glue) (phrases.push(cur), (cur = []));
+  }
+  if (cur.length) phrases.push(cur);
+  const out: W[][] = [];
+  for (const p of phrases) {
+    const size = Math.ceil(p.length / Math.ceil(p.length / most));
+    const parts: W[][] = [];
+    for (let i = 0; i < p.length; i += size) parts.push(p.slice(i, i + size));
+    const last = out.at(-1);
+    if (last && Math.min(last.length, parts[0].length) <= 2 && last.length + parts[0].length <= most &&
+        !/[។៕!?.]$/.test(last.at(-1)!.text.trimEnd())) last.push(...parts.shift()!);
+    out.push(...parts);
+  }
+  return out;
+}
+
+function captionAt(seg: Segment, t: number, perGroup: number, hold: boolean, khmer = false) {
   const v = seg.voice;
   if (!v) return null;
   // the render drops words that fall inside a cut, then groups the rest
   const words = v.words.filter((w) => !seg.cuts.some(([a, b]) => (w.start + w.end) / 2 >= a && (w.start + w.end) / 2 < b));
-  const groups: (typeof words)[] = [];
-  for (let i = 0; i < words.length; i += perGroup) groups.push(words.slice(i, i + perGroup));
+  const groups: (typeof words)[] = khmer ? khmerGroups(words) : [];
+  if (!khmer) for (let i = 0; i < words.length; i += perGroup) groups.push(words.slice(i, i + perGroup));
   if (!groups.length) return null;
   let g = groups.findLastIndex((group) => group[0].start <= t);
   if (g < 0 && hold) g = 0;
@@ -385,9 +408,10 @@ export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimelin
   // a long video draws its own text (LongPackageOverlay): no Shorts headline or word-by-word captions
   const lane = !trackOf(edit?.tracks, "graphics").hidden ? (edit?.clips ?? []).filter((c) => c.track === "graphics") : [];
   // a paper hook (or end card) on this scene draws the headline itself: the render leaves the captions' one out (pipeline.py)
-  const ownHead = lane.some((c) => OWN_HEADLINE.has(c.template) && c.start < seg.start + seg.length && seg.start < c.start + c.duration);
+  // 0.1 s: a hook that ends on the cut (rounding) mustn't take the next scene's headline too
+  const ownHead = lane.some((c) => OWN_HEADLINE.has(c.template) && c.start < seg.start + seg.length - 0.1 && seg.start < c.start + c.duration - 0.1);
   const headline = long || ownHead ? "" : scene.on_screen_text.trim(); // emoji included: the render draws them in colour
-  const spoken = captionAt(seg, pos.t, style.words || LANG_CAPTION[lang].words, !playing);
+  const spoken = captionAt(seg, pos.t, style.words || LANG_CAPTION[lang].words, !playing, lang === "km" && !style.words);
   // a full-frame card (the wildlife poster) owns the caption band: the render leaves its words out too (pipeline.py)
   const poster = lane.some((c) => FULL_CARDS.has(c.template) && timeline.now >= c.start && timeline.now < c.start + c.duration);
   const caption = long || poster ? null : spoken;
@@ -889,14 +913,17 @@ function CleanHeadline({ text, style, px, font, labelFont, hook, lang, keys }: {
   const size = base * (kicker ? (hook ? 1.2 : 0.95) : hook ? 0.85 : 0.7);
   const small = base * 0.45;
   const labelEl = label && (
-    <span lang={lang} style={{ fontFamily: labelFont, fontSize: cq(small), letterSpacing: "0.22em", color: style.keyword }}
-      className="block font-bold whitespace-nowrap uppercase">{label}</span>
+    // no letter spacing on Khmer: it pulls the stacked vowels and subscripts off their letters (as captions._label_spacing)
+    // kicker (Wildlife): the paper hook's badge, dark ink on the highlight colour (captions._clean_headline)
+    <span lang={lang} style={{ fontFamily: labelFont, fontSize: cq(small), letterSpacing: lang === "km" ? 0 : "0.22em",
+      ...(kicker ? { color: "#14301B", background: style.highlight, padding: `${cq(small * 0.18)} ${cq(small * 0.5)}`, borderRadius: cq(small * 0.25), marginBottom: cq(small * 0.4) } : { color: style.keyword }) }}
+      className={`${kicker ? "inline-block" : "block"} font-bold whitespace-nowrap uppercase`}>{label}</span>
   );
   return (
     <span className={`flex flex-col gap-[0.6cqw] ${kicker ? "items-start text-left" : "items-center text-center"}`}>
       {kicker && labelEl}
       <span lang={lang} style={{ fontFamily: font, fontSize: cq(size), color: style.headline_color, textShadow: "0 2px 10px rgb(0 0 0 / 0.55)" }}
-        className="block leading-[1.08] uppercase">
+        className={`block uppercase ${lang === "km" ? "leading-[1.5]" : "leading-[1.08]"}`}>
         {title.split(" ").map((w, i) => (
           <span key={i} style={w === accent ? { color: style.highlight } : undefined}>{i ? " " : ""}{w}</span>
         ))}

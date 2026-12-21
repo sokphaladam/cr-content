@@ -32,7 +32,7 @@ export function fieldError(f: TemplateField, value: string | number | undefined)
   } else {
     const s = String(v);
     if (f.required && !s.trim()) return "Needed.";
-    if (f.max_len !== undefined && s.length > f.max_len) return `${s.length} characters, at most ${f.max_len}.`;
+    if (f.max_len !== undefined && shownLength(s) > f.max_len) return `${shownLength(s)} characters, at most ${f.max_len}.`;
   }
   return "";
 }
@@ -41,4 +41,9 @@ export function fieldError(f: TemplateField, value: string | number | undefined)
 export function templateErrors(def: TemplateDef | undefined, props: Record<string, string | number>): Record<string, string> {
   if (!def) return { template: "Unknown template." };
   return Object.fromEntries(def.fields.map((f) => [f.key, fieldError(f, props[f.key])]).filter(([, e]) => e));
+}
+
+/** A text's length as seen: Khmer marks drawn above or below a letter take no room (graphic_templates.shown_len). */
+export function shownLength(s: string): number {
+  return s.replace(/\u17D2.|[\u17B7-\u17BD\u17C6-\u17D1\u17DD\u200B]/gu, "").length;
 }

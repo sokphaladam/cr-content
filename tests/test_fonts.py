@@ -65,3 +65,11 @@ def test_medium_body_font_is_not_marked_bold(tmp_path, monkeypatch):
     font = TTFont(tmp_path / "Inter-Medium.ttf")
     assert font["OS/2"].usWeightClass == 500 and not font["head"].macStyle & 1
     assert (font["name"].getDebugName(1), font["name"].getDebugName(17)) == ("Inter", "Medium")
+
+
+def test_khmer_fonts_are_listed_for_the_channels_khmer_text():
+    rows = {r["family"]: r for r in fonts.catalog()}
+    assert {"Wildlife Facts headline", "Wildlife Facts captions", "Wildlife Facts emphasis"} <= set(rows["Kantumruy Pro"]["used_by"])
+    assert rows["Kantumruy Pro"]["weight"] == "Bold"
+    assert "Hidden History Files headline" in rows["Moul"]["used_by"]
+    assert {"Hidden History Files captions", "Hidden History Files emphasis"} <= set(rows["Hanuman"]["used_by"])

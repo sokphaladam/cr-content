@@ -1091,7 +1091,7 @@ export interface PostSuggestion {
   issues?: string[]; // what lost points
 }
 
-export type ThumbStyle = "bold" | "box" | "stacked" | "designed" | "magazine"; // designed: a full layout Gemini draws; magazine: a one-cover video's character in front of huge words
+export type ThumbStyle = "bold" | "box" | "stacked" | "poster" | "designed" | "magazine"; // designed: a full layout Gemini draws; magazine: a one-cover video's character in front of huge words
 
 export interface ThumbSuggestion {
   text: string;

@@ -86,14 +86,24 @@ async def _synthesize(text: str, voice: str, out_path: Path, rate: str) -> list[
 
 
 GEMINI_TTS = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-GEMINI_VOICES = ("Kore", "Puck", "Charon", "Aoede", "Fenrir", "Leda", "Orus", "Zephyr", "Sami")  # Sami: 3.8 TTS
-# Gemini TTS takes its delivery from plain words in front of the text
-GEMINI_STYLE = "Read this aloud like a native speaker casually telling a friend something interesting, natural and warm:"
-# ...but some lines (years, big numbers: "failed once in 1274") get a no-audio reply (finishReason OTHER) to that
-# almost every time; a one-line "Say ...:" prompt reads them. Tried when the first one gives no audio
-GEMINI_FALLBACK = "Say in a natural, warm storytelling voice:"
-# gemini-3.8-flash-tts speaks a bare preamble aloud (and refuses systemInstruction); labelled notes it treats as direction
-GEMINI_PROMPT = "### DIRECTOR NOTES (do not read aloud)\n{style}\n\n### TRANSCRIPT\n{text}"
+# Sami: 3.8 TTS; Tari, Algieba: the channels' Khmer narrators (the user's AI Studio pick, 2026-12-19)
+GEMINI_VOICES = ("Kore", "Puck", "Charon", "Aoede", "Fenrir", "Leda", "Orus", "Zephyr", "Sami", "Tari", "Algieba")
+# Delivery goes in the part's speechMetadata.style, as AI Studio sends it (its "Get code", 2026-12-19): notes written
+# into the text itself were read aloud (English) or made Khmer voices say the line twice
+GEMINI_STYLE = ("Style: A native speaker telling a friend something interesting: natural, warm, conversational rhythm, "
+                "never robotic or monotonous.")
+GEMINI_TRANSCRIPT = "## Transcript:\n{text}"
+
+
+def gemini_style(voice: str) -> str:
+    """The delivery a voice is asked for: its channel's narrator style when it's a channel's narrator, else the
+    general one."""
+    from .profiles import PROFILES
+
+    for p in PROFILES.values():
+        if p.voice_style and voice in (p.voice, p.voice_km):
+            return p.voice_style
+    return GEMINI_STYLE
 
 
 def is_voice(voice: str) -> bool:
@@ -117,18 +127,32 @@ def _audio8(text: str, voice: str, out_path: Path, rate: str) -> list[Word]:
 
 def _timed(out_path: Path, text: str, voice: str) -> list[Word]:
     """Word timings for a voice that reports none (Gemini, Audio8): the words aligned to its audio."""
-    from .align import _align, _weighted
+    from .align import _align
     from .render import duration
 
+    if voice.startswith("km-"):  # Whisper mis-times Khmer without failing (2026-12-21: "300" 0.05 s, "ម៉ែត្រ" 2.5 s)
+        return khmer_paused(text, out_path)
     try:
         words = _align(out_path, [(0, " ".join(text.split()))], voice.split("-")[0], {})[0].words
         # a failed align piles the words at the end or starts them late (Gemini Khmer: 6 s behind); TTS speaks at once
         if words and words[0].start <= 1.0 and (len(words) < 2 or words[-1].start > words[0].start):
-            return words
+            if not piled(words):
+                return words
+            raise ValueError("the words piled up at one moment")  # spread instead (no retake: the audio is fine)
         raise ValueError("the words aligned late or to one moment")
     except Exception as e:  # Whisper missing or alignment failed: spread the words over the audio
+        if "aligned late" in str(e) and voice.endswith("-Gemini") and voice.startswith("en-"):
+            # English aligns reliably, so a late first word is speech before the line (its notes read aloud):
+            # a RuntimeError, synthesize() asks again
+            raise RuntimeError("Gemini TTS said something before the line: asking again") from e
         print(f"  ! voice alignment failed ({type(e).__name__}); caption times are estimated from the pauses")
         return paused(text.split(), out_path, duration(out_path))
+
+
+def piled(words: list["Word"]) -> bool:
+    """Whether alignment gave up partway: a run of words crammed into a few frames (Khmer after an English name:
+    "Osaka City" timed, the 10 words after it all in the last 0.04 s, so the captions never showed them)."""
+    return len(words) >= 4 and sum(w.end - w.start < 0.05 for w in words) * 4 > len(words)
 
 
 def silences(audio: Path, db: int = -35, min_sec: float = 0.15) -> list[tuple[float, float]]:
@@ -170,6 +194,22 @@ def paused(tokens: list[str], audio: Path, total: float) -> list[Word]:
     return out
 
 
+def khmer_paused(text: str, audio: Path) -> list[Word]:
+    """Khmer word times from the audio's pauses, timed per word (not per space-separated phrase) so a pause inside
+    a long phrase is pinned too; words of one phrase are glued."""
+    from .render import duration
+
+    toks, glue = [], []
+    for phrase in text.split():
+        ws = khmer_words(phrase)
+        toks += ws
+        glue += [True] * (len(ws) - 1) + [False]
+    words = paused(toks, audio, duration(audio))
+    for w, g in zip(words, glue):
+        w.glue = g
+    return words
+
+
 def says_the_line(out_path: Path, text: str) -> bool:
     """Whether an English take says its line: Whisper's transcript has at least 80% of the line's words, in order,
     and no more than 35% extra (gemini-3.8 has cut a line short with its delivery notes, and made one up). Lenient
@@ -195,6 +235,12 @@ def says_the_line(out_path: Path, text: str) -> bool:
 EXTRA_SPEECH_SEC = 1.5
 
 
+def khmer_too_long(text: str, seconds: float) -> bool:
+    """A Khmer take longer than its line can be: Whisper can't check Khmer, so length is the only tell. Khmer runs
+    6-12 s per 100 characters; Gemini takes that read the line twice ran 18-24 (2026-12-19 jumping spider draft)."""
+    return seconds > 0.14 * len(text.strip()) + 1.5
+
+
 def _gemini(text: str, voice: str, out_path: Path, rate: str, plain: bool = False) -> list[Word]:
     """plain: the line alone, no delivery notes (nothing extra to read aloud), for when a take said more."""
     key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -202,17 +248,19 @@ def _gemini(text: str, voice: str, out_path: Path, rate: str, plain: bool = Fals
         raise ValueError("Gemini voices need GEMINI_API_KEY (add it in Settings).")
     model = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts")
     pcm, reason = None, ""
-    for prompt in [text] if plain else [GEMINI_PROMPT.format(style=style, text=text) for style in (GEMINI_STYLE, GEMINI_FALLBACK)]:
+    # a line that gives no audio with a style (years, big numbers did with the old notes) is asked once without one
+    for style in [""] if plain else [gemini_style(voice), ""]:
+        part = {"text": GEMINI_TRANSCRIPT.format(text=text), **({"speechMetadata": {"style": style}} if style else {})}
         r = requests.post(GEMINI_TTS.format(model=model), headers={"x-goog-api-key": key}, timeout=120, json={
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {
+            "contents": [{"role": "user", "parts": [part]}],
+            "generationConfig": {"temperature": 1, "responseModalities": ["AUDIO"], "speechConfig": {
                 "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice.split("-")[2]}}}}})
         if r.status_code != 200:  # 429 when the free tier's per-minute limit is hit: synthesize() retries
             raise RuntimeError(f"Gemini TTS failed ({r.status_code}): {r.text[:300]}")
         try:
             pcm = base64.b64decode(r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
             break
-        except (KeyError, IndexError, TypeError, ValueError):  # 200 with no audio: try the other prompt
+        except (KeyError, IndexError, TypeError, ValueError):  # 200 with no audio: try without the style
             reason = ((r.json().get("candidates") or [{}])[0].get("finishReason", "?") if r.content else "empty")
     if pcm is None:  # a RuntimeError: synthesize() retries
         raise RuntimeError(f"Gemini TTS returned no audio for this line (finishReason {reason})")
@@ -224,6 +272,9 @@ def _gemini(text: str, voice: str, out_path: Path, rate: str, plain: bool = Fals
                    input=pcm, check=True)
     from .render import duration
 
+    if voice.startswith("km-") and khmer_too_long(text, duration(out_path)):  # a RuntimeError: synthesize() asks again
+        raise RuntimeError(f"Gemini TTS took {duration(out_path):.1f} s for a {len(text)}-character Khmer line "
+                           "(said it twice?): asking again")
     words = _timed(out_path, text, voice)
     extra = duration(out_path) - (words[-1].end if words else 0)
     if extra > EXTRA_SPEECH_SEC:  # a RuntimeError: synthesize() asks again
@@ -241,7 +292,7 @@ def synthesize(text: str, voice: str, out_path: Path, rate: str = "+0%") -> list
     for attempt in range(1, ATTEMPTS + 1):
         try:
             if gemini:
-                return _gemini(text, voice, out_path, rate, plain=attempt > 2)  # notes read aloud twice: drop them
+                return _gemini(text, voice, out_path, rate, plain=attempt > 2)  # bad twice with a style: try without
             return asyncio.run(asyncio.wait_for(_synthesize(text, voice, out_path, rate), ATTEMPT_TIMEOUT_SEC))
         except (edge_tts.exceptions.EdgeTTSException, aiohttp.ClientError, RuntimeError, OSError, asyncio.TimeoutError):
             if attempt == ATTEMPTS:

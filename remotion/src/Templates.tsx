@@ -19,11 +19,11 @@ const stroke = (px: number) => ({ WebkitTextStroke: `${px}px #111`, paintOrder: 
 /** What every template gets besides its own props (graphic_templates.house): a channel's clean look, "round" (Wildlife
  *  Facts) or "square" (Hidden History Files), its headline font and caption colours. No look = the general Shorts
  *  look these templates always had (thick outlines, accent-filled tags). */
-export type House = { look?: string; title_font?: string; tag_font?: string; ink?: string; tag_color?: string };
+export type House = { look?: string; title_font?: string; tag_font?: string; ink?: string; tag_color?: string; lang?: string };
 
 /** A clean look's tokens, after the approved mockups: see-through near-black panels, no outlines, the headline font
  *  for titles and numbers, small letter-spaced labels; round corners and pills, or near-square ones. */
-export type Clean = { title: string; body: string; tagFace: string; ink: string; tag: string; panel: string; radius: number; pill: number; shadow: string; square: boolean };
+export type Clean = { title: string; body: string; tagFace: string; ink: string; tag: string; panel: string; radius: number; pill: number; shadow: string; square: boolean; km: boolean };
 
 export function useHouse(font: string, h: House): { family: string; clean: Clean | null } {
   const body = useFont(font);
@@ -33,15 +33,15 @@ export function useHouse(font: string, h: House): { family: string; clean: Clean
   const round = h.look === "round";
   return { family: body, clean: { title, body, tagFace, square: !round, ink: h.ink || "#F8FAFC", tag: h.tag_color || "#42C7D9",
     panel: round ? "rgba(8,11,16,0.66)" : "rgba(10,12,16,0.68)", radius: round ? 28 : 6, pill: round ? 999 : 4,
-    shadow: "0 4px 18px rgba(0,0,0,0.6)" } };
+    shadow: "0 4px 18px rgba(0,0,0,0.6)", km: h.lang === "km" } };
 }
 
 /** A clean look's small label: letter-spaced caps on a see-through pill (round) or tag (square). */
-export const cleanTag = (c: Clean, size = 42) => ({ fontFamily: c.body, fontWeight: 700, fontSize: size, letterSpacing: size * 0.12,
+export const cleanTag = (c: Clean, size = 42) => ({ fontFamily: c.body, fontWeight: 700, fontSize: size, letterSpacing: c.km ? 0 : size * 0.12,
   color: c.ink, background: c.panel, padding: `${size * 0.35}px ${size * 0.8}px`, borderRadius: c.pill, textTransform: "uppercase" as const });
 /** A clean look's title: the headline font as drawn (no fake bold), a soft shadow instead of an outline. */
 export const cleanTitle = (c: Clean, size: number) => ({ fontFamily: c.title, fontWeight: 400, fontSize: size, color: c.ink,
-  textShadow: c.shadow, textTransform: "uppercase" as const, lineHeight: 1.05 });
+  textShadow: c.shadow, textTransform: "uppercase" as const, lineHeight: c.km ? 1.5 : 1.05 });
 
 /* ---------- Kinetic title: a hook or section headline, word by word ---------- */
 
@@ -259,7 +259,7 @@ export const Process = ({ title, steps, accent, font, ...house }: ProcessProps) 
                 ? { width: 84, height: 84, flexShrink: 0, borderRadius: clean.pill, background: "#0B0F14", border: `2px solid ${accent}`, display: "grid", placeItems: "center", fontFamily: clean.title, fontSize: 48, color: accent }
                 : { width: 92, height: 92, flexShrink: 0, borderRadius: "50%", background: accent, display: "grid", placeItems: "center", fontFamily: family, fontWeight: 900, fontSize: 52, color: "#111" }}>{k + 1}</div>
               <div style={clean
-                ? { fontFamily: clean.body, fontWeight: 700, fontSize: 48, color: clean.ink, background: clean.panel, padding: "16px 30px", borderRadius: clean.radius / 1.5, lineHeight: 1.2 }
+                ? { fontFamily: clean.body, fontWeight: 700, fontSize: 48, color: clean.ink, background: clean.panel, padding: "16px 30px", borderRadius: clean.radius / 1.5, lineHeight: clean.km ? 1.6 : 1.2 }
                 : { fontFamily: family, fontWeight: 800, fontSize: 54, color: "#fff", background: "rgba(10,12,18,0.82)", padding: "14px 26px", borderRadius: 16, lineHeight: 1.1 }}>{step}</div>
             </div>
           );
@@ -437,6 +437,11 @@ export const WildlifePoster = ({ badge, headline, body, footer, accent, paper, f
   const pop = (at: number) => spring({ frame: frame - at, fps, config: { damping: 12, stiffness: 170 } });
   const rip = interpolate(frame, [0, 8], [0, 100], { ...clamp, easing: Easing.out(Easing.cubic) }); // the strips tear in from the left
   const size = Math.min(260, Math.round(1750 / Math.max(4, headline.length))); // Impact's caps are ~0.55 em wide: fits 1020 px
+  // Khmer: Impact, Arial and letter spacing have no Khmer (system fallback, torn letters): the project's font instead
+  const kh = (t = "") => /[\u1780-\u17FF]/.test(t) ? { fontFamily: family, letterSpacing: 0, lineHeight: 1.5, textTransform: "none" as const } : {};
+  const km = /[\u1780-\u17FF]/.test(headline);
+  // Khmer: its length as seen (marks above/below a letter take no room), and it may wrap between words
+  const shown = headline.replace(/\u17D2.|[\u17B7-\u17BD\u17C6-\u17D1\u17DD\u200B]/gu, "").length;
   const [b, h, l1, l2, t, f] = [pop(5), pop(9), pop(14), pop(18), pop(20), pop(26)];
   const leaf = (x: number, y: number, deg: number, s: number) => (
     <g transform={`translate(${x} ${y}) rotate(${deg + (1 - s) * -40}) scale(${s})`}>
@@ -459,18 +464,19 @@ export const WildlifePoster = ({ badge, headline, body, footer, accent, paper, f
         {badge && (
           <div style={{ fontFamily: family, fontWeight: 900, fontSize: 52, letterSpacing: 3, textTransform: "uppercase", color: "#14301B",
             background: accent, padding: "10px 34px", borderRadius: 16, opacity: Math.min(1, b * 1.5),
-            transform: `rotate(-2deg) scale(${0.6 + 0.4 * b})` }}>{badge}</div>
+            transform: `rotate(-2deg) scale(${0.6 + 0.4 * b})`, ...kh(badge) }}>{badge}</div>
         )}
         <div style={{ fontFamily: "Impact, 'Arial Narrow', sans-serif", fontSize: size, lineHeight: 1, marginTop: 18, color: "#FFFFFF",
           textTransform: "uppercase", letterSpacing: 2, whiteSpace: "nowrap", textShadow: "0 6px 24px rgba(0,0,0,0.55)", textAlign: "center", maxWidth: 1020,
-          opacity: Math.min(1, h * 1.5), transform: `translateY(${(1 - h) * 70}px) scale(${0.85 + 0.15 * h})` }}>{headline}</div>
+          opacity: Math.min(1, h * 1.5), transform: `translateY(${(1 - h) * 70}px) scale(${0.85 + 0.15 * h})`,
+          ...kh(headline), ...(km ? { fontWeight: 700, whiteSpace: "normal" as const, fontSize: Math.min(150, Math.round(1500 / Math.max(4, shown))) } : {}) }}>{headline}</div>
         {body && (
           <div style={{ fontFamily: "Arial, system-ui, sans-serif", fontWeight: 600, fontSize: 40, lineHeight: 1.3, color: "#F1F5F2",
-            textAlign: "center", maxWidth: 820, marginTop: 30, opacity: t, transform: `translateY(${(1 - t) * 30}px)` }}>{body}</div>
+            textAlign: "center", maxWidth: 820, marginTop: 30, opacity: t, transform: `translateY(${(1 - t) * 30}px)`, ...kh(body) }}>{body}</div>
         )}
         {footer && (
           <div style={{ fontFamily: family, fontWeight: 800, fontSize: 39, letterSpacing: 4, color: accent, marginTop: 44,
-            textTransform: "uppercase", opacity: f }}>{footer}</div>
+            textTransform: "uppercase", opacity: f, ...kh(footer) }}>{footer}</div>
         )}
       </div>
     </AbsoluteFill>

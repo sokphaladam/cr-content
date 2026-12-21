@@ -35,6 +35,8 @@ class ChannelProfile(BaseModel):
     voice_defaults: str = ""          # direction for the voice, not a voice id
     voice: str = ""                   # the voice a new project starts with (config.LANGS ids); "" = the language default
     voice_rate: str = ""              # its speed ("+5%"); "" = the format default
+    voice_km: str = ""                # the voice a Khmer project starts with; "" = the language default
+    voice_style: str = ""             # the delivery its Gemini narrators are asked for (tts.gemini_style)
     music_mood: str = ""
     sound_design_defaults: list[str] = []
     story_rules: list[str] = []
@@ -66,13 +68,20 @@ PROFILES: dict[str, ChannelProfile] = {p.id: p for p in (
                           "highlight": "#FFC857", "keyword": "#42C7D9", "outline": "soft_box", "case": "as_is",
                           "headline_color": "#F8FAFC", "headline_background": "#10202B", "hook_fill": "#FFC857",
                           "headline_style": "kicker"},
-        # Latin brand faces first; a Khmer project skips them (not Khmer-capable) and takes the Khmer one at the end
-        caption_font_preferences=["Montserrat", "Inter", "Khmer OS Battambang"],
-        headline_font_preferences=["Anton", "Bebas Neue", "Montserrat", "Khmer OS Bokor"],
-        emphasis_font_preferences=["Bebas Neue", "Anton", "Khmer OS Bokor"],
+        # Latin brand faces first; a Khmer project skips them (not Khmer-capable) and takes the first installed Khmer one
+        # (Google's Kantumruy Pro, picked over Koulen in the 2026-12-19 mockup for the documentary look; else
+        # Koulen/Battambang, else the Khmer OS fonts Windows ships)
+        caption_font_preferences=["Montserrat", "Inter", "Kantumruy Pro", "Battambang", "Khmer OS Battambang"],
+        headline_font_preferences=["Anton", "Bebas Neue", "Montserrat", "Kantumruy Pro", "Koulen", "Khmer OS Bokor"],
+        emphasis_font_preferences=["Bebas Neue", "Anton", "Kantumruy Pro", "Battambang", "Khmer OS Bokor"],
         look="natural",  # real animal colours, a little lift; never over-saturated
         sound_design_defaults=["crisp natural ambience", "subtle impacts on meaningful actions", "restrained whooshes"],
-        voice_defaults="warm, curious, quick", voice="en-US-Puck-Gemini", voice_rate="+5%",
+        voice_defaults="warm, curious, quick", voice="en-US-Puck-Gemini", voice_rate="+5%", voice_km="km-KH-Tari-Gemini",
+        # the user's narrator brief (2026-12-19)
+        voice_style=("Style: A professional wildlife documentary narrator: warm, confident, resonant medium-low voice, "
+                     "clear native pronunciation. Cinematic, curious, controlled excitement; build quiet tension around "
+                     "danger, lift on surprising discoveries, a short deliberate pause before each revelation. "
+                     "Medium-fast, natural rhythm. Never robotic, shouting, cartoonish, over-dramatic or monotonous."),
         music_mood="curious, light",
         story_rules=["hook with the animal doing the surprising thing", "one fact per beat", "natural loop to the start"],
         footage_priority=["user_media", "species_footage", "licensed_stock"],
@@ -90,14 +99,17 @@ PROFILES: dict[str, ChannelProfile] = {p.id: p for p in (
                           "highlight": "#D8B977", "keyword": "#9CCBC3", "outline": "soft_box", "case": "as_is",
                           "headline_color": "#F0E8D8", "headline_background": "#101419", "hook_fill": "#B99A60",
                           "headline_style": "rule"},
-        caption_font_preferences=["Inter", "Montserrat", "Khmer OS Siemreap"],
-        headline_font_preferences=["Cinzel", "Cormorant Garamond", "Bebas Neue", "Montserrat", "Khmer OS Muol Light"],
-        emphasis_font_preferences=["Oswald", "Bebas Neue", "Khmer OS Muol Light"],
+        caption_font_preferences=["Inter", "Montserrat", "Hanuman", "Khmer OS Siemreap"],
+        headline_font_preferences=["Cinzel", "Cormorant Garamond", "Bebas Neue", "Montserrat", "Moul", "Khmer OS Muol Light"],
+        emphasis_font_preferences=["Oswald", "Bebas Neue", "Hanuman", "Khmer OS Muol Light"],
         look="film",  # warm, faint grain; light enough not to change what archive material shows
         motion="measured",  # deliberate reveals; impacts only on beats the script marks
         font_preferences=["Cinzel", "Inter", "Oswald", "Cormorant Garamond", "Bebas Neue", "Montserrat"],
         voice_defaults="measured, curious, authoritative; not horror-trailer delivery",
-        voice="en-US-Charon-Gemini", voice_rate="+0%",
+        voice="en-US-Charon-Gemini", voice_rate="+0%", voice_km="km-KH-Algieba-Gemini",
+        voice_style=("Style: A history documentary narrator: measured, curious, quietly authoritative, warm and "
+                     "clear, native pronunciation. Let mysteries breathe with a short pause before each reveal. "
+                     "Natural storytelling rhythm. Never a horror-trailer voice, never robotic or monotonous."),
         music_mood="low restrained ambience", sound_design_defaults=["impacts only on real story beats"],
         story_rules=["hook (0-3s): surprising evidence, consequence or specific question; no channel intro",
                      "context (3-10s): who, where and when",

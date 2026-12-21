@@ -2114,6 +2114,8 @@ def script_video(req: ScriptVideoRequest):
         from . import ai_director
 
         plan = ai_director.link_research(plan, research)
+    if lang == "km" and profile and profile.voice_km and req.voice in ("", profile.voice):
+        req.voice = profile.voice_km  # the channel's Khmer narrator, unless another voice was picked
     if req.voice.endswith("-Gemini") and req.voice not in _voices(lang):  # the channel's Gemini narrator: this
         req.voice = next(v for v in LANGS[lang].voices if v.endswith("-Gemini"))  # language's own (Khmer: Sami)
     voice = req.voice if req.voice in _voices(lang) else ""  # a voice for the other language: its default instead

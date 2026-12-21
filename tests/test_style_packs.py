@@ -138,3 +138,22 @@ def test_style_pack_endpoint_runs_as_a_job_with_its_plan_as_result():
             break
         time.sleep(0.05)
     assert j["status"] == "done" and "voiceover first" in j["result"]["notes"][0]
+
+
+def test_steps_and_fact_lines_land_on_the_paper_cards(monkeypatch):
+    """The approved design (2026-12-19): a Steps line is the paper steps card headed by the on-screen line, a Fact
+    line's sticker carries the on-screen line above and under the number, and the answer is stamped in the script's
+    language."""
+    from types import SimpleNamespace as NS
+
+    lines = {1: "Steps | Light enters; Layer 1 sharp; Layer 2 blurred", 2: "Fact | 630 nm"}
+    monkeypatch.setattr(sp, "_scene_index", lambda s, p: {i: NS(graphic=g, phase="") for i, g in lines.items()})
+    texts = ["", "4 retina layers | Humans: 1", "Under red light | Every jump falls short", "", "", "ព្រិល = ចម្ងាយ | អាន"]
+    narr = (*SIX[:5], "គឺរូបភាពព្រិលៗ ដែលវាចេះអាន។")
+    out = sp.propose(script(*narr, texts=texts), None, [4, 5, 5, 5, 5, 8], end_card=False)
+    got = {d["scene"]: d["clip"] for d in out["decisions"] if d["clip"]["template"] != "PaperRip"}
+    assert got[1]["template"] == "PaperSteps" and got[1]["props"]["title"] == "4 retina layers | Humans: 1"
+    assert got[2]["template"] == "PaperFact" and (got[2]["props"]["label"], got[2]["props"]["note"]) == ("Under red light", "Every jump falls short")
+    assert got[5]["props"]["stamp"] == "ចម្លើយ" and got[5]["props"]["answer"] == "ព្រិល = ចម្ងាយ"
+    for c in got.values():
+        assert not gt.validate(c["template"], c["props"])[1]

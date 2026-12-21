@@ -3,7 +3,9 @@ so the transcript editor plays exactly the audio the render uses. Pauses cut in 
 """
 import hashlib
 import json
+import os
 import subprocess
+import threading
 from array import array
 from pathlib import Path
 
@@ -12,7 +14,7 @@ from .config import CACHE_DIR
 from .render import duration, run
 from dataclasses import replace
 
-from .tts import EXTRA_SPEECH_SEC, Word, split_khmer, synthesize
+from .tts import EXTRA_SPEECH_SEC, Word, khmer_too_long, split_khmer, synthesize
 
 VOICE_CACHE = CACHE_DIR / "voiceover"
 
@@ -78,12 +80,25 @@ def scene_voice(text: str, voice: str, rate: str) -> tuple[Path, list[Word]]:
         words = [Word(**w) for w in json.loads(words_file.read_text(encoding="utf-8"))]
         # a Gemini take kept before tts checked them that says more than its line (read twice, its notes read
         # aloud) is made again
-        if not (voice.endswith("-Gemini") and words and duration(mp3) - words[-1].end > EXTRA_SPEECH_SEC):
+        bad = voice.endswith("-Gemini") and words and (
+            duration(mp3) - words[-1].end > EXTRA_SPEECH_SEC
+            or (voice.startswith("km-") and khmer_too_long(spoken(text), duration(mp3))))
+        if not bad:
+            from .tts import khmer_paused, paused, piled
+
+            if voice.startswith("km-") and voice.endswith(("-Gemini", "-Audio8")):
+                # timed by older rules (Whisper, or pauses per phrase only): re-timed from the audio, free
+                timed = khmer_paused(spoken(text), mp3)
+                if [(w.text, w.start, w.end) for w in timed] != [(w.text, w.start, w.end) for w in words]:
+                    words = timed
+                    words_file.write_text(json.dumps([w.__dict__ for w in words]), encoding="utf-8")
             # timed before tts.paused: estimated back to back from 0.1 s (no pauses); re-timed from the audio, free
             if len(words) > 1 and not any(w.glue for w in words) and words[0].start == 0.1 and all(a.end == b.start for a, b in zip(words, words[1:])):
-                from .tts import paused
-
                 words = paused([w.text for w in words], mp3, duration(mp3))
+                words_file.write_text(json.dumps([w.__dict__ for w in words]), encoding="utf-8")
+            elif piled(words):  # alignment gave up partway (tts.piled): spread over the audio's pauses, free
+                words = paused(spoken(text).split(), mp3, duration(mp3))
+                words = split_khmer(words) if voice.startswith("km-") else words
                 words_file.write_text(json.dumps([w.__dict__ for w in words]), encoding="utf-8")
             if voice.startswith("km-"):  # split again from the phrases: kept before the split, or by older rules
                 split = split_khmer(_phrases(words))
@@ -92,7 +107,9 @@ def scene_voice(text: str, voice: str, rate: str) -> tuple[Path, list[Word]]:
                     words_file.write_text(json.dumps([w.__dict__ for w in words]), encoding="utf-8")
             return mp3, words
     VOICE_CACHE.mkdir(parents=True, exist_ok=True)
-    tmp = mp3.with_suffix(".part")
+    # one temp file per caller: two requests remaking the same line at once (a rejected Gemini take is remade on every
+    # read) shared ".part" and one ffprobed it while the other overwrote or moved it
+    tmp = mp3.with_name(f"{key}.{os.getpid()}-{threading.get_ident()}.part")
     try:
         words = synthesize(spoken(text), voice, tmp, rate=rate)
         if voice.startswith("km-"):

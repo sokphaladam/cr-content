@@ -74,3 +74,16 @@ def test_profile_voices_are_real_voices():
 
     for p in PROFILES.values():
         assert not p.voice or p.voice in LANGS[p.voice.split("-")[0]].voices, p.id
+        assert not p.voice_km or p.voice_km in LANGS["km"].voices, p.id
+
+
+def test_a_khmer_project_starts_with_its_channels_khmer_narrator(client):  # noqa: F811
+    khmer = "Title: ពីងពាងលោត\n\n[0–3s]\nVisual: Jumping spider\nVoiceover: ស្រមៃថា អ្នកជារុយមួយក្បាល។\n"
+    for pid, voice in (("wildlife_facts", "km-KH-Tari-Gemini"), ("hidden_history_files", "km-KH-Algieba-Gemini")):
+        r = client.post("/api/script-video", json={"text": khmer, "format": "short", "channel_profile_id": pid,
+                                                   "voice": PROFILES_VOICE[pid]})
+        assert r.status_code == 200, r.text
+        assert drafts.load(r.json()["id"]).voice == voice
+
+
+PROFILES_VOICE = {"wildlife_facts": "en-US-Puck-Gemini", "hidden_history_files": "en-US-Charon-Gemini"}  # what the form sends

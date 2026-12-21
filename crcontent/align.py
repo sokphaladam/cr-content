@@ -80,7 +80,7 @@ def _lines(song: SongScript) -> list[tuple[int, str]]:
 
 def _weighted(tokens: list[str], start: float, end: float) -> list[Word]:
     """Split [start, end] across tokens in proportion to their length."""
-    weights = [len(t) + 1 for t in tokens]
+    weights = [len(t) + 1 + 3 * sum(c.isdigit() for c in t) for t in tokens]  # "750" is said in ~15 letters
     total, t, out = sum(weights), start, []
     for tok, w in zip(tokens, weights):
         step = (end - start) * w / total

@@ -62,17 +62,64 @@ def _text_width(text: str, family: str, px: float, lang: str = "en", spacing: fl
     return px * 0.56 * n + spacing * n
 
 
+BREAK = "\u200b"  # ends a word (_words) that is written together with the next one: a line may break after it
+
+
+def _words(text: str, lang: str) -> list[str]:
+    """`text` as the words a line may break between. Khmer writes a phrase without spaces, so each phrase is split
+    into its words (tts.khmer_words), each but the last marked with BREAK; _balance joins them back without a space."""
+    if lang != "km":
+        return text.split()
+    from .tts import khmer_words
+
+    out = []
+    for chunk in text.split():
+        toks = khmer_words(chunk)
+        out += [t + BREAK for t in toks[:-1]] + [toks[-1]]
+    return out
+
+
+def _join(words: list[str]) -> str:
+    return " ".join(words).replace(BREAK + " ", "").replace(BREAK, "")
+
+
+def khmer_groups(words: list, most: int = 5) -> list[list]:
+    """Khmer caption groups: each spoken phrase (its words are `glue`d together) on screen as one caption, a long one
+    cut into near-equal parts of at most `most` words, and a short phrase sharing a caption with the one before it
+    (not across a sentence end), so the captions read as phrases instead of flashing one word at a time."""
+    phrases, cur = [], []
+    for w in words:
+        cur.append(w)
+        if not getattr(w, "glue", False):
+            phrases.append(cur)
+            cur = []
+    if cur:
+        phrases.append(cur)
+    out: list[list] = []
+    for p in phrases:
+        k = -(-len(p) // most)
+        size = -(-len(p) // k)
+        parts = [p[i:i + size] for i in range(0, len(p), size)]
+        last = out[-1] if out else None
+        if (last and min(len(last), len(parts[0])) <= 2 and len(last) + len(parts[0]) <= most
+                and not last[-1].text.rstrip().endswith(("។", "៕", "!", "?", "."))):
+            last += parts.pop(0)
+        out += parts
+    return out
+
+
 def _balance(words: list[str], lines: int, width) -> list[str]:
-    """`words` split into `lines` lines (in order) so the widest line is as narrow as possible; `width(str)`."""
+    """`words` split into `lines` lines (in order) so the widest line is as narrow as possible; `width(str)`.
+    Words marked by _words are joined without a space."""
     if lines <= 1 or len(words) <= 1:
-        return [" ".join(words)]
+        return [_join(words)]
     best, best_w = [" ".join(words)], float("inf")
     n = len(words)
     cuts = [(i,) for i in range(1, n)] if lines == 2 or n < 3 else \
         [(i, j) for i in range(1, n - 1) for j in range(i + 1, n)]
     for cut in cuts:
         bounds = (0, *cut, n)
-        parts = [" ".join(words[a:b]) for a, b in zip(bounds, bounds[1:])]
+        parts = [_join(words[a:b]) for a, b in zip(bounds, bounds[1:])]
         w = max(width(p) for p in parts)
         if w < best_w:
             best, best_w = parts, w
@@ -170,7 +217,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             lines.append(f"Dialogue: 1,{_ts(scene_start)},{_ts(scene_end)},Headline,,0,0,0,,"
                          f"{{\\an8\\pos({_FRAME.get()[0] // 2},{head_y})}}{_esc(headline.upper())}")
 
-        groups = [words[i:i + n] for i in range(0, len(words), n)]
+        groups = (khmer_groups(words) if profile.code == "km" and not style.words
+                  else [words[i:i + n] for i in range(0, len(words), n)])
         for gi, group in enumerate(groups):
             # each group stays on screen until the next group starts (no flicker between words)
             group_end = groups[gi + 1][0].start if gi + 1 < len(groups) else group[-1].end + 0.15
@@ -267,7 +315,7 @@ def _soft_box(group, style, profile: LangProfile, px: int, family: str) -> tuple
 
 def _fit_rows(text: str, family: str, px: int, lang: str, room: float) -> tuple[list[str], int]:
     """`text` in at most 3 balanced lines that fit `room` px wide, shrinking the size a little if it must."""
-    words = text.split()
+    words = _words(text, lang)
     for size in (px, round(px * 0.9), round(px * 0.8)):
         for n in (1, 2, 3):
             rows = _balance(words, n, lambda t, s=size: _text_width(t, family, s, lang))
@@ -282,11 +330,17 @@ LABEL_SPACING = 0.22  # a clean headline's label: letter spacing, as a share of 
 
 def _fit_label(text: str, family: str, px: int, lang: str, room: float) -> tuple[list[str], int]:
     """A headline's small label on one line (shrinking to 70% if it must; its letter spacing counted), else two."""
+    spacing = _label_spacing(lang)
     for size in (px, round(px * 0.9), round(px * 0.8), round(px * 0.7)):
-        if _text_width(text, family, size, lang) + len(text) * size * LABEL_SPACING <= room:
+        if _text_width(text, family, size, lang) + len(text) * size * spacing <= room:
             return [text], size
     size = round(px * 0.8)
-    return _balance(text.split(), 2, lambda s: _text_width(s, family, size, lang) + len(s) * size * LABEL_SPACING), size
+    return _balance(_words(text, lang), 2, lambda s: _text_width(s, family, size, lang) + len(s) * size * spacing), size
+
+
+def _label_spacing(lang: str) -> float:
+    """Letter spacing pulls Khmer's stacked vowels and subscripts off their letters: none for Khmer."""
+    return 0.0 if lang == "km" else LABEL_SPACING
 
 
 def accent_word(title: str, keywords) -> str:
@@ -319,7 +373,8 @@ def _clean_headline(text: str, start: float, end: float, top: int, style, profil
     rows, size = _fit_rows(_esc(title), family, px, profile.code, room)
     # one word in the highlight colour (the approved Wildlife mockup's "ITS BLOOD DISAPPEARS": a keyword, else the
     # longest); the History mockup's centred title has none
-    if left_aligned and (accent := accent_word(title, keywords)):
+    # (Khmer has no spaces between words, so a "word" would be the whole phrase: no accent)
+    if left_aligned and profile.code != "km" and (accent := accent_word(title, keywords)):
         head_c, high_c = ass_color(style.headline_color), ass_color(style.highlight)
         rows = [" ".join(f"{{\\c{high_c}}}{t}{{\\c{head_c}}}" if t == _esc(accent) else t for t in r.split(" ")) for r in rows]
     # the label's face: the caption font (Wildlife: "GLASS FROG"); History's date and place stamp is in its
@@ -329,14 +384,22 @@ def _clean_headline(text: str, start: float, end: float, top: int, style, profil
     t0, t1 = _ts(start), _ts(end)
     fade = r"\fad(180,0)" if start > 0.05 else ""
     an, x = (7, CLEAN_SIDE) if left_aligned else (8, _FRAME.get()[0] // 2)
-    label_face = f"\\fn{label_font}\\b1\\fs{small}\\fsp{round(small * LABEL_SPACING)}\\c{ass_color(style.keyword)}\\q2"
+    label_face = f"\\fn{label_font}\\b1\\fs{small}\\fsp{round(small * _label_spacing(profile.code))}\\c{ass_color(style.keyword)}\\q2"
     label_text = "\\N".join(label_rows)
     title_tags = (f"\\fn{family}\\b{ass_weight(family)}\\fs{size}\\c{ass_color(style.headline_color)}"
                   f"\\bord{max(2, size // 18)}\\3c&H000000&\\3a&HA0&\\shad0\\blur{max(3, size // 12)}\\q2")
     out, y = [], top
     if label and left_aligned:
-        out.append(f"Dialogue: 3,{t0},{t1},Clean,,0,0,0,,{{\\an7\\pos({x},{y}){fade}{label_face}\\bord0\\shad0}}{label_text}")
-        y += round(small * 1.3 * len(label_rows))
+        # the Wildlife pack's badge (approved design 2026-12-19): the label in dark ink on a highlight-coloured pill,
+        # as on the paper hook, so every scene's headline matches it
+        spacing = small * _label_spacing(profile.code)
+        lw = max(_text_width(r, label_font, small, profile.code, spacing) for r in label_rows) * _libass_scale(label_font, profile.code)
+        pad_x, pad_y = round(small * 0.5), round(small * 0.18)
+        lh = round(small * 1.3 * len(label_rows))
+        out.append(f"Dialogue: 2,{t0},{t1},Clean,,0,0,0,,{{\\an7\\pos({x},{y}){fade}\\bord0\\shad0\\1c{ass_color(style.highlight)}\\p1}}"
+                   + _rounded(lw + 2 * pad_x, lh + 2 * pad_y, small * 0.25))
+        out.append(f"Dialogue: 3,{t0},{t1},Clean,,0,0,0,,{{\\an7\\pos({x + pad_x},{y + pad_y}){fade}{label_face}\\c&H1B3014&\\bord0\\shad0}}{label_text}")
+        y += lh + 2 * pad_y + round(small * 0.4)
     out.append(f"Dialogue: 3,{t0},{t1},Clean,,0,0,0,,{{\\an{an}\\pos({x},{y}){fade}{title_tags}}}" + "\\N".join(rows))
     y += round(len(rows) * size * 1.08)
     if style.headline_style == "rule":
@@ -371,7 +434,7 @@ def _hook_events(text: str, start: float, end: float, top: int, family: str, px:
 
     right = _FRAME.get()[0] - HOOK_SIDE if right is None else right
 
-    words = text.split()
+    words = _words(text, lang)
     pad_x, pad_y = round(px * 0.42), round(px * 0.26)
     room = right - left - 2 * pad_x  # widest a line of text may be
     size, rows, fits = px, [text], True
@@ -845,7 +908,7 @@ def _neon_title(text: str, start: float, end: float, style: "LyricStyle", font: 
             f"Dialogue: 4,{_ts(start)},{_ts(end)},Lyric,,0,0,0,,{core}"]
 
 
-THUMB_STYLES = ("bold", "box", "stacked")
+THUMB_STYLES = ("bold", "box", "stacked", "poster")  # poster: "tag | headline | badge", the AI cover's layout
 BOX_YELLOW = "&H0000D7FF&"
 BLACK = "&H00000000&"
 RED = "&H001E1EE6&"
@@ -871,10 +934,13 @@ def auto_emphasis(text: str) -> str:
     return max(content, key=lambda w: len(_bare(w)))
 
 
-THUMB_YELLOW = "&H0000D4FF&"  # #FFD400: the cover's key word (warmer than the karaoke yellow, reads on sky and snow)
+THUMB_YELLOW = "&H0000D4FF&"
+JOIN = "\u2060"  # a cover line break inside a Khmer phrase (no space drawn there)
+POSTER_AMBER, POSTER_ORANGE = "&H0000A0FF&", "&H001E64FF&"  # the poster's key word fades yellow -> amber -> orange  # #FFD400: the cover's key word (warmer than the karaoke yellow, reads on sky and snow)
 # the heavy display faces a cover headline is set in, best first: (family libass looks up, font file). Segoe UI Black
 # keeps its counters open at feed size, where Impact's close up into blobs; Arial Black next, Arial Bold last
 THUMB_FACES = (("Segoe UI Black", "seguibl.ttf"), ("Arial Black", "ariblk.ttf"), ("Arial", "arialbd.ttf"))
+KM_THUMB_FACE = ("Kantumruy Pro", "KantumruyPro-Bold.ttf")
 
 
 def thumb_font(profile: LangProfile) -> tuple[str, str]:
@@ -886,6 +952,8 @@ def thumb_font(profile: LangProfile) -> tuple[str, str]:
         for family, file in THUMB_FACES:
             if font_path(file):
                 return family, file
+    elif font_path(KM_THUMB_FACE[1]):  # the Khmer channels' headline face (approved design 2026-12-19)
+        return KM_THUMB_FACE
     return profile.font_name, profile.font_file
 
 
@@ -978,7 +1046,19 @@ def build_thumbnail_ass(text: str, profile: LangProfile, style: str = "bold", em
     style = style if style in THUMB_STYLES else "bold"
     km = profile.code == "km"
     lang = "km" if km else "en"
+    # poster (the layout Nano Banana draws on English AI covers, drawn here so Khmer is spelt right): an orange ribbon
+    # tag above, the headline with its key word yellow to orange, a white sticker badge under it
+    tag = sticker = ""
+    if style == "poster" and "|" in text:
+        parts = [x.strip() for x in text.split("|")]
+        tag, text, sticker = parts[0], parts[1], (parts[2] if len(parts) > 2 else "")
+    chips = int(bool(tag)) + int(bool(sticker))
     words = _esc(text).split()
+    if km:  # Khmer has no spaces between words: split into words so a long phrase can take two lines; JOIN marks a
+        # break that isn't a space in the text (no space is drawn there)
+        from .tts import khmer_words
+
+        words = [t + (JOIN if k < len(ts) - 1 else "") for w in words for ts in [khmer_words(w) or [w]] for k, t in enumerate(ts)]
     if not km:
         words = [w.upper() for w in words]
     if not words:
@@ -993,24 +1073,31 @@ def build_thumbnail_ass(text: str, profile: LangProfile, style: str = "bold", em
     most = round((260 if style == "stacked" else 230) * unit)
     grow = 1.15 if style == "stacked" else 1.0
 
-    def edge(px: float) -> float:  # outline (bold/stacked) or box padding (box), each side
-        return px * (0.13 if style == "box" else 0.07)
+    def edge(px: float) -> float:  # outline (bold/stacked/poster) or box padding (box), each side
+        return px * {"box": 0.13, "poster": 0.09}.get(style, 0.07)
+
+    def chip(px: float) -> float:  # a poster's tag / badge text size
+        return px * 0.34
+
+    def chip_room(px: float) -> float:  # its box's height and the gap to the headline
+        return chip(px) * (1.55 if km else 1.35) + px * 0.14
 
     def width(line: str, px: float) -> float:
+        line = line.replace(JOIN + " ", "")
         w = _thumb_width(line, family, file, px, lang) + 2 * edge(px)
         if grow > 1:  # the key word is drawn bigger
             w += sum(_thumb_width(x, family, file, px, lang) for x in line.split() if _bare(x) in keys) * (grow - 1)
         return w
 
     def step(px: float) -> float:  # baseline to baseline: tight caps, outlines/boxes just clear of each other
-        if km:
-            return px * 1.0
+        if km:  # boxes: room for the marks above and the stacked letters below, a gap between the boxes
+            return px * (1.28 if style == "box" else 1.05)
         # (boxes: each 0.15 of the size above and below the caps, so neighbouring lines' boxes just meet)
         return px * (cap + (0.30 if style == "box" else 0.22)) * (1.06 if grow > 1 else 1.0)
 
     def ink(lines: list[str], px: float) -> tuple[float, float]:  # (width, height) of the drawn block
         return (max(width(r, px) for r in lines),
-                (len(lines) - 1) * step(px) + px * cap * (grow if grow > 1 else 1) + 2 * edge(px))
+                (len(lines) - 1) * step(px) + px * cap * (grow if grow > 1 else 1) + 2 * edge(px) + chips * chip_room(px))
 
     def fit(avail: float, tall: float) -> tuple[list[str], int]:
         """The lines and size: two lines unless they'd be smaller than `least`, then three, then four (stacked: a
@@ -1042,21 +1129,28 @@ def build_thumbnail_ass(text: str, profile: LangProfile, style: str = "bold", em
     layouts = []  # (cost, lines, px, x, y, align): y = middle of the block's ink, x per align
     if H > W:
         lo, hi = (H - W) / 2, (H + W) / 2  # the centre square: what the 1:1 and 3:4 grid crops keep
-        rows, px = fit(W - 2 * margin, 0.26 * H)
-        bw, bh = ink(rows, px)
-        if not face and not body:
-            ys = [H * (0.40 if style == "stacked" else 0.36)]  # upper-middle: clear of the Shorts/TikTok buttons
-        else:
-            first, last = lo + 10 + bh / 2, hi - 10 - bh / 2
-            ys = [first + k * 8 for k in range(int(max(last - first, 0) // 8) + 1)] if last > first else [H / 2]
-        for y in ys:
-            box = (W / 2 - bw / 2, y - bh / 2, W / 2 + bw / 2, y + bh / 2)
-            area = bw * bh
-            # two homes: the upper band (y ~430-820 of 1920, the face below it: the usual cover, the eye reads down
-            # into the picture) or, when the head's up there, the lower band (~1100-1450), not wedged under the chin
-            home = min(abs(y - 0.33 * H), abs(y - 0.665 * H) + 0.03 * H) / H
-            cost = 10 * _overlap(box, face) / area + _overlap(box, body) / area + 0.4 * home
-            layouts.append((cost, rows, px, W / 2, y, 5))
+        if style == "poster":  # the AI cover's layout: the whole dark top above the subject, as Nano Banana sets it
+            lo = 0.06 * H
+        # the usual band, and (with a face) a block sized to the room above or below it: smaller letters that clear
+        # the face beat big ones over the eyes (the overlap cost decides)
+        rooms = [0.26 * H] + ([r for r in (face[1] - lo - 20, hi - face[3] - 20) if r > 0.1 * H] if face else [])
+        for tall in rooms:
+            rows, px = fit(W - 2 * margin, tall)
+            bw, bh = ink(rows, px)
+            if not face and not body:
+                ys = [H * (0.40 if style == "stacked" else 0.36)]  # upper-middle: clear of the Shorts/TikTok buttons
+            else:
+                first, last = lo + 10 + bh / 2, hi - 10 - bh / 2
+                ys = [first + k * 8 for k in range(int(max(last - first, 0) // 8) + 1)] if last > first else [H / 2]
+            for y in ys:
+                box = (W / 2 - bw / 2, y - bh / 2, W / 2 + bw / 2, y + bh / 2)
+                area = bw * bh
+                # two homes: the upper band (y ~430-820 of 1920, the face below it: the usual cover, the eye reads down
+                # into the picture) or, when the head's up there, the lower band (~1100-1450), not wedged under the chin
+                home = min(abs(y - 0.33 * H), abs(y - 0.665 * H) + 0.03 * H) / H
+                cost = (10 * _overlap(box, face) / area + _overlap(box, body) / area + 0.4 * home
+                        - 0.5 * px / most)  # bigger letters win a close call (a block sized to clear the face is smaller)
+                layouts.append((cost, rows, px, W / 2, y, 5))
     else:
         bands = [("band", W - 2 * margin, 0.42 * H)]
         if face or body:
@@ -1087,7 +1181,7 @@ def build_thumbnail_ass(text: str, profile: LangProfile, style: str = "bold", em
     base = BLACK if style == "box" else WHITE
     big = r"\fscx115\fscy115" if grow > 1 else ""
 
-    def word(w: str, shade: str = "") -> str:
+    def word(w: str, shade: str = "", accent: str = accent) -> str:
         """`w` with the key word picked out; `shade` (an alpha) draws it as the drop shadow instead: all black, its
         emoji hidden (emoji.py would draw them in colour) but still taking their room."""
         if shade:
@@ -1106,7 +1200,14 @@ def build_thumbnail_ass(text: str, profile: LangProfile, style: str = "bold", em
             for key in sorted(_esc(emphasis or auto_emphasis(text)).split(), key=len, reverse=True):
                 if key in w:
                     return w.replace(key, on + key + off, 1)
+                if len(w) > 1 and w in key:  # a word of a key phrase split over two lines
+                    return on + w + off
         return w
+
+    def drawn(row: str, shade: str = "", colour: str = accent) -> str:  # a line's words, key word picked out
+        if km:  # word by word (a key phrase may break over two lines), no space where the text had none
+            return "".join(word(t.replace(JOIN, ""), shade, colour) + ("" if t.endswith(JOIN) else " ") for t in row.split()).rstrip()
+        return " ".join(word(w, shade, colour) for w in row.split())
 
     events = []
     # the gradient: black, ~38% at its heart (25% behind boxes, which carry themselves), feathered over ~6% of the
@@ -1127,7 +1228,8 @@ def build_thumbnail_ass(text: str, profile: LangProfile, style: str = "bold", em
                   f"\\1c&H000000&\\1a{shade}\\blur{feather}}}m {a} {b} l {c} {b} {c} {d} {a} {d}{{\\p0}}")
     for i, row in enumerate(rows):
         # each line on its own, so the leading is set by the letters (libass would space them by the tall line box)
-        mid = top + edge(px) + px * cap * (grow if grow > 1 else 1) / 2 + i * step(px)
+        head_top = top + (chip_room(px) if tag else 0)
+        mid = head_top + edge(px) + px * cap * (grow if grow > 1 else 1) / 2 + i * step(px)
         line_y = round(mid - drop * px)
         pos = f"\\an{align}\\pos({round(x)},{line_y})"
         if style == "box":
@@ -1136,7 +1238,7 @@ def build_thumbnail_ass(text: str, profile: LangProfile, style: str = "bold", em
             # the size above and below the caps, over a crisp 45% black drop shadow
             w = width(row, px)
             bx = {5: x - w / 2, 4: x, 6: x - w}[align]
-            half = px * (cap / 2 + 0.15)
+            half = px * (0.58 if km else cap / 2 + 0.15)
             r = [round(v) for v in (bx, mid - half, bx + w, mid + half)]
             off = max(4, round(px * 0.06))
             for colour, alpha, o in (("&H000000&", "&H73&", off), (BOX_YELLOW, "&H00&", 0)):
@@ -1146,17 +1248,40 @@ def build_thumbnail_ass(text: str, profile: LangProfile, style: str = "bold", em
         else:
             # the soft drop shadow: 60% black, ~6% of the size down, blurred; its own layer under the crisp letters
             dx, dy = round(px * 0.035), round(px * 0.06)
-            ghost = " ".join(word(w, "&H66&") for w in row.split())
+            ghost = drawn(row, "&H66&")
             events.append(f"Dialogue: 1,0:00:00.00,9:00:00.00,Plain,,0,0,0,,{{\\an{align}\\pos({round(x) + dx},"
                           f"{line_y + dy})\\1c&H000000&\\3c&H000000&\\1a&H66&\\3a&H66&\\blur{max(3, round(px * 0.05))}}}"
                           f"{ghost}")
         events.append(f"Dialogue: 2,0:00:00.00,9:00:00.00,Thumb,,0,0,0,,{{{pos}}}"
-                      + " ".join(word(w) for w in row.split()))
+                      + drawn(row))
+        if style == "poster":  # the key word yellow at the top, amber, then orange at the bottom (bands of the line)
+            for k, colour in ((1, POSTER_AMBER), (2, POSTER_ORANGE)):
+                y0 = round(mid - px * 0.6 + k * px * 0.4)
+                events.append(f"Dialogue: {2 + k},0:00:00.00,9:00:00.00,Thumb,,0,0,0,,{{{pos}\\clip(0,{y0},{W},{H})}}"
+                              + drawn(row, colour=colour))
+    if style == "poster":
+        def badge_at(text_: str, cy: float, fill: str, ink_: str, tilt: float) -> None:
+            size_ = chip(px)
+            w = _thumb_width(_esc(text_), family, file, size_, lang) + size_ * 1.1
+            h = size_ * (1.55 if km else 1.35)
+            cx = {5: x, 4: x0 + w / 2, 6: x0 + bw - w / 2}[align]
+            spot = f"\\an5\\pos({round(cx)},{round(cy)})\\frz{tilt}"
+            for colour, alpha, o in (("&H000000&", "&H80&", round(size_ * 0.08)), (fill, "&H00&", 0)):
+                events.append(f"Dialogue: 4,0:00:00.00,9:00:00.00,Plain,,0,0,0,,{{\\an5\\pos({round(cx) + o},{round(cy) + o})"
+                              f"\\frz{tilt}\\p1\\bord0\\shad0\\1c{colour}\\1a{alpha}}}"
+                              + _rounded(w, h, size_ * 0.18) + "{\\p0}")
+            events.append(f"Dialogue: 5,0:00:00.00,9:00:00.00,Thumb,,0,0,0,,{{{spot}\\fs{round(size_)}\\c{ink_}\\bord0\\shad0}}"
+                          + (_esc(text_) if km else _esc(text_).upper()))
+        if tag:
+            badge_at(tag, top + chip_room(px) / 2 - px * 0.05, POSTER_ORANGE, BLACK, 3)
+        if sticker:
+            badge_at(sticker, top + bh - chip_room(px) / 2 + px * 0.05, WHITE, BLACK, 2)
     if style == "box":
         # black letters straight on their boxes (drawn above)
         thumb_style = f"Thumb,{family},{px},{BLACK},{BLACK},{BLACK},&H00000000&,-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1"
     else:
-        thumb_style = f"Thumb,{family},{px},{WHITE},{WHITE},{BLACK},&H00000000&,-1,0,0,0,100,100,0,0,1,{out},0,5,0,0,0,1"
+        outline = "&H0005152A&" if style == "poster" else BLACK  # poster: a dark brown edge, as the AI covers draw it
+        thumb_style = f"Thumb,{family},{px},{WHITE},{WHITE},{outline},&H00000000&,-1,0,0,0,100,100,0,0,1,{out},0,5,0,0,0,1"
     # the gradient, boxes and drop shadow
     plain = f"Plain,{family},{px},{WHITE},{WHITE},{BLACK},&H00000000&,-1,0,0,0,100,100,0,0,1,{out},0,5,0,0,0,1"
     nl = "\n"
