@@ -734,7 +734,7 @@ def reload_own(entries: list[dict], script: Script, media: Path, slots: list, cf
                                    "licence_url": ""}
                 entry["flags"] = []
                 _thumb(own, out / f"scene-{scene.n:02d}.jpg")
-        elif entry["chosen"]["source"] == "own":  # your file was taken away: back to the best alternative or a card
+        elif entry["chosen"]["source"] == "own" and not Path(entry["chosen"]["file"]).is_file():  # (another language's folder can hold it) your file was taken away: back to the best alternative or a card
             entry["chosen"] = None
             if entry["alternatives"]:
                 use(entry, entry["alternatives"][0], scene, slot.length, cfg, out)

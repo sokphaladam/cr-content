@@ -4,9 +4,9 @@ import os
 from pathlib import Path
 
 from . import llm
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
 from .config import LLM_MODEL, LANGS
 from .styles import CaptionStyle
@@ -25,6 +25,7 @@ class BRoll(BaseModel):
     # >0: `at` and `duration` were planned for a scene this many seconds long (a Director Plan's estimate); the render
     # stretches them to the recorded voice's real length. Moving the cutaway by hand sets it back to 0.
     basis: float = 0
+    alt: dict | None = None  # the other language's timing, in a two-language draft (frontend/lib/bilingual.ts)
 
 
 class TextOverlay(BaseModel):
@@ -37,6 +38,7 @@ class TextOverlay(BaseModel):
     size: str = "m"
     color: str = "#FFFFFF"
     box: bool = False  # on a black box instead of an outline
+    alt: dict | None = None  # the other language's words and timing, in a two-language draft (frontend/lib/bilingual.ts)
 
 
 class Scene(BaseModel):
@@ -80,6 +82,7 @@ class Scene(BaseModel):
     # the creator's choice (it never does), "" = not calm
     calm: Literal["", "auto", "on", "off"] = ""
     calm_note: str = ""  # why (the Edit Director's reason)
+    alt: dict | None = None  # the other language's words, in a two-language draft (frontend/lib/bilingual.ts)
     # how the cut INTO this scene looks (shorts/edit.py TRANSITIONS); "" = a hard cut. Ignored on the first scene.
     # "dissolve": a long video's cut (longform/editor.CUT_OUT); a Short has none, so it cuts hard there
     transition: Literal["", "cut", "flash", "dip", "glitch", "blur", "rip", "shutter", "zoom", "shake", "grid", "dissolve"] = ""
@@ -122,6 +125,7 @@ class Clip(BaseModel):
     # who made it: "" the creator, "director" the Edit Director (replaced when it re-plans), "edited" one of its clips
     # the creator changed (kept from then on, like their own)
     origin: Literal["", "director", "pack", "edited"] = ""
+    alt: dict | None = None  # the other language's words and timing, in a two-language draft (frontend/lib/bilingual.ts)
 
 
 class TrackState(BaseModel):
@@ -141,14 +145,40 @@ class HostPlace(BaseModel):
     size: float = Field(default=0.926, ge=0.15, le=2.5)
 
 
+HostCharacter = Literal["jackdaw", "raven"]  # a folder in crcontent/host
+
+
+def _within(low: float, high: float):
+    """A number outside low..high becomes the nearest one inside, instead of refusing the whole script."""
+    return AfterValidator(lambda v: min(max(low, v), high))
+
+
+class HostPerformance(BaseModel):
+    """How the host moves (host/motion.py): a preset, and what the creator changed in it. 1 = as it always moved, 0 = off,
+    2 = twice; None = the preset's own."""
+    preset: Literal["calm", "natural", "expressive"] = "natural"
+    head_motion: Annotated[float, _within(0, 2)] | None = None
+    gaze_motion: Annotated[float, _within(0, 2)] | None = None        # how often it glances away
+    gesture_intensity: Annotated[float, _within(0, 2)] | None = None  # how far the wings go
+    gesture_frequency: Annotated[float, _within(0, 2)] | None = None  # how often: 1 = every 1.4 s at most
+    idle_motion: Annotated[float, _within(0, 2)] | None = None        # the sway that never stops
+    blink_rate: Annotated[float, _within(0, 2)] | None = None
+
+
+class HostLipSync(BaseModel):
+    transition_ms: Annotated[float, _within(0, 120)] = 45  # one mouth shape turning into the next
+
+
 class Host(BaseModel):
     """The talking character over the video (host/__init__.py)."""
-    character: Literal["jackdaw", "raven"] = "jackdaw"  # a folder in crcontent/host
+    character: HostCharacter = "jackdaw"
     place: HostPlace = HostPlace()
     show: Literal["all", "ends"] = "all"            # the whole video, or only the opening scene and the end card
     end: Literal["sign", "stay", "hide"] = "sign"   # on a full-frame end card: lands at end_place, stays, or leaves
     end_place: HostPlace = HostPlace(x=0.5, y=0.327, size=0.78)
-    energy: float = Field(default=1, ge=0, le=2)    # how much it moves
+    energy: float = Field(default=1, ge=0, le=2)    # how much it moves, when `performance` doesn't say
+    performance: HostPerformance | None = None
+    lip_sync: HostLipSync = HostLipSync()
     front: bool = True                              # over the captions and headlines, or behind them
 
 
@@ -436,21 +466,36 @@ TRANSLATE_SCHEMA = {
         },
         "caption": {"type": "string"},
         "hashtags": {"type": "array", "items": {"type": "string"}},
+        "lines": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["title", "scenes", "caption", "hashtags"],
+    "required": ["title", "scenes", "caption", "hashtags", "lines"],
     "additionalProperties": False,
 }
+
+
+def _lines(script: VideoScript) -> list[tuple[dict, str]]:
+    """Where the script's other visible words are: its extra texts, the words in its graphics, its pinned comment."""
+    from .graphic_templates import TEMPLATES
+
+    spots = [(vars(t), "text") for s in script.scenes for t in s.texts]
+    spots += [(c.props, f["key"]) for c in script.clips if c.template in TEMPLATES
+              for f in TEMPLATES[c.template]["fields"] if f["type"] == "text"]
+    spots.append((vars(script), "pinned_comment"))
+    return [(o, k) for o, k in spots if str(o.get(k) or "").strip()]
 
 
 def translate_script(script: VideoScript, target: str, client: llm.Client | None = None) -> VideoScript:
     """Translate the spoken/visible text into another language, keeping scene order, footage and media."""
     profile = LANGS[target]
     client = client or make_client()
+    script = script.model_copy(deep=True)
+    spots = _lines(script)
     source = {
         "title": script.title,
         "scenes": [{"narration": s.narration, "on_screen_text": s.on_screen_text} for s in script.scenes],
         "caption": script.caption,
         "hashtags": script.hashtags,
+        "lines": [str(o[k]) for o, k in spots],
     }
     system = (
         "You adapt short-form video scripts (TikTok, Reels, Shorts) into another language. "
@@ -458,7 +503,9 @@ def translate_script(script: VideoScript, target: str, client: llm.Client | None
         "word-for-word translation. Keep every fact, the hook's impact, and the call to action. "
         "Return exactly one output scene per input scene, in the same order; keep each scene about the same "
         "spoken length. Keep an empty on_screen_text empty. Hashtags: no # sign; translate or localize the "
-        "topic tags and keep widely used English tags (like brand or platform tags) as they are."
+        "topic tags and keep widely used English tags (like brand or platform tags) as they are. "
+        "lines: short words shown in the video's graphics; return exactly one per input line, in the same order, each "
+        "no longer than the original. Keep numbers, @handles, citations and scientific names in them unchanged."
         + (KHMER_NOTE if target == "km" else "")
     )
     response = client.beta.messages.create(
@@ -476,11 +523,17 @@ def translate_script(script: VideoScript, target: str, client: llm.Client | None
     data = json.loads(next(b.text for b in response.content if b.type == "text"))
     if len(data["scenes"]) != len(script.scenes):
         raise RuntimeError("The translation came back with a different number of scenes; please try again.")
+    if len(data["lines"]) == len(spots):  # else the graphics keep their words: easier to fix than a lost translation
+        for (o, k), text in zip(spots, data["lines"]):
+            o[k] = text
     return VideoScript(
         title=data["title"],
-        scenes=[s.model_copy(update={"narration": t["narration"], "on_screen_text": t["on_screen_text"]})
+        scenes=[s.model_copy(update={"narration": t["narration"], "on_screen_text": t["on_screen_text"],
+                                     "keywords": None, "impacts": [], "cuts": [], "cuts_key": ""})  # the old words'
                 for s, t in zip(script.scenes, data["scenes"])],
         caption=data["caption"],
         hashtags=[h.lstrip("#").replace(" ", "") for h in data["hashtags"]],
         host=script.host,
+        clips=script.clips,
+        pinned_comment=script.pinned_comment,
     )

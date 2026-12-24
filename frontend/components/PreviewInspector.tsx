@@ -24,11 +24,12 @@ function Header({ children }: { children: React.ReactNode }) {
  *  A full report isn't replaced by quick ones: it's marked outdated when the project changes. */
 const DISMISS = [{ value: "dismissed" as const, label: "Dismiss" }];
 
-export function ShortsPreviewCheck({ script, draftId, planStamp = "", aspect = "9:16", lang, music, lengths, total, onIssue, onApply, onFacts, fixIn, onUseSuggestion }: {
+export function ShortsPreviewCheck({ script, draftId, planStamp = "", aspect = "9:16", hostPreview = "", lang, music, lengths, total, onIssue, onApply, onFacts, fixIn, onUseSuggestion }: {
   script: VideoScript;
   draftId?: string; // its Director Plan feeds the story-beat checks
   planStamp?: string; // changes when that plan changes, so the report is re-made or marked outdated
   aspect?: "9:16" | "16:9"; // 16:9: a long video, with no Shorts length limit
+  hostPreview?: "" | "current" | "outdated"; // the animated preview of the talking host, if one was made
   lang: Lang;
   music: string;
   lengths: number[];
@@ -62,7 +63,7 @@ export function ShortsPreviewCheck({ script, draftId, planStamp = "", aspect = "
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   const [madeFrom, setMadeFrom] = useState("");
   const [busy, setBusy] = useState(false);
-  const body = JSON.stringify({ script, lang, music, lengths, draft: draftId ?? "", aspect });
+  const body = JSON.stringify({ script, lang, music, lengths, draft: draftId ?? "", aspect, host_preview: hostPreview });
   const key = `${body}\n${planStamp}`; // JSON never holds a raw newline: the body is everything before it
 
   async function run(full: boolean, from: string) {

@@ -6,11 +6,11 @@ import { api, fileUrl, takeOf, TRANSITIONS, type Clip, type TrackName, type Trac
 import { captionBlocks, duplicateIn, makeClip, moveTo, nudge, pasteAt, replace, rippleDelete, snap, SNAP_PX, snapTargets, splitAt, trackOf, trimEnd, trimStart } from "@/lib/clips";
 import { houseProps, templateDefaults } from "@/lib/templates";
 import { soundLength, useCatalog } from "./ClipInspector";
-import { isImagePath } from "@/lib/format";
+import { isImagePath, langCode } from "@/lib/format";
 import { cutBefore, usePlayhead, type DraftTimeline, type Segment } from "@/lib/useDraftTimeline";
 import type { ItemRef } from "./LivePreview";
 import type { DraftScene } from "./SceneCard";
-import type { Draft } from "./Storyboard";
+import type { Draft, OtherLanguage } from "./Storyboard";
 import { Button, IconButton } from "./ui";
 
 type Strip = { duration: number; frames: number; sprite: string };
@@ -122,6 +122,9 @@ function LaneToggle({ on, label, onClick, children }: { on: boolean; label: stri
   );
 }
 
+const HIDDEN_ROWS = "timeline-hidden-rows";
+type LangRow = "texts" | "headline" | "captions" | "voice"; // the rows each language has its own of
+
 const LANES: Record<TrackName, string> ={ voice: "Voice", music: "Music", graphics: "Graphics", sfx: "Sounds" };
 
 /**
@@ -133,6 +136,7 @@ export function Timeline({
   draft,
   setDraft,
   timeline,
+  other = null,
   onActive,
   activeUid,
   activeItem = null,
@@ -143,6 +147,7 @@ export function Timeline({
   draft: Draft;
   setDraft: (update: (d: Draft) => Draft) => void;
   timeline: DraftTimeline;
+  other?: OtherLanguage | null; // a two-language draft's other language: its rows, lined up scene by scene
   onActive: (uid: string) => void;
   activeUid: string | null;
   activeItem?: ItemRef | null;
@@ -163,7 +168,46 @@ export function Timeline({
   }, [open, activate]);
 
   const strips = useCache<Strip>([...new Set(shown.flatMap((s) => [s.footage, ...(s.scene.broll ?? []).map((b) => b.media)]).filter((p): p is string => !!p))], api.filmstrip);
-  const waves = useCache<Peaks>(shown.flatMap((s) => (s.voice ? [takeOf(s.voice)] : [])), api.voiceoverPeaks);
+  const waves = useCache<Peaks>([...shown, ...(other?.segments ?? [])].flatMap((s) => (s.voice ? [takeOf(s.voice)] : [])), api.voiceoverPeaks);
+  // a two-language draft: rows (like "voice:km") put out of sight; only the view, the video keeps them
+  const [hiddenRows, setHiddenRows] = useState<string[]>(() => (localStorage.getItem(HIDDEN_ROWS) || "").split(",").filter(Boolean));
+  const hideRows = (rows: string[]) => {
+    setHiddenRows(rows);
+    localStorage.setItem(HIDDEN_ROWS, rows.join(","));
+  };
+  const hasRow = (row: LangRow, lang: string) => !other || !hiddenRows.includes(`${row}:${lang}`);
+  const langTools = (row: LangRow, label: string, lang: string) =>
+    other && (
+      <>
+        <span lang={lang} className="shrink-0 rounded bg-ink/[0.06] px-1 leading-4 font-semibold text-ink-soft">{langCode(lang)}</span>
+        <LaneToggle on={false} label={`Hide the ${lang === "km" ? "Khmer" : "English"} ${label.toLowerCase()} row (it stays in the video)`} onClick={() => hideRows([...hiddenRows, `${row}:${lang}`])}>
+          <Eye className="size-3" />
+        </LaneToggle>
+      </>
+    );
+  /** The names of a row's two languages, the one being edited first. */
+  const langHeads = (row: LangRow, label: string, height = "h-5") =>
+    [draft.lang, ...(other ? [other.draft.lang] : [])].filter((l) => hasRow(row, l)).map((l) => (
+      <div key={l} className={`mt-1 flex items-center gap-1 pr-1 font-semibold text-ink-soft ${height}`}>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {langTools(row, label, l)}
+      </div>
+    ));
+  /** The other language's row: each scene's part squeezed or stretched into this language's scene. */
+  const otherRow = (row: LangRow, draw: (o: Segment, seg: Segment, scale: number) => ReactNode, height = "h-5") =>
+    other && hasRow(row, other.draft.lang) && (
+      <div lang={other.draft.lang} className={`relative mt-1 opacity-60 ${height}`} title={`${langCode(other.draft.lang)}: switch to it above to edit`}>
+        {shown.map((seg) => {
+          const o = other.segments[seg.index];
+          return o && o.length > 0 ? (
+            <div key={seg.scene.uid} className="absolute top-0 h-full overflow-hidden" style={{ left: seg.start * pps, width: Math.max(seg.length * pps - 2, 4) }}
+              onPointerDown={(e) => e.button === 0 && onActive(seg.scene.uid)}>
+              {draw(o, seg, (seg.length / o.length) * pps)}
+            </div>
+          ) : null;
+        })}
+      </div>
+    );
   const cat = useCatalog();
   const clips = draft.clips ?? [];
   const tracks = draft.tracks ?? {};
@@ -231,7 +275,7 @@ export function Timeline({
       broll: s.broll?.filter((b) => b.at < split).map((b) => ({ ...b, duration: Math.min(b.duration, split - b.at) })),
     };
     const second: DraftScene = {
-      ...s, uid: uid2, narration: tail, on_screen_text: "", chapter: undefined, transition: "cut", texts: undefined, sound: undefined,
+      ...s, uid: uid2, narration: tail, on_screen_text: "", chapter: undefined, alt: undefined, /* the other language says it all in the first half */ transition: "cut", texts: undefined, sound: undefined,
       ...(tail
         ? { cuts: [[0, cut], ...(valid ? seg.cuts.filter(([, b]) => b > cut).map(([a, b]): [number, number] => [Math.max(a, cut), b]) : [])], cuts_key: v.key }
         : { cuts: undefined, cuts_key: undefined, seconds: Math.round((v.duration - cut + timeline.pad) * 1000) / 1000 }), // + the pause after, as rendered; the long save cuts the file by it
@@ -469,6 +513,7 @@ export function Timeline({
     return (
       <div className={`flex items-center gap-0.5 pr-1 ${cls}`}>
         <span className="min-w-0 flex-1 truncate font-semibold text-ink-soft">{label}</span>
+        {name === "voice" && langTools("voice", label, draft.lang)}
         {audio && (
           <LaneToggle on={t.mute} label={`Mute ${label.toLowerCase()}`} onClick={() => setTrack(name, { mute: !t.mute })}>
             M
@@ -555,6 +600,11 @@ export function Timeline({
             )}
             {group.length > 1 && <span className="text-sm text-ink-soft">{group.length} clips selected</span>}
             <div className="ml-auto flex items-center gap-1">
+              {other && hiddenRows.length > 0 && (
+                <Button size="sm" variant="ghost" icon={<EyeOff className="size-3.5" />} onClick={() => hideRows([])}>
+                  Show {hiddenRows.length} hidden row{hiddenRows.length === 1 ? "" : "s"}
+                </Button>
+              )}
               <div className="relative">
                 <IconButton label="Keyboard shortcuts (?)" aria-expanded={showKeys} onClick={() => setShowKeys((s) => !s)}>
                   <Keyboard className="size-4" />
@@ -595,12 +645,18 @@ export function Timeline({
             <div className="h-5" />
             <div className="flex items-center font-semibold text-ink-soft" style={{ height: VIDEO_H }}>Scenes</div>
             <div className="mt-1 flex h-5 items-center font-semibold text-ink-soft">B-roll</div>
-            <div className="mt-1 flex h-5 items-center font-semibold text-ink-soft">Text</div>
-            <div className="mt-1 flex h-5 items-center font-semibold text-ink-soft">Headline</div>
-            <div className="mt-1 flex h-5 items-center font-semibold text-ink-soft">Captions</div>
+            {langHeads("texts", "Text")}
+            {langHeads("headline", "Headline")}
+            {langHeads("captions", "Captions")}
             <div style={{ height: stacks.graphics.rows * ROW_PX }} className="mt-1">{laneHead("graphics", "h-6")}</div>
             <div style={{ height: stacks.sfx.rows * ROW_PX }} className="mt-1">{laneHead("sfx", "h-6")}</div>
-            {laneHead("voice", "mt-1 h-[30px]")}
+            {hasRow("voice", draft.lang) && laneHead("voice", "mt-1 h-[30px]")}
+            {other && hasRow("voice", other.draft.lang) && (
+              <div className="mt-1 flex h-[30px] items-center gap-0.5 pr-1">
+                <span className="min-w-0 flex-1 truncate font-semibold text-ink-soft">Voice</span>
+                {langTools("voice", "Voice", other.draft.lang)}
+              </div>
+            )}
             {laneHead("music", "mt-1 h-5")}
           </div>
         )}
@@ -697,7 +753,7 @@ export function Timeline({
               </div>
 
               {/* B-roll and text */}
-              {(["broll", "texts"] as const).map((list) => (
+              {(["broll", "texts"] as const).filter((list) => list === "broll" || hasRow("texts", draft.lang)).map((list) => (
                 <div key={list} className="relative mt-1 h-5">
                   {shown.flatMap((seg) =>
                     (seg.scene[list] ?? []).map((item, k) => {
@@ -737,8 +793,16 @@ export function Timeline({
                 </div>
               ))}
 
+              {otherRow("texts", (o, seg, scale) =>
+                other!.draft.scenes[seg.index]?.texts?.filter((t) => t.text.trim()).map((t, k) => (
+                  <span key={k} className="absolute top-0 h-full overflow-hidden rounded bg-caption px-1.5 text-2xs leading-5 font-semibold whitespace-nowrap text-media" style={{ left: t.at * scale, width: Math.max(t.duration * scale, 6) }}>
+                    {t.text}
+                  </span>
+                )),
+              )}
+
               {/* the headline (scene.on_screen_text) for its whole scene; click to edit that scene */}
-              <div className="relative mt-1 h-5">
+              {hasRow("headline", draft.lang) && <div className="relative mt-1 h-5">
                 {shown.filter((seg) => seg.scene.on_screen_text?.trim()).map((seg) => (
                   <button
                     key={seg.scene.uid}
@@ -754,10 +818,13 @@ export function Timeline({
                     {seg.scene.on_screen_text}
                   </button>
                 ))}
-              </div>
+              </div>}
+              {otherRow("headline", (o) => o.scene.on_screen_text?.trim() && (
+                <span className="block h-full overflow-hidden rounded bg-[#d97706]/85 px-1.5 text-2xs leading-5 font-semibold whitespace-nowrap text-white">{o.scene.on_screen_text}</span>
+              ))}
 
               {/* the spoken captions, grouped as the preview and render show them; click to jump there */}
-              <div className="relative mt-1 h-5">
+              {hasRow("captions", draft.lang) && <div className="relative mt-1 h-5">
                 {shown.flatMap((seg) => captionBlocks(seg, draft.captions?.words || (draft.lang === "km" ? 1 : 3)).map((b, g) => (
                   <button
                     key={`${seg.scene.uid}-${g}`}
@@ -770,7 +837,14 @@ export function Timeline({
                     {b.text}
                   </button>
                 )))}
-              </div>
+              </div>}
+              {otherRow("captions", (o, _seg, scale) =>
+                captionBlocks(o, other!.draft.captions?.words || (other!.draft.lang === "km" ? 1 : 3)).map((b, g) => (
+                  <span key={g} className="absolute top-0 h-full overflow-hidden rounded-sm border-r border-panel bg-ink/15 px-1 text-2xs leading-5 whitespace-nowrap text-ink" style={{ left: (b.start - o.start) * scale, width: Math.max((b.end - b.start) * scale, 4) }}>
+                    {b.text}
+                  </span>
+                )),
+              )}
 
               {/* graphics and sound effects: clips on the video's own clock */}
               {(["graphics", "sfx"] as const).map((lane) => {
@@ -823,7 +897,7 @@ export function Timeline({
               })}
 
               {/* voice */}
-              <div className="relative mt-1 h-[30px] text-cobalt/70">
+              {hasRow("voice", draft.lang) && <div className="relative mt-1 h-[30px] text-cobalt/70">
                 {shown.map((seg) => {
                   const peaks = seg.voice ? waves[takeOf(seg.voice)] : null;
                   return (
@@ -838,7 +912,11 @@ export function Timeline({
                     </div>
                   );
                 })}
-              </div>
+              </div>}
+              {otherRow("voice", (o, _seg, scale) => {
+                const peaks = o.voice ? waves[takeOf(o.voice)] : null;
+                return <div className="h-full rounded bg-cobalt/[0.06] text-cobalt/70">{peaks && <Waveform seg={o} peaks={peaks} pps={scale} />}</div>;
+              }, "h-[30px]")}
 
               {/* music: the background track under the whole video */}
               <div className="relative mt-1 h-5">

@@ -41,12 +41,15 @@ import {
   BookOpenCheck,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { api, DEFAULT_CAPTIONS, fileUrl, pinnedComment, type ArtStyle, type CaptionStyle, type ChannelProfile, type Clip, type DraftData, type Host, type Lang, type Look, type Options, type TrackName, type TrackState, type VideoScript } from "@/lib/api";
+import { oneLanguage, pairDecisions, roomOf, separateWords, sharedWords, textKeysOf } from "@/lib/bilingual";
+import { api, DEFAULT_CAPTIONS, fileUrl, pinnedComment, type AltDraft, type ArtStyle, type CaptionStyle, type ChannelProfile, type Clip, type DraftData, type DraftSummary, type Host, type Lang, type Look, type Options, type PackPlan, type TrackName, type TrackState, type VideoScript, type VideoSummary } from "@/lib/api";
 import { usePaneWidth } from "@/lib/appearance";
-import { isImagePath } from "@/lib/format";
-import type { DraftTimeline } from "@/lib/useDraftTimeline";
+import { isImagePath, langCode } from "@/lib/format";
+import type { DraftTimeline, Segment } from "@/lib/useDraftTimeline";
 import { useVoicePreview } from "@/lib/useVoicePreview";
 import { USE_HINT, USE_LABEL, useMonetizableOnly, type MusicUse } from "@/lib/musicLicence";
+import { AddLanguage } from "./AddLanguage";
+import { AddLongLanguage } from "./AddLongLanguage";
 import { ArtStylePicker, artBlocker, useArtStatus } from "./ArtControls";
 import { PictureReview } from "./PictureReview";
 import { ShortsPreviewCheck } from "./PreviewInspector";
@@ -55,6 +58,7 @@ import { MusicFinder } from "./MusicFinder";
 import { CaptionPanel, type FrameEdits, type ItemRef } from "./LivePreview";
 import { EffectsPanel, TransitionsPanel } from "./EffectPicker";
 import { HostPanel } from "./HostPanel";
+import { useHostPreview } from "@/lib/useHostPreview";
 import { SceneCard, type DraftScene } from "./SceneCard";
 import { Timeline } from "./Timeline";
 import { DirectorPlanPanel, goToShot } from "./DirectorPlanPanel";
@@ -100,6 +104,26 @@ export interface Draft {
   clips: Clip[]; // the timeline's graphics and sound effects (seconds from the video's start)
   tracks: Partial<Record<TrackName, TrackState>>; // the timeline lanes' mute / solo / volume / lock / hide
   host: Host | null; // the talking character over the video; null = none
+  alt: AltDraft | null; // the other language of a two-language draft (lib/bilingual.ts); null = one language
+}
+
+/** A two-language draft with its other language in front, and that language's scenes on its own timeline. */
+export interface OtherLanguage {
+  draft: Draft;
+  segments: Segment[];
+  ready: boolean; // both languages are voiced
+  status: string; // how far its voiceover is
+  error: string | null;
+}
+
+/** One video to render: a script in its language and voice. */
+export interface RenderVideo {
+  script: VideoScript;
+  topic: string;
+  lang: Lang;
+  voice: string;
+  rate: string;
+  music: string;
 }
 
 export type SaveState = "idle" | "saving" | "saved" | "error";
@@ -112,7 +136,7 @@ export function toDraft(
   script: VideoScript,
   lang: Lang,
   topic: string,
-  extra: Partial<Pick<Draft, "id" | "voice" | "rate" | "music">> = {},
+  extra: Partial<Pick<DraftData, "voice" | "rate" | "music" | "alt">> & { id?: string | null } = {},
 ): Draft {
   const scenes = (script.scenes.length ? script.scenes : [{ narration: "", visual_query: "", on_screen_text: "", media: "" }]).map(
     (s) => ({ ...s, media: s.media ?? "", uid: uid() }),
@@ -146,6 +170,7 @@ export function toDraft(
     clips: script.clips ?? [],
     tracks: script.tracks ?? {},
     host: script.host ?? null,
+    alt: extra.alt ?? null,
   };
 }
 
@@ -195,11 +220,13 @@ export function toDraftData(d: Draft): DraftData {
     voice: d.voice,
     rate: d.rate,
     music: d.music,
+    alt: d.alt,
   };
 }
 
 /** What gets rendered: scenes with narration (or a silent beat's length), trimmed. */
-function toScript(d: Draft): VideoScript {
+function toScript(both: Draft): VideoScript {
+  const d = oneLanguage(both);
   const kept = d.scenes.filter((s) => s.narration.trim() || s.seconds);
   return {
     title: d.title.trim() || "Untitled video",
@@ -367,11 +394,16 @@ export function Storyboard({
   activeClip = null,
   onSelectClip,
   onBack,
-  onNewDraft,
   onDeleteDraft,
   onRender,
   revoiceLong,
+  longPair = null,
+  longVideos = [],
+  onOpenPair,
+  onLongLanguage,
   timeline,
+  other: second,
+  drafts,
   history,
   onMusicAdded,
   stage,
@@ -390,11 +422,16 @@ export function Storyboard({
   activeClip?: string | null; // a graphic / sound clip on the timeline
   onSelectClip?: (id: string, seek: boolean) => void;
   onBack: () => void;
-  onNewDraft: (draft: Draft, notice: string) => void;
   onDeleteDraft: () => void;
-  onRender: (script: VideoScript, settings: { voice: string; rate: string; music: string }) => Promise<string | null>;
+  onRender: (videos: RenderVideo[], both: boolean) => Promise<string | null>; // rendered one after another; both: a long video's other language too
+  longPair?: { name: string; lang: Lang } | null; // a long video's other language: a linked video of its own
+  longVideos?: VideoSummary[];
+  onOpenPair?: () => Promise<void>;
+  onLongLanguage?: (make: (name: string) => Promise<string | null>) => Promise<void>; // make: its job's id, or null when done at once
   revoiceLong?: (sourceN: number, narration: string) => ReturnType<typeof api.voiceover>; // a long video's scene voiced again in its job (none while it's still being made)
   timeline: DraftTimeline;
+  other: OtherLanguage | null; // a two-language draft's other language
+  drafts: DraftSummary[]; // to take a second language from
   history: { canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void };
   onMusicAdded: () => void; // a track was added to the music library: reload the list
   stage: ReactNode; // the player in the middle of the editor
@@ -407,7 +444,8 @@ export function Storyboard({
   const { voice, rate } = draftVoice(draft, options);
   const music = draft.music || (options.music.length ? "" : "none");
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [translating, setTranslating] = useState(false);
+  const [addingLang, setAddingLang] = useState(false);
+  const [renderLang, setRenderLang] = useState<Lang | "both" | "">(""); // "" = the language being edited
   const [leftTab, setLeftTab] = useState<LeftTab>("scenes");
   const [planStamp, setPlanStamp] = useState(""); // the Director Plan's story, so the pre-render check follows it
   const [channel, setChannel] = useState(""); // the project's channel profile ("" = General or no plan)
@@ -540,30 +578,32 @@ export function Storyboard({
     setTimeout(() => document.getElementById(`narration-${s.uid}`)?.focus(), 0);
   };
 
-  async function translate() {
-    const script = toScript(draft);
-    if (!script.scenes.length) return toast("Write the voiceover for at least one scene first.", "error");
-    preview.stop();
-    setTranslating(true);
-    try {
-      const translated = await api.translate(script, other);
-      // a translation is a new draft, so the original-language draft is kept
-      onNewDraft(
-        { ...toDraft(translated, other, draft.topic, { rate: draft.rate, music: draft.music }), art_style: draft.art_style, art_bible: draft.art_bible, art_subject: draft.art_subject, art_avoid: draft.art_avoid },
-        `Translated to ${options.langs[other].name} and saved as a new draft. The original is still in Drafts.`,
-      );
-    } catch (err) {
-      toast((err as Error).message, "error");
-    } finally {
-      setTranslating(false);
+  function switchTo(lang: Lang) {
+    if (lang === draft.lang) return;
+    if (longPair) {
+      timeline.stop();
+      preview.stop();
+      return void onOpenPair?.();
     }
+    if (!second || (!second.ready && !second.error))
+      return toast(`Still making the ${options.langs[lang].name} voiceover. Its clips are timed to it, so switch when it's done.`);
+    timeline.stop();
+    preview.stop();
+    setDraft((d) => (d === draft ? second.draft : d));
   }
 
   async function render() {
-    const script = toScript(draft);
-    if (!script.scenes.length) return toast("Write the voiceover for at least one scene first.", "error");
+    const wanted = draft.alt ? renderLang || draft.lang : draft.lang;
+    const picked = [...(wanted !== other ? [draft] : [])];
+    if (wanted === other || wanted === "both") {
+      if (!second?.ready) return toast(second?.error || `Still making the ${options.langs[other].name} voiceover. Render when it's done.`, second?.error ? "error" : undefined);
+      picked.push(second.draft);
+    }
+    const videos = picked.map((d) => ({ script: toScript(d), topic: d.topic, lang: d.lang, ...draftVoice(d, options), music }));
+    const empty = videos.find((v) => !v.script.scenes.length);
+    if (empty) return toast(`Write the ${draft.alt ? `${options.langs[empty.lang].name} ` : ""}voiceover for at least one scene first.`, "error");
     preview.stop();
-    const error = await onRender(script, { voice, rate, music });
+    const error = await onRender(videos, renderLang === "both");
     if (error) toast(error, "error");
   }
 
@@ -666,6 +706,7 @@ export function Storyboard({
   const allDrawn = artScenes.length > 0 && artScenes.every((sc) => sc.media);
 
   const lengths = Object.fromEntries(timeline.segments.map((s) => [s.scene.uid, s.length]));
+  const hostPreview = useHostPreview(draft.id);
   const totalSeconds = timeline.segments.reduce((sum, s) => sum + s.length, 0);
   const activeIndex = Math.max(0, draft.scenes.findIndex((s) => s.uid === activeUid));
   const activeScene = draft.scenes[activeIndex];
@@ -674,20 +715,42 @@ export function Storyboard({
   const soundLengths = draft.scenes
     .filter((s) => s.narration.trim() || s.seconds)
     .map((s) => timeline.segments.find((g) => g.scene.uid === s.uid)?.length ?? 0);
+  /** A style pack's plan; in a two-language draft it's made for both, so each graphic has each language's words. */
+  async function packPlan(pack: string, end_card: boolean, onStatus?: (text: string, progress: number | null) => void) {
+    const plan = await api.stylePack({ script: toScript(draft), lengths: soundLengths, draft: draft.id!, pack, end_card }, onStatus);
+    if (!draft.alt || !second?.ready || pack.startsWith("tutorial")) return plan; // a tutorial's marks come from the footage
+    const keeps = (d: Draft) => d.scenes.filter((s) => s.narration.trim() || s.seconds).map((s) => s.uid);
+    const uids = keeps(second.draft);
+    const theirs = await api.stylePack({
+      script: toScript(second.draft), draft: draft.id!, pack, end_card,
+      lengths: uids.map((uid) => second.segments.find((g) => g.scene.uid === uid)?.length ?? 0),
+    }, onStatus);
+    return { ...plan, decisions: pairDecisions(plan.decisions, theirs.decisions, keeps(draft), uids, textKeysOf(cat)) };
+  }
+  const withPack = (d: Draft, plan: PackPlan, picked: Set<string>) => {
+    const kept = d.scenes.filter((sc) => sc.narration.trim() || sc.seconds).map((sc) => sc.uid);
+    const done = applyEdits(d, plan, picked, kept, "pack");
+    return { ...done, draft: separateWords(done.draft, textKeysOf(cat), roomOf(cat)) };
+  };
+  const sharedNote = (d: Draft) => {
+    const n = d.alt ? sharedWords(d.clips.filter((c) => c.origin === "pack"), textKeysOf(cat)) : 0;
+    return n ? ` ${n} graphic${n === 1 ? " shows" : "s show"} the same words in both languages: check ${n === 1 ? "it" : "them"} in each.` : "";
+  };
   // a pasted script's "Style:" pack fills every scene by itself once each kept scene has its voiceover length,
   // as one edit (Ctrl+Z undoes it), then the field is cleared so removing the graphics doesn't bring them back
   const packing = useRef(false);
-  const packReady = !!draft.id && !!draft.style_pack && soundLengths.length > 0 && soundLengths.every((l) => l > 0);
+  const packReady = !!draft.id && !!draft.style_pack && soundLengths.length > 0 && soundLengths.every((l) => l > 0)
+    && (!draft.alt || !!second?.ready || !!second?.error); // both languages' lengths
   useEffect(() => {
     if (!packReady || packing.current) return;
     packing.current = true;
     const pack = draft.style_pack;
-    api.stylePack({ script: toScript(draft), lengths: soundLengths, draft: draft.id!, pack, end_card: true })
+    packPlan(pack, true)
       .then((plan) => {
-        const kept = draft.scenes.filter((sc) => sc.narration.trim() || sc.seconds).map((sc) => sc.uid);
-        setDraft((d) => ({ ...applyEdits(d, plan, new Set(plan.decisions.map((x) => x.id)), kept, "pack").draft, style_pack: "" }));
+        const all = new Set(plan.decisions.map((x) => x.id));
+        setDraft((d) => ({ ...withPack(d, plan, all).draft, style_pack: "" }));
         const n = new Set(plan.decisions.map((x) => x.scene)).size;
-        toast(`Style pack applied to ${n} scene${n === 1 ? "" : "s"} from your script. Change it in Visuals.`, "success");
+        toast(`Style pack applied to ${n} scene${n === 1 ? "" : "s"} from your script. Change it in Visuals.${sharedNote(withPack(draft, plan, all).draft)}`, "success");
       })
       .catch((e) => toast(`Couldn't apply the script's style pack: ${(e as Error).message}`, "error"))
       .finally(() => { packing.current = false; });
@@ -829,13 +892,12 @@ export function Storyboard({
       {draft.id && (
         <StylePackPanel
           script={toScript(draft)}
-          lengths={soundLengths}
-          draftId={draft.id}
+          makePlan={packPlan}
           hasPackEdits={draft.clips.some((c) => c.origin === "pack")}
           onApply={(plan, picked) => {
-            const kept = draft.scenes.filter((sc) => sc.narration.trim() || sc.seconds).map((sc) => sc.uid);
-            setDraft((d) => applyEdits(d, plan, picked, kept, "pack").draft); // one edit: Ctrl+Z undoes it all
-            return applyEdits(draft, plan, picked, kept, "pack").skipped;
+            setDraft((d) => withPack(d, plan, picked).draft); // one edit: Ctrl+Z undoes it all
+            const { draft: next, skipped } = withPack(draft, plan, picked);
+            return { skipped, note: sharedNote(next) };
           }}
           onScene={(k) => {
             const sc = draft.scenes.filter((x) => x.narration.trim() || x.seconds)[k];
@@ -969,6 +1031,37 @@ export function Storyboard({
     selectedClip: activeClip,
     patchClip,
   };
+  // the host's animated preview: this script with the footage the editor shows where none was picked. Its key leaves out
+  // what isn't in the picture, so writing the post doesn't make it outdated
+  const segmentOf = (uid: string) => timeline.segments.find((g) => g.scene.uid === uid);
+  const hostRequest = () => {
+    const script = toScript(draft);
+    return {
+      script: { ...script, scenes: script.scenes.map((s, i) => {
+        const seg = segmentOf(keptScenes[i].uid);
+        return { ...s, media: s.media || seg?.footage || "", media2: s.media2 || seg?.footage2 || "" };
+      }) },
+      lang: draft.lang, ...draftVoice(draft, options),
+    };
+  };
+  const hostKey = () => {
+    const { script, ...rest } = hostRequest();
+    return JSON.stringify([{ ...script, caption: "", hashtags: [], facts: [], sources: "", pinned_comment: "" }, rest,
+      keptScenes.map((s) => segmentOf(s.uid)?.voice?.take)],
+      (_, v) => v ?? undefined); // a setting that's null is one that isn't there
+  };
+  const hostSample = {
+    preview: hostPreview.preview,
+    outdated: hostPreview.preview.state === "ready" && hostPreview.preview.key !== hostKey(),
+    blocked: !keptScenes.some((s) => s.narration.trim()) ? "Write a voiceover first: the host speaks it."
+      : keptScenes.some((s) => s.narration.trim() && !segmentOf(s.uid)?.voice) ? timeline.voiceStatus || "Press Play on the video to make its voiceover first." : "",
+    onStart: () => {
+      timeline.stop();
+      void hostPreview.start({ ...hostRequest(), start: timeline.now, seconds: 5 }, hostKey());
+    },
+    onCancel: hostPreview.cancel,
+    onPlay: () => timeline.stop(),
+  };
   const fxFootage = activeScene ? timeline.segments.find((g) => g.scene.uid === activeScene.uid)?.footage ?? (activeScene.media || null) : null;
   const pickScene = <p className="m-0 p-4 text-base text-ink-soft">Select a scene on the timeline or in Scenes first.</p>;
   const panels: Record<LeftTab | "scene", ReactNode> = {
@@ -1040,7 +1133,7 @@ export function Storyboard({
     ),
     visuals: visualsPanel,
     audio: audioPanel,
-    host: <HostPanel host={draft.host} suggested={channel === "hidden_history_files" ? "raven" : "jackdaw"} onChange={(host) => setDraft((d) => ({ ...d, host }))} />,
+    host: <HostPanel host={draft.host} lang={draft.lang} suggested={channel === "hidden_history_files" ? "raven" : "jackdaw"} sample={hostSample} onChange={(host) => setDraft((d) => ({ ...d, host }))} />,
     // finishing: the post text, then (once rendered) the video's cover and publishing
     post: exportPanel ? exportPanel(postPanel) : postPanel,
     scene: clip ? (
@@ -1106,6 +1199,7 @@ export function Storyboard({
           draftId={draft.id ?? undefined}
           planStamp={planStamp}
           aspect={long ? "16:9" : "9:16"}
+          hostPreview={hostPreview.preview.state !== "ready" ? "" : hostSample.outdated ? "outdated" : "current"}
           lang={draft.lang}
           music={music}
           lengths={keptScenes.map((s) => timeline.segments.find((g) => g.scene.uid === s.uid)?.length ?? 0)}
@@ -1187,10 +1281,30 @@ export function Storyboard({
             <Redo2 className="size-4" />
           </IconButton>
           <span aria-hidden className="mx-1 h-5 w-px bg-line" />
-          <Button size="sm" variant="ghost" icon={<Languages className="size-3.5" />} onClick={translate} loading={translating}>
-            <span className="hidden md:inline">Translate to&nbsp;</span>
-            <span lang={other}>{otherLabel}</span>
-          </Button>
+          {draft.alt || longPair ? (
+            <>
+              {second && !second.ready && !second.error && (
+                <span role="status" title={second.status || `Making the ${options.langs[other].name} voiceover…`}>
+                  <Spinner className="size-3.5" />
+                </span>
+              )}
+              <Segmented
+                name="draft-language"
+                size="sm"
+                value={draft.lang}
+                options={(["en", "km"] as const).map((l) => ({ value: l, label: langCode(l), lang: l }))}
+                onChange={switchTo}
+              />
+              <IconButton label={`Change or remove ${options.langs[other].name}`} onClick={() => setAddingLang(true)}>
+                <Languages className="size-4" />
+              </IconButton>
+            </>
+          ) : (
+            <Button size="sm" variant="ghost" icon={<Languages className="size-3.5" />} onClick={() => setAddingLang(true)}>
+              <span className="hidden md:inline">Add&nbsp;</span>
+              <span lang={other}>{otherLabel}</span>
+            </Button>
+          )}
           {draft.id && (
             <DraftMenu
               confirmDelete={confirmDelete}
@@ -1205,11 +1319,31 @@ export function Storyboard({
               }}
             />
           )}
+          {(draft.alt || longPair) && (
+            <select
+              aria-label="Languages to render"
+              className="h-8 rounded-md border border-line bg-panel px-1.5 text-sm text-ink"
+              value={longPair && renderLang !== "both" ? draft.lang : renderLang || draft.lang}
+              onChange={(e) => setRenderLang(e.target.value as Lang | "both")}
+            >
+              {(!longPair || draft.lang === "en") && <option value="en">English</option>}
+              {(!longPair || draft.lang === "km") && <option value="km">ខ្មែរ</option>}
+              <option value="both">Both videos</option>
+            </select>
+          )}
           <Button size="sm" variant="primary" onClick={render} loading={rendering} icon={<Clapperboard className="size-3.5" />}>
             {rendering ? "Rendering…" : "Render"}
           </Button>
         </div>
       </header>
+
+      {!long && (
+        <AddLanguage draft={draft} setDraft={setDraft} script={toScript(draft)} lang={other} options={options} drafts={drafts} open={addingLang} onClose={() => setAddingLang(false)} />
+      )}
+
+      {long && onLongLanguage && (
+        <AddLongLanguage lang={other} linked={!!longPair} channel={channel} options={options} videos={longVideos} onLanguage={onLongLanguage} open={addingLang} onClose={() => setAddingLang(false)} />
+      )}
 
       {reviewing !== null && draft.art_style && (
         <PictureReview
@@ -1285,7 +1419,7 @@ export function Storyboard({
         </div>
       )}
 
-      <Timeline draft={draft} setDraft={setDraft} timeline={timeline} onActive={activate} activeUid={activeUid} activeItem={activeItem} onSelectItem={selectItem} activeClip={activeClip} onSelectClip={selectClip} />
+      <Timeline draft={draft} setDraft={setDraft} timeline={timeline} other={second} onActive={activate} activeUid={activeUid} activeItem={activeItem} onSelectItem={selectItem} activeClip={activeClip} onSelectClip={selectClip} />
     </div>
   );
 }

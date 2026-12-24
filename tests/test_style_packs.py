@@ -157,3 +157,28 @@ def test_steps_and_fact_lines_land_on_the_paper_cards(monkeypatch):
     assert got[5]["props"]["stamp"] == "ចម្លើយ" and got[5]["props"]["answer"] == "ព្រិល = ចម្ងាយ"
     for c in got.values():
         assert not gt.validate(c["template"], c["props"])[1]
+
+
+def test_the_plans_question_stays_out_of_the_other_language():
+    from types import SimpleNamespace as N
+
+    scene = N(id="s1", narration="How do turtles stay down?", on_screen_text="", viewer_question="Where does the air go?", graphic="",
+              phase="setup", beat_role="curiosity_gap", tension=2, opens=[], closes=[])
+    plan = N(scenes=[N(**{**vars(scene), "id": "s0", "beat_role": "context", "viewer_question": ""}), scene], shots=[],
+             story=N(loops=[]), continuity=N(subjects=[], locations=[]))
+    asked = lambda *said: [d["clip"]["props"]["question"] for d in sp.propose(script(*said), plan, [5, 5], end_card=False)["decisions"]  # noqa: E731
+                           if "question" in d["clip"]["props"]]
+    assert asked("Turtles breathe air.", "How do turtles stay down?") == ["Where does the air go?"]
+    assert asked("អណ្ដើកដកដង្ហើម។", "ហេតុអ្វីមុជបានយូរ?") == ["ហេតុអ្វីមុជបានយូរ?"]
+
+
+def test_the_check_names_a_graphic_left_in_khmer():
+    from crcontent import quality_preview
+
+    def found(said):
+        checks = []
+        clip = Clip(id="c", track="graphics", template="PaperFact", start=0, duration=2, props={"shown": "9", "label": "ប្រភព"})
+        quality_preview.timeline_checks(checks, script(said, clips=[clip]), 5)
+        return [c["detector"] for c in checks if c["detector"].startswith("timeline.language")]
+
+    assert (found("Nine minutes."), found("ប្រាំបួននាទី។")) == (["timeline.language.c"], [])

@@ -138,14 +138,17 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
     n = len(script.scenes)
     if not sum(lengths):
         return {"beats": [], "decisions": [], "gaps": [], "notes": ["Make the voiceover first: the graphics are timed on it."]}
+    km = bool(KHMER.search(script.title + "".join(s.narration for s in script.scenes)))
     bs = beats(script, plan)
     matched = _scene_index(script, plan)
+    if plan and km != bool(KHMER.search("".join(p.narration for p in plan.scenes))):
+        for b in bs:  # a two-language draft's other language: the plan's questions are in the first one
+            b["question"] = ""
     subject_full = (plan.continuity.subjects[0] if plan and plan.continuity.subjects else "").strip()
     subject = subject_full.split(",")[0].strip()
     name, _, latin = subject.partition("(")
     name, latin = name.strip(), latin.split(")")[0].strip()
     hist = pack == "history_paper"
-    km = bool(KHMER.search(script.title + "".join(s.narration for s in script.scenes)))
     place_name = (plan.continuity.locations[0] if plan and plan.continuity.locations else "").split(",")[0].strip()
     period = next((sh.period for sh in plan.shots if sh.period), "") if plan else ""
     drawing = ""

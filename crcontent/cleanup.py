@@ -94,7 +94,7 @@ def collect(root: Path, output: Path, now: float | None = None) -> dict[str, lis
         for name in folders:
             if (cache / name).is_dir():
                 out[key] += [f for f in _files(cache / name) if f.name.split(".")[0] not in refs and old_enough(f)]
-    for name in ("preview", "filmstrip", "depth"):
+    for name in ("preview", "filmstrip", "depth", "host"):
         if (cache / name).is_dir():
             out["temp"] += [f for f in _files(cache / name) if old_enough(f)]
     return out

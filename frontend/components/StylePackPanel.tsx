@@ -2,7 +2,7 @@
 
 import { Palette } from "lucide-react";
 import { useState } from "react";
-import { api, STYLE_PACKS, type PackPlan, type VideoScript } from "@/lib/api";
+import { STYLE_PACKS, type PackPlan, type VideoScript } from "@/lib/api";
 import { Button, useToast } from "./ui";
 
 const PHASE = {
@@ -17,17 +17,15 @@ const roleName = (r: string) => (r === "pattern_interrupt" ? "hook" : r.replace(
  *  beat. Shown per scene, ticked per scene, applied as one undoable edit; applying again replaces only its own. */
 export function StylePackPanel({
   script,
-  lengths,
-  draftId,
+  makePlan,
   hasPackEdits,
   onApply,
   onScene,
 }: {
   script: VideoScript;
-  lengths: number[];
-  draftId: string;
+  makePlan: (pack: string, endCard: boolean, onStatus: (text: string, progress: number | null) => void) => Promise<PackPlan>;
   hasPackEdits: boolean; // graphics a pack added earlier are in the draft
-  onApply: (plan: PackPlan, picked: Set<string>) => number; // returns how many were skipped (a locked lane)
+  onApply: (plan: PackPlan, picked: Set<string>) => { skipped: number; note: string }; // skipped: how many a locked lane left out
   onScene: (index: number) => void;
 }) {
   const toast = useToast();
@@ -44,7 +42,7 @@ export function StylePackPanel({
     setBusy(true);
     setStatus({ text: "Starting…", progress: null });
     try {
-      setPlan(await api.stylePack({ script, lengths, draft: draftId, pack, end_card: endCard },
+      setPlan(await makePlan(pack, endCard,
         (text, progress) => setStatus({ text, progress })));
       setOff(new Set());
     } catch (e) {
@@ -58,8 +56,8 @@ export function StylePackPanel({
   const picked = new Set((plan?.decisions ?? []).filter((d) => !off.has(d.scene)).map((d) => d.id));
   const scenesOn = new Set((plan?.decisions ?? []).filter((d) => picked.has(d.id)).map((d) => d.scene)).size;
   const apply = (which: Set<string>, done: string) => {
-    const skipped = onApply(plan ?? { beats: [], decisions: [], gaps: [], notes: [] }, which);
-    toast(skipped ? `${done} ${skipped} left out: the graphics lane is locked.` : done, "success");
+    const { skipped, note } = onApply(plan ?? { beats: [], decisions: [], gaps: [], notes: [] }, which);
+    toast(skipped ? `${done} ${skipped} left out: the graphics lane is locked.${note}` : done + note, "success");
     setPlan(null);
   };
 

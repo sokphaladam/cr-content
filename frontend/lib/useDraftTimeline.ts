@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import type { DraftScene } from "@/components/SceneCard";
 import { api, takeOf, type SceneVoice } from "./api";
 import { TimelinePlayer } from "./timelinePlayer";
@@ -45,18 +45,23 @@ export function useDraftTimeline(
   // voiceovers made elsewhere (a long video job's), by scene uid, and the pause after each scene: used as they are
   // wait: scenes whose voiceover is still being made elsewhere (not voiced here)
   preset: { voices: Record<string, Omit<Voiced, "sig">>; pad: number; wait?: string[] } | null = null,
+  // two languages share one store of takes, so switching has both at once; voicesOnly: the language not being edited
+  // (no footage search: it's the same footage)
+  { takes, voicesOnly = false }: { takes?: [Record<string, Voiced>, Dispatch<SetStateAction<Record<string, Voiced>>>]; voicesOnly?: boolean } = {},
 ) {
   const sig = `${voice}|${rate}`;
   const [active, setActive] = useState(false);
-  const [voices, setVoices] = useState<Record<string, Voiced>>({});
+  const own = useState<Record<string, Voiced>>({});
+  const [voices, setVoices] = takes ?? own;
+  const at = (uid: string, s = sig) => `${uid}|${s}`; // a scene's take in this voice
   const [pad, setPad] = useState(0.25);
   const [seeded, setSeeded] = useState(preset);
   if (seeded !== preset) {
     setSeeded(preset);
     if (preset) {
-      setVoices((all) => ({ ...all, ...Object.fromEntries(Object.entries(preset.voices).map(([uid, v]) => [uid, { ...v, sig }])) }));
+      setVoices((all) => ({ ...all, ...Object.fromEntries(Object.entries(preset.voices).map(([uid, v]) => [at(uid), { ...v, sig }])) }));
       setPad(preset.pad);
-    }
+    } else setPad(0.25); // a Short's own (config.SCENE_PAD_SEC)
   }
   const [loading, setLoading] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState(""); // "Voiced 2 of 6 scenes…" while loading
@@ -103,7 +108,7 @@ export function useDraftTimeline(
   // ---------- voiceover: (re)made for scenes whose narration, voice or speed changed ----------
   const stale = list
     .filter((s) => {
-      const v = voices[s.uid];
+      const v = voices[at(s.uid)];
       return s.narration.trim() && !(v && v.narration === s.narration && v.sig === sig) && !preset?.wait?.includes(s.uid);
     })
     .map((s) => ({ uid: s.uid, narration: s.narration }));
@@ -125,7 +130,7 @@ export function useDraftTimeline(
           const next = { ...all };
           stale.forEach((s, k) => {
             const made = res.scenes[k];
-            if (made) next[s.uid] = { ...made, narration: s.narration, sig };
+            if (made) next[at(s.uid)] = { ...made, narration: s.narration, sig };
           });
           return next;
         });
@@ -149,7 +154,7 @@ export function useDraftTimeline(
     ...kept.filter((s) => s.layout === "split" && !s.media2).map((s) => ({ key: `${s.uid}:2`, query: s.visual_query })),
   ];
   // a long video's footage comes from its own job (its footage step), never this search
-  const autoKey = preset ? "" : autoScenes.map((s) => `${s.key}:${s.query}`).join("\n");
+  const autoKey = preset || voicesOnly ? "" : autoScenes.map((s) => `${s.key}:${s.query}`).join("\n");
   const [findingFootage, setFindingFootage] = useState(false);
   useEffect(() => {
     if (!active || !autoKey || auto.key === autoKey) return;
@@ -177,7 +182,7 @@ export function useDraftTimeline(
     const out: Segment[] = [];
     let start = 0;
     for (const [index, scene] of list.entries()) {
-      const v = voices[scene.uid];
+      const v = voices[`${scene.uid}|${sig}`];
       const voiceNow = scene.narration.trim() && v && v.narration === scene.narration && v.sig === sig ? v : null;
       const cuts = voiceNow && scene.cuts_key === voiceNow.key ? (scene.cuts ?? []) : [];
       const length = scene.narration.trim() ? (voiceNow ? voiceNow.duration - cutBefore(cuts, voiceNow.duration) + pad : 0) : (scene.seconds ?? 0);
@@ -242,7 +247,7 @@ export function useDraftTimeline(
         const res = await (make ? make() : api.voiceover([narration], voice, rate, undefined, true));
         const made = res.scenes[0];
         setPad(res.pad);
-        if (made) setVoices((all) => ({ ...all, [uid]: { ...made, narration, sig } }));
+        if (made) setVoices((all) => ({ ...all, [at(uid)]: { ...made, narration, sig } }));
       } finally {
         setRevoicing(null);
       }
@@ -250,8 +255,8 @@ export function useDraftTimeline(
     /** Voiceovers made already, by scene uid (a split scene's halves keep their pieces of its take: no new voice). */
     adoptVoices: useCallback(
       (given: Record<string, Omit<Voiced, "sig">>) =>
-        setVoices((all) => ({ ...all, ...Object.fromEntries(Object.entries(given).map(([uid, v]) => [uid, { ...v, sig }])) })),
-      [sig],
+        setVoices((all) => ({ ...all, ...Object.fromEntries(Object.entries(given).map(([uid, v]) => [`${uid}|${sig}`, { ...v, sig }])) })),
+      [sig, setVoices],
     ),
     /** The voice lane's preview level, 0-1. */
     setVoiceVolume: useCallback((v: number) => player.setVolume(v), [player]),

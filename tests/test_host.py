@@ -87,21 +87,14 @@ def test_a_render_needs_no_numpy():
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
-def test_the_installed_app_without_its_add_on_says_so(tmp_path, monkeypatch):
-    from crcontent import addons
-
-    monkeypatch.setattr(addons, "needed", lambda: True)
-    with pytest.raises(RuntimeError, match="AI add-on"):
-        host.overlay(tmp_path, "joined.mp4", Host(), 1, [], "t", (1080, 1920))
-
-
 def test_overlay_draws_the_host_where_it_was_put(tmp_path, monkeypatch):
     np = pytest.importorskip("numpy")
     pytest.importorskip("cv2")
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=270x480:r=30:d=2", "-f", "lavfi",
                     "-i", "sine=300:d=2", "-pix_fmt", "yuv420p", "-shortest", str(tmp_path / "joined.mp4")], check=True)
 
-    def listen(audio, tmp, program, recognizer="phonetic"):  # no Rhubarb on the test machine
+    def listen(audio, tmp, program, log, about):  # no Rhubarb on the test machine
+        about["lip_sync"] = "new"
         wav = tmp / "voice.wav"
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(audio), "-vn", "-ac", "1", "-c:a", "pcm_s16le", str(wav)], check=True)
         return wav, [{"start": 0, "end": 2, "value": "D"}], 60

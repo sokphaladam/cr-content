@@ -197,10 +197,12 @@ def _load(job: Path):
 
 
 def _save(job: Path, entries: list[dict], cfg: dict, script) -> None:
-    from . import storyboard
+    from . import pair, storyboard
 
+    before = json.loads((job / "footage.json").read_text(encoding="utf-8"))
     (job / "footage.json").write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
     storyboard.write(job, media_folder(script.slug, cfg))
+    pair.sync_footage(job, before, entries)
 
 
 def _index(script, n: int) -> int:

@@ -162,10 +162,11 @@ def plan(tl, words: dict, font: str, wanted, photo_of=lambda k: "", where: dict 
 
 
 def overlay(work: Path, picture: str, todo: list[dict], log=print, panel: tuple[int, int] | None = None,
-            strict: bool = False) -> str | None:
+            strict: bool = False, scale: tuple[int, int] | None = None) -> str | None:
     """work/<picture> with the clips laid over it, as a new file name in work/; None when there's nothing to draw, or
     Remotion isn't available or failed (logged). `panel`: the picture's (width, height) when it isn't 9:16 (a long
     video): each graphic is drawn on a 16:9 frame (remotion Root.tsx props.wide) and scaled to the picture.
+    scale: the picture's size when it's a smaller 9:16 one (a preview).
     strict: a failure raises (the render stops, saying why) instead of leaving the graphics out."""
     if not todo:
         return None
@@ -195,7 +196,7 @@ def overlay(work: Path, picture: str, todo: list[dict], log=print, panel: tuple[
     inputs, chain, last = [], [], "0:v"
     for k, c in enumerate(todo):
         inputs += ["-c:v", "libvpx", "-i", Path(c["out"]).name]  # libvpx: the built-in vp8 decoder drops the alpha
-        fit = f"scale={panel[0]}:{panel[1]}," if panel else ""
+        fit = f"scale={to[0]}:{to[1]}," if (to := panel or scale) else ""
         chain.append(f"[{k + 1}:v]{fit}setpts=PTS+{c['at']:.3f}/TB[g{k}];[{last}][g{k}]overlay=eof_action=pass[o{k}]")
         last = f"o{k}"
     out = "picture_gfx.mkv"

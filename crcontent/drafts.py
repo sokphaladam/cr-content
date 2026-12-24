@@ -19,6 +19,7 @@ class Draft(BaseModel):
     voice: str = ""
     rate: str = "+5%"
     music: str = ""
+    alt: dict | None = None  # a two-language draft's other language: title, post text, voice... (frontend/lib/bilingual.ts)
     plan: DirectorPlan | None = None  # Script-to-Video projects only; the editor saves without it
     created: str = ""
     updated: str = ""
@@ -96,6 +97,7 @@ def list_drafts() -> list[dict]:
             "id": folder.name,
             "title": script.get("title") or d.get("topic") or "Untitled draft",
             "lang": d.get("lang", "en"),
+            "alt_lang": (d.get("alt") or {}).get("lang", ""),
             "updated": d.get("updated", ""),
             "scenes": len(scenes),
             "cover": next((s.get("media") for s in scenes if s.get("media")), ""),

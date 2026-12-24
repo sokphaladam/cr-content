@@ -25,7 +25,8 @@ WINGS = {"left": (((366, 470), (356, 505), (345, 540), (331, 565), (327, 600), (
          "right": (((702, 470), (709, 495), (722, 522), (738, 560), (750, 590), (755, 625), (757, 665), (755, 695),
                     (745, 735), (736, 765), (728, 790), (728, 830), (855, 830), (855, 455)), (722, 496))}
 # what avatar.py needs to move the parts: neck pivot, middle and spread of the face, shoulders
-RIG = {"neck": (535, 430), "face": (531, 245, 150, 120), "left": WINGS["left"][1], "right": WINGS["right"][1]}
+RIG = {"neck": (535, 430), "face": (531, 245, 150, 120), "left": WINGS["left"][1], "right": WINGS["right"][1],
+       "limits": {"left": 140, "right": 140}}  # further, a wing crosses its face
 # how far the lower beak drops in px, and the half-width of the opening
 MOUTHS = {"A": (-3, 90), "X": (0, 90), "B": (9, 90), "C": (25, 90), "D": (46, 90), "E": (30, 82), "F": (19, 72)}
 

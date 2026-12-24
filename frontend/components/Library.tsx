@@ -19,6 +19,7 @@ interface Item {
   type: ItemType;
   title: string;
   lang: string;
+  altLang?: string; // a two-language draft's other language
   when: string; // ISO date the item is grouped and sorted by
   detail: string;
   thumb?: string;
@@ -201,6 +202,7 @@ function Row({ item, picked }: { item: Item; picked?: { on: boolean; toggle: () 
             </span>
             <span lang={item.lang === "km" ? "km" : undefined} className="rounded bg-ink/[0.06] px-1 leading-4 font-semibold">
               {langCode(item.lang)}
+              {item.altLang && ` + ${langCode(item.altLang)}`}
             </span>
             {item.detail && <span className="truncate">{item.detail}</span>}
             <span className="ml-auto shrink-0 tabular-nums">{stamp(item.when)}</span>
@@ -302,6 +304,7 @@ export function Library({
                 type: "short",
                 title: d.title,
                 lang: d.lang,
+                altLang: d.alt_lang,
                 when: d.updated,
                 detail: `${d.scenes} scene${d.scenes === 1 ? "" : "s"}`,
                 thumb: d.cover && isImagePath(d.cover) ? fileUrl(d.cover) : undefined,

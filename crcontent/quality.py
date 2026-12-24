@@ -531,6 +531,8 @@ def inspect_file(path: Path, profile: str, expect: dict, cancel: threading.Event
             _check(checks, "audio.peak", "audio", "pass", f"True peak {peak:.1f} dBTP")
         audio_checks(checks, found, rules, issue)
     covered = edit_checks(checks, path.parent) if profile == "short" else set()
+    if profile == "short":
+        host_checks(checks, path.parent)
     covered |= history_checks(checks, path.parent, result)
     footage_checks(checks, path.parent)
     if profile == "lyric":
@@ -663,6 +665,48 @@ def edit_checks(checks: list, folder: Path) -> set[str]:
                 _check(checks, "story.plan", "storytelling", "pass", "The story raises its questions and pays them off",
                        f"{len(plan.scenes)} beats checked in the draft's Director Plan.")
     return covered
+
+
+def host_checks(checks: list, folder: Path) -> None:
+    """The talking host the script asked for: is it in the video, and what was it made from (meta.json "host", written by
+    the render)? Not whether it looks natural: that's for the eye."""
+    from .script import VideoScript
+
+    try:
+        meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+        script = VideoScript.model_validate_json((folder / "script.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if script.host is None:
+        return
+    r = meta.get("host")
+    if not r:
+        _check(checks, "host.drawn", "technical", "not_checked", "Talking host",
+               "Rendered before the app recorded it: render again to check it.")
+        return
+    if r.get("status") != "drawn":
+        _check(checks, "host.drawn", "technical", "fail", f"The {script.host.character} isn't in the video",
+               f"Left out at render: {r.get('reason') or 'no reason recorded'}", "high",
+               "Fix it in the Host tab and render again, or remove the host.")
+        return
+    when = ", ".join(f"{_clock(a)} to {_clock(b)}" for a, b in r.get("shown", []))
+    _check(checks, "host.drawn", "technical", "pass", f"The {r['character']} is in the video ({when})",
+           f"{r['frames']} frames at {r['fps']} fps drawn in {r['draw_seconds']} s, encoded with {r['encoder']}. "
+           f"Art {r['art']}, renderer {r['renderer']}. {' '.join(r.get('warnings', []))}".strip())
+    before, after = r["video_seconds"]
+    if abs(after - before) > 0.1:
+        _check(checks, "host.length", "technical", "fail", "Drawing the host changed the video's length",
+               f"{before:.2f} s before, {after:.2f} s after.", "high", "Render again; if it persists, report the render log.")
+    sound = f"Voice {r['audio'][:12]}, {r['sound_seconds']:.1f} s; {r.get('program') or 'no lip-sync program'} ({r['recognizer']})."
+    if r["lip_sync"] == "loudness":
+        _check(checks, "host.lip_sync", "technical", "warning", "The host's mouth only follows the voice's loudness",
+               f"The lip-sync program couldn't read this voice. {sound}", "medium", "Voice the scenes again, or render again.")
+    elif r["cue_end"] > r["sound_seconds"] + 0.05:
+        _check(checks, "host.lip_sync", "technical", "fail", "The host's mouth moves past the end of the voice",
+               f"Until {r['cue_end']:.2f} s. {sound}", "high", "Render again; if it persists, report the render log.")
+    else:
+        _check(checks, "host.lip_sync", "technical", "pass", "The host's mouth was made from this video's voice",
+               f"{sound} {'Known from an earlier render.' if r['lip_sync'] == 'cached' else 'Heard for this render.'}")
 
 
 def footage_checks(checks: list, folder: Path) -> None:

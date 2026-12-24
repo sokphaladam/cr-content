@@ -4,6 +4,7 @@ import { CircleAlert } from "lucide-react";
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -51,6 +52,8 @@ import { TopBar } from "@/components/TopBar";
 import { UpdateNotice } from "@/components/UpdateNotice";
 import { Button, Drawer, ResizeHandle, ToastProvider, useToast } from "@/components/ui";
 import { usePaneWidth } from "@/lib/appearance";
+import { useCatalog } from "@/components/ClipInspector";
+import { otherScene, roomOf, separateWords, switchLang, textKeysOf } from "@/lib/bilingual";
 import { touched } from "@/lib/clips";
 import { DraftHistory } from "@/lib/draftHistory";
 import { useDraftTimeline, usePlayheadScene, type Voiced } from "@/lib/useDraftTimeline";
@@ -78,6 +81,26 @@ export default function Page() {
   );
 }
 
+/** A long video's state for the editor from its draft (voices by scene uid, what's still being made). */
+function longState(name: string, d: Awaited<ReturnType<typeof api.longDraft>>, scenes: Draft["scenes"], jobId?: string) {
+  const uidOf = new Map(scenes.map((s) => [s.source_n, s.uid]));
+  const voices = Object.fromEntries(
+    d.script.scenes.flatMap((s, k) => {
+      const uid = uidOf.get(s.source_n);
+      return uid && d.voices[k] ? [[uid, { ...d.voices[k]!, narration: s.narration }]] : [];
+    }),
+  );
+  const waiting = d.waiting;
+  return {
+    name, title: d.title, pair: d.pair ?? null, voices, pad: d.pad, pkg: d.package, building: d.building, jobId, stopped: d.stopped,
+    waiting: waiting ? { voice: waiting.voice.length, footage: waiting.footage.length, total: d.script.scenes.length } : null,
+    // stopped part way: its scenes are voiced by finishing the video, not one by one here
+    wait: d.stopped
+      ? d.script.scenes.flatMap((s, k) => (!d.voices[k] && s.source_n !== undefined && uidOf.get(s.source_n)) || [])
+      : (waiting?.voice ?? []).flatMap((n) => uidOf.get(n) ?? []),
+  };
+}
+
 function Studio() {
   const toast = useToast();
   const [options, setOptions] = useState<Options | null>(null);
@@ -90,7 +113,7 @@ function Studio() {
   // a long (16:9) video job open in the editor: its own voiceovers play; edits aren't saved or rendered (plan phase 1)
   // building: Create Video is still making it (waiting: scenes without a voiceover / footage yet); wait: their uids
   const [longVideo, setLongVideo] = useState<{
-    name: string; title: string; voices: Record<string, Omit<Voiced, "sig">>; pad: number; pkg: LongPackage | null;
+    name: string; title: string; pair: { name: string; lang: Lang } | null; voices: Record<string, Omit<Voiced, "sig">>; pad: number; pkg: LongPackage | null;
     building: boolean; waiting: { voice: number; footage: number; total: number } | null; wait: string[]; jobId?: string; stopped?: string;
   } | null>(null);
   // a Short of landscape uploads (a screen recording) renders 16:9, so its preview is wide too
@@ -147,6 +170,7 @@ function Studio() {
   const poll = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // the open draft as a playable timeline, shared by the transcript editor and the live preview
+  const takes = useState<Record<string, Voiced>>({});
   const { voice: draftVoiceName, rate: draftRate } =
     draft && options ? draftVoice(draft, options) : { voice: "", rate: "" };
   const timeline = useDraftTimeline(
@@ -154,6 +178,71 @@ function Studio() {
     draftVoiceName,
     draftRate,
     longVideo,
+    { takes },
+  );
+  // a two-language draft's other language, voiced once the open one is: its rows on the timeline, and its timing
+  const alt = draft?.alt ?? null;
+  // a long video's other language is a video of its own: read from it, never voiced from here
+  const pairName = longVideo?.pair?.name ?? null;
+  const [pairView, setPairView] = useState<{ name: string; draft: Draft; long: ReturnType<typeof longState> } | null>(null);
+  const pair = pairView && pairView.name === pairName ? pairView : null;
+  const rendered = job?.status === "done"; // a render voices what was edited: read it again
+  useEffect(() => {
+    if (!pairName) return;
+    let stop = false;
+    let timer = 0;
+    const read = async () => {
+      try {
+        const d = await api.longDraft(pairName);
+        if (stop) return;
+        const opened = toDraft(d.script, d.lang, d.title, { id: pairName, voice: d.voice, rate: d.rate, music: d.music });
+        const long = longState(pairName, d, opened.scenes);
+        setPairView({ name: pairName, draft: opened, long: { ...long, wait: opened.scenes.map((s) => s.uid) } });
+        if (d.building && !d.stopped) timer = window.setTimeout(read, 5000);
+      } catch {
+        if (!stop) timer = window.setTimeout(read, 5000); // the engine is busy for a moment: try again
+      }
+    };
+    void read();
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [pairName, rendered]);
+  const shownAlt = alt ?? pair?.draft ?? null;
+  const altVoice = shownAlt && options ? draftVoice(shownAlt, options) : { voice: "", rate: "" };
+  const draftScenes = draft?.scenes;
+  const altScenes = useMemo(() => {
+    if (!draftScenes) return null;
+    if (alt) return draftScenes.map(otherScene);
+    if (!pair) return null;
+    const byN = new Map(pair.draft.scenes.map((s) => [s.source_n, s])); // in the open one's order
+    const found = draftScenes.flatMap((s) => byN.get(s.source_n) ?? []);
+    return found.length === draftScenes.length ? found : null;
+  }, [alt, pair, draftScenes]);
+  const altTimeline = useDraftTimeline(altScenes, altVoice.voice, altVoice.rate, pair?.long ?? null, { takes, voicesOnly: true });
+  const activateAlt = altTimeline.activate;
+  const mainVoiced = timeline.segments.every((s) => s.length > 0 || !s.scene.narration.trim());
+  const altVoiced = altTimeline.segments.every((s) => s.length > 0 || !s.scene.narration.trim());
+  useEffect(() => {
+    if (alt && timeline.active && !timeline.loading && (mainVoiced || timeline.error)) activateAlt();
+  }, [alt, timeline.active, timeline.loading, timeline.error, mainVoiced, activateAlt]);
+  const catalog = useCatalog();
+  const other = useMemo(
+    () =>
+      draft?.alt && catalog
+        ? {
+            // shortcut: without both voices nothing moves (that timing sticks); re-time on the next switch if it ever matters
+            draft: switchLang(draft, timeline.segments, mainVoiced && altVoiced ? altTimeline.segments : timeline.segments, textKeysOf(catalog), roomOf(catalog)),
+            segments: altTimeline.segments,
+            ready: mainVoiced && altVoiced, // before that, when its clips play isn't known
+            status: altTimeline.voiceStatus,
+            error: timeline.error ?? altTimeline.error,
+          }
+        : pair && altScenes
+          ? { draft: { ...pair.draft, scenes: altScenes }, segments: altTimeline.segments, ready: !pair.long.building, status: "", error: pair.long.stopped ?? null }
+          : null,
+    [draft, pair, altScenes, catalog, timeline.segments, timeline.error, altTimeline.segments, altTimeline.voiceStatus, altTimeline.error, mainVoiced, altVoiced],
   );
   // while it plays, the scene being played is the one highlighted in the storyboard
   const sceneAt = usePlayheadScene(timeline);
@@ -203,10 +292,16 @@ function Studio() {
       setDraftState((d) => {
         if (!d) return d;
         const next = update(d);
+        // a long video in two languages: both need the same scenes, so none is added, split or deleted in one of them
+        const numbers = (x: Draft) => x.scenes.map((s) => s.source_n ?? "new").sort().join();
+        if (longVideoRef.current?.pair && next.scenes !== d.scenes && numbers(next) !== numbers(d)) {
+          queueMicrotask(() => toast("This video has two languages, and both need the same scenes. Unlink the languages first (the button beside EN | ខ្មែរ).", "error"));
+          return d;
+        }
         if (next !== d) history.record(d);
         return next;
       }),
-    [history],
+    [history, toast],
   );
   const step = useCallback(
     (dir: "undo" | "redo") => {
@@ -418,10 +513,10 @@ function Studio() {
       setSaveState("idle");
       setActiveUid(d.scenes[0]?.uid ?? null);
       history.reset();
-      setDraftState(d);
+      setDraftState(separateWords(d, textKeysOf(catalog), roomOf(catalog))); // graphics made before both languages had their own words
       setLibraryOpen(false);
     },
-    [flush, history],
+    [flush, history, catalog],
   );
 
   const closeDraft = useCallback(async () => {
@@ -499,6 +594,7 @@ function Studio() {
           voice: d.voice,
           rate: d.rate,
           music: d.music,
+          alt: d.alt,
         }),
         true,
       );
@@ -509,26 +605,6 @@ function Studio() {
       toast((e as Error).message, "error");
       void loadDrafts();
     }
-  }
-
-  /** A long video's state for the editor from its draft (voices by scene uid, what's still being made). */
-  function longState(name: string, d: Awaited<ReturnType<typeof api.longDraft>>, scenes: Draft["scenes"], jobId?: string) {
-    const uidOf = new Map(scenes.map((s) => [s.source_n, s.uid]));
-    const voices = Object.fromEntries(
-      d.script.scenes.flatMap((s, k) => {
-        const uid = uidOf.get(s.source_n);
-        return uid && d.voices[k] ? [[uid, { ...d.voices[k]!, narration: s.narration }]] : [];
-      }),
-    );
-    const waiting = d.waiting;
-    return {
-      name, title: d.title, voices, pad: d.pad, pkg: d.package, building: d.building, jobId, stopped: d.stopped,
-      waiting: waiting ? { voice: waiting.voice.length, footage: waiting.footage.length, total: d.script.scenes.length } : null,
-      // stopped part way: its scenes are voiced by finishing the video, not one by one here
-      wait: d.stopped
-        ? d.script.scenes.flatMap((s, k) => (!d.voices[k] && s.source_n !== undefined && uidOf.get(s.source_n)) || [])
-        : (waiting?.voice ?? []).flatMap((n) => uidOf.get(n) ?? []),
-    };
   }
 
   /** Open a long video job in the editor; one still being made fills in as its voiceover and footage arrive. */
@@ -585,7 +661,12 @@ function Studio() {
             ...(f.chapter && { chapter: f.chapter }),
           };
         });
-        setDraftState((x) => (x && x.id === building ? { ...x, scenes } : x)); // not an edit: no undo step
+        // not an edit: no undo step. Once it's made, the graphics and sounds the engine put on its timeline come in too:
+        // without them the next save would write an empty timeline over them
+        const made = d.building || d.stopped ? null : d.script;
+        setDraftState((x) => (x && x.id === building
+          ? { ...x, scenes, ...(made && { clips: [...(made.clips ?? []), ...x.clips], captions: made.captions ? { ...x.captions, ...made.captions } : x.captions }) }
+          : x));
         const job = longVideoRef.current?.jobId;
         const next = longState(building, d, scenes, job);
         longVideoRef.current = next;
@@ -675,6 +756,7 @@ function Studio() {
         voice: d.voice,
         rate: d.rate,
         music: d.music,
+        alt: d.alt,
       });
       await loadDrafts();
       setView("studio");
@@ -705,7 +787,9 @@ function Studio() {
     await Promise.all([loadVideos(), loadDrafts()]);
   }
 
-  function watch(id: string) {
+  /** Follow a job; `then`: jobs queued behind it, followed one after another. */
+  function watch(id: string, then: string[] = []) {
+    const next = () => then.length > 0 && watch(then[0], then.slice(1));
     const tick = async () => {
       try {
         const j = await api.job(id);
@@ -738,10 +822,12 @@ function Studio() {
             setLibraryTab("drafts");
             setJob(null);
           }
+          next();
           return;
         }
         if (j.status === "error" && j.cancelled) {
           toast(j.error ?? "Stopped.");
+          next();
           return;
         }
         if (j.status === "error") {
@@ -757,6 +843,7 @@ function Studio() {
           }
           // keep the song editor/preview usable after a failed music-video render
           if (j.kind === "song_video") setJob(null);
+          next();
           return;
         }
       } catch (e) {
@@ -1218,6 +1305,8 @@ function Studio() {
                 activeClip={activeClip}
                 onSelectClip={selectClip}
                 timeline={timeline}
+                other={other}
+                drafts={drafts ?? []}
                 onMusicAdded={reloadOptions}
                 stage={
                   longVideo ? (
@@ -1284,10 +1373,6 @@ function Studio() {
                       }
                     : closeDraft
                 }
-                onNewDraft={async (d, notice) => {
-                  await openDraft(d, false);
-                  toast(notice, "success");
-                }}
                 onDeleteDraft={() => void deleteDraft()}
                 revoiceLong={
                   longVideo && !longVideo.building && !longVideo.stopped
@@ -1297,41 +1382,65 @@ function Studio() {
                       }
                     : undefined
                 }
-                onRender={async (script, settings) => {
+                longPair={longVideo?.pair ?? null}
+                longVideos={(videos ?? []).filter((v) => v.kind === "long_video")}
+                onOpenPair={async () => {
+                  if (!longVideo?.pair) return;
+                  await flush(); // what's shared is carried over by the save
+                  await openLongVideo(longVideo.pair.name);
+                }}
+                onLongLanguage={async (make) => {
+                  if (!longVideo) return;
+                  await flush();
+                  const jobId = await make(longVideo.name);
+                  await loadVideos();
+                  if (jobId) {
+                    setJobTitle(longVideo.title);
+                    setPreviewOpen(true);
+                    openWhenStarted(jobId);
+                  } else await openLongVideo(longVideo.name);
+                }}
+                onRender={async (videos, both) => {
                   if (longVideo) {
                     if (longVideo.stopped) return "This video isn't finished yet. Press Finish making it above the preview first.";
                     if (longVideo.building) return "It's still getting the voiceover and footage. Render once it's ready.";
                     try {
                       await flush();
-                      const { id } = await api.renderLong(longVideo.name);
+                      const ids: string[] = [];
+                      if (both && longVideo.pair) {
+                        try {
+                          ids.push((await api.renderLong(longVideo.pair.name)).id); // first: the preview ends on the open one
+                        } catch (e) {
+                          toast(`Only this language is rendering: ${(e as Error).message}`, "error");
+                        }
+                      }
+                      ids.push((await api.renderLong(longVideo.name)).id);
+                      const [id, ...rest] = ids;
                       setJobTitle(longVideo.title);
                       setJob({ id, kind: "long_video", status: "queued", step: 5, log: [], title: longVideo.title });
                       setPreviewOpen(true);
-                      watch(id);
+                      watch(id, rest);
                       return null;
                     } catch (e) {
                       return (e as Error).message;
                     }
                   }
                   try {
-                    const { id } = await api.render({
-                      script,
-                      topic: draft.topic,
-                      lang: draft.lang,
-                      ...settings,
-                      draft_id: draftId.current ?? "",
-                    });
+                    const ids: string[] = [];
+                    for (const v of videos) ids.push((await api.render({ ...v, draft_id: draftId.current ?? "" })).id);
+                    const [id, ...rest] = ids;
+                    const title = videos[0].script.title;
                     setSelectedVideo(null);
-                    setJobTitle(script.title);
+                    setJobTitle(title);
                     setJob({
                       id,
                       status: "queued",
                       step: 0,
                       log: [],
-                      title: script.title,
+                      title,
                     });
                     setPreviewOpen(true);
-                    watch(id);
+                    watch(id, rest);
                     return null;
                   } catch (e) {
                     return (e as Error).message;

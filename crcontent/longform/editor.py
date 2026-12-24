@@ -350,7 +350,7 @@ def keep_take(job: Path, made) -> dict:
 def choose(job: Path, voice: str, rate: str, music: str) -> bool:
     """The editor's narrator, speed and music as the video's own (choice.json). True when the voice it's made with
     changed: every voiced scene is then marked to be voiced again at render time (revoice)."""
-    from . import settings, storyboard
+    from . import pair, settings, storyboard
 
     job = Path(job)
     before = settings.for_job(job)["voice"]
@@ -365,6 +365,8 @@ def choose(job: Path, voice: str, rate: str, music: str) -> bool:
     if rate == before["edge"].get("rate"):
         rate = kept.get("rate", "")
     settings.save_choice(job, voice, rate, music)
+    if music != kept.get("music", ""):
+        pair.sync_music(job, music)
     if settings.for_job(job)["voice"] == before:
         return False
     path = job / "voice.json"
@@ -421,13 +423,14 @@ def apply(job: Path, scenes: list[dict], clips: list[dict] | None = None, tracks
     (edits.json, when given). The timeline (scene starts, chapters) is rebuilt and the storyboard needs approving
     again. Returns notes on what wasn't used: new scenes (no voiceover for them). `split`, when given, is filled with
     each split scene's new scene numbers ({old n: [new n, ...]}, in order), for the editor to take on."""
-    from . import _save, settings, storyboard, timing
+    from . import _save, pair, settings, storyboard, timing
     from .voice import Voice
 
     job = Path(job)
     if not (job / "footage.json").exists():
         raise ValueError("It's still getting the footage: your edits are saved once that's done.")
     cfg = settings.for_job(job)
+    pair.check_scenes(job, [e.get("source_n") or 0 for e in scenes])
     script = Script.load(job / "scenes.json")
     tl = Timeline.from_json(json.loads((job / "timeline.json").read_text(encoding="utf-8")))
     entries = {e["scene"]: e for e in json.loads((job / "footage.json").read_text(encoding="utf-8"))}
@@ -489,6 +492,7 @@ def apply(job: Path, scenes: list[dict], clips: list[dict] | None = None, tracks
         want = edit.get("transition")
         if want is not None and want != _cut_in(out[k - 1]):
             out[k - 1]["transition"] = CUT_OUT.get(want, "cut")
+    before = _edits_raw(job)
     if clips is not None or tracks is not None or captions is not None:
         from ..script import VideoScript
 
@@ -497,7 +501,6 @@ def apply(job: Path, scenes: list[dict], clips: list[dict] | None = None, tracks
         # seeded: the script's own sounds and graphics are on the timeline now, and the render plays the timeline's.
         # captions / keywords: the editor's caption style and caption keywords (by job scene), kept so they reopen as
         # left (the long render draws its own text from the channel package and doesn't read them yet)
-        before = _edits_raw(job)
         (job / EDITS).write_text(json.dumps({
             "clips": [c.model_dump() for c in edits.clips] if clips is not None else before.get("clips", []),
             "tracks": {k: v.model_dump() for k, v in edits.tracks.items()} if tracks is not None else before.get("tracks", {}),
@@ -517,6 +520,7 @@ def apply(job: Path, scenes: list[dict], clips: list[dict] | None = None, tracks
     _save(job, out, cfg, script)  # footage.json and storyboard.html
     # the approval's fingerprint doesn't see start, speed, cutaways or text: any edit needs approving again
     (job / storyboard.APPROVAL).unlink(missing_ok=True)
+    pair.sync_edits(job, before, _edits_raw(job))  # both timelines are rebuilt by now
     return notes
 
 

@@ -2,23 +2,24 @@
 
 Rhubarb Lip Sync finds the mouth shapes in the voice; everything is drawn here from the character's picture layers
 (crcontent/host/<character>, made by its build.py) and streamed into FFmpeg over the picture, under the captions.
-numpy, OpenCV and Pillow are imported when a host is drawn: the desktop engine has them only with its AI add-on."""
+numpy, OpenCV and Pillow are imported when a host is drawn: the desktop engine has no numpy of its own (runtime.py
+installs it)."""
 import hashlib
 import json
-import random
-import re
 import subprocess
 import sys
 import tempfile
 import time
-import wave
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-FPS = 30
-MOUTHS = "ABCDEFX"
+from . import motion, runtime, visemes
+from .analysis import FPS, MOUTHS, levels, listen, loudness
+from .performance import events, expressions, value_at  # noqa: F401  (events, expressions: the pipeline's)
+
 HERE = Path(__file__).parent
+VERSION = 1  # the host as drawn from the same voice and script: raise it when it moves or looks different
 DROP = 0.35  # seconds the host takes to land on the end card
 
 
@@ -83,115 +84,6 @@ def install_rhubarb(log=print) -> Path:
     return program
 
 
-def _run(cmd) -> None:
-    done = subprocess.run([str(c) for c in cmd], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace")
-    if done.returncode:
-        raise RuntimeError(f"{Path(str(cmd[0])).name} failed: {done.stderr.strip()[-600:]}")
-
-
-def listen(audio: Path, tmp: Path, program: Path, recognizer: str = "phonetic") -> tuple[Path, list[dict], int]:
-    """(the voice as a wav, its mouth shapes, its length in frames)."""
-    wav, cues = tmp / "voice.wav", tmp / "mouth.json"
-    _run(["ffmpeg", "-y", "-v", "error", "-i", audio, "-vn", "-ac", 1, "-ar", 48000, "-c:a", "pcm_s16le", wav])
-    _run([program, "-q", "-r", recognizer, "-f", "json", "--extendedShapes", "X", "-o", cues, wav])
-    with wave.open(str(wav)) as w:
-        total = max(1, round(w.getnframes() / w.getframerate() * FPS))
-    return wav, json.loads(cues.read_text("utf-8"))["mouthCues"], total
-
-
-def loudness(wav: Path, frames: int):
-    """One smoothed 0..1 value per video frame."""
-    import numpy as np
-
-    with wave.open(str(wav)) as w:
-        rate = w.getframerate()
-        samples = np.frombuffer(w.readframes(w.getnframes()), np.int16) / 32768
-    step = rate / FPS
-    chunks = (samples[int(i * step):int((i + 1) * step)] for i in range(frames))
-    rms = np.array([np.sqrt(np.mean(c ** 2)) if len(c) else 0.0 for c in chunks])
-    if frames >= 7:
-        rms = np.convolve(rms, np.ones(7) / 7, mode="same")
-    return rms / rms.max() if rms.max() > 0 else rms
-
-
-def value_at(cues: list[dict], t: float, default: str) -> str:
-    return next((c["value"] for c in cues if c["start"] <= t < c["end"]), default)
-
-
-def blink_frames(total: int, seed) -> dict[int, str]:
-    """{frame: face} for every blink: half shut, shut, shut, half shut."""
-    rng, out, f = random.Random(seed), {}, 0
-    while True:
-        f += int(rng.uniform(2.0, 4.5) * FPS)
-        if f >= total:
-            return out
-        out.update(zip(range(f, f + 4), ("blink_half", "blink", "blink", "blink_half")))
-
-
-def ease(steps, sigma: float):
-    """Turns sudden jumps into smooth moves (they start a little before the word, as people's do)."""
-    import cv2
-    import numpy as np
-
-    return cv2.GaussianBlur(np.float32(steps)[None], (0, 0), sigma, borderType=cv2.BORDER_REPLICATE)[0]
-
-
-def beats(volume) -> list[tuple[int, int, bool]]:
-    """Every phrase, long ones split about every 2 s: (first frame, end frame, it starts a phrase)."""
-    import numpy as np
-
-    talking = np.convolve(volume > 0.07, np.ones(9), mode="same") > 0
-    out, f, total = [], 0, len(volume)
-    while f < total:
-        if not talking[f]:
-            f += 1
-            continue
-        end = f
-        while end < total and talking[end]:
-            end += 1
-        cuts = np.linspace(f, end, max(1, round((end - f) / (2 * FPS))) + 1).astype(int)
-        out += [(int(a), int(b), i == 0) for i, (a, b) in enumerate(zip(cuts, cuts[1:]))]
-        f = end
-    return out
-
-
-GESTURES = {"point": (6, 118), "open": (88, 92), "small": (24, 30), "left": (105, 10)}  # left, right wing in degrees
-
-
-def performance(volume, moods: list[str], seed, energy: float, arm: str):
-    """How a person explaining something would move: a value per frame for each part (degrees, px), and the glances."""
-    import numpy as np
-
-    rng, total = random.Random(seed), len(volume)
-    m = {k: np.zeros(total, np.float32) for k in ("tilt", "turn", "nod", "left", "right")}
-    gaze, side, last = [""] * total, 1, ""
-    for start, end, first in beats(volume):
-        mood = moods[min(start + 3, total - 1)]
-        side = -side if rng.random() < 0.7 else side
-        m["tilt"][start:end] = side * rng.uniform(2, 5) * (1.5 if mood == "curious" else 1)
-        m["turn"][start:end] = side * rng.uniform(3, 11)
-        m["nod"][start:end] = rng.uniform(-4, 4) + (-5 if mood == "surprised" else 4 if mood == "serious" else 0)
-        # look away while starting a thought, then back at the viewer
-        away = min(end, start + int(rng.uniform(0.5, 0.9) * FPS))
-        if first or rng.random() < 0.4:
-            gaze[start:away] = [rng.choice(("_left", "_right", "_up"))] * (away - start)
-        choices = {"both": ["point", "open", "small", "left"], "right": ["point", "open", "small"],
-                   "left": ["left", "open", "small"]}[arm] if mood != "surprised" else ["open"]
-        gesture = last = rng.choice([c for c in choices if c != last] or choices)
-        hold = min(end, start + int(rng.uniform(1.0, 1.7) * FPS))
-        left, right = GESTURES[gesture]
-        m["left"][start:hold], m["right"][start:hold] = left * rng.uniform(0.9, 1.1), right * rng.uniform(0.9, 1.1)
-    t = np.arange(total) / FPS
-    stress = ease(volume, 1.5) - ease(volume, 12)  # above 0 on stressed syllables
-    out = {"tilt": ease(m["tilt"], 5) + 0.8 * np.sin(t * 1.3), "turn": ease(m["turn"], 5) + 1.5 * np.sin(t * 0.9 + 1),
-           "nod": ease(m["nod"], 4) + 16 * stress, "sway": 0.7 * np.sin(t * 1.05) + 0.12 * ease(m["tilt"], 9)}
-    for wing in ("left", "right"):
-        up = ease(m[wing], 4)
-        out[wing] = up + stress * (14 + 0.35 * up) + 1.5 * np.sin(t * 1.9 + (wing == "left"))
-    return {k: np.float32(v * energy) for k, v in out.items()}, gaze
-
-
 def _over(under, top):
     """`top` drawn on `under`, in place, only where `top` has anything (both with their colours times alpha)."""
     import numpy as np
@@ -214,7 +106,9 @@ def _swing(image, pivot, angle: float, dx: float = 0, dy: float = 0):
 class Character:
     """A character folder's layers. Without a rig.json it has no wings or glances: only its head bobs."""
 
-    def __init__(self, folder: Path):
+    def __init__(self, folder: Path, scale: float = 1):
+        """`scale`: below 1, a smaller canvas (quicker to draw), for a host that shows small."""
+        import cv2
         import numpy as np
         from PIL import Image
 
@@ -223,7 +117,10 @@ class Character:
                 raise RuntimeError(f"Missing picture: {path}")
             rgba = np.asarray(Image.open(path).convert("RGBA")).astype(np.float32)
             rgba[..., :3] *= rgba[..., 3:] / 255  # colours times alpha: moving a layer then leaves no dark edges
-            return rgba
+            if scale >= 1:
+                return rgba
+            size = [max(2, round(side * scale / 2) * 2) for side in rgba.shape[1::-1]]
+            return cv2.resize(rgba, size, interpolation=cv2.INTER_AREA)
 
         self.body, self.head = layer(folder / "body.png"), layer(folder / "head.png")
         self.mouths = {m: layer(folder / "mouth" / f"{m}.png") for m in MOUTHS}
@@ -234,26 +131,38 @@ class Character:
         self.rig, self.extra = None, {}
         if (folder / "rig.json").exists():
             self.rig = json.loads((folder / "rig.json").read_text("utf-8"))
+            if scale < 1:  # its joints are in pixels
+                self.rig |= {k: [v * scale for v in self.rig[k]] for k in ("neck", "face", "left", "right")}
             self.extra = {name: layer(folder / f"{name}.png") for name in ("front", "wing_left", "wing_right")}
         for image in (self.head, *self.mouths.values(), *self.faces.values(), *self.extra.values()):
             if image.shape != self.body.shape:
                 raise RuntimeError("Every layer must have the same canvas size as body.png")
+        self.scale = min(scale, 1)
         self.height, self.width = self.body.shape[:2]
         if self.width % 2 or self.height % 2:
             raise RuntimeError("Canvas width and height must be even numbers")
 
     def frames(self, wav: Path, cues: list[dict], total: int, moods: list[str], seed, *, energy: float = 1,
-               arm: str = "both", bob: float = 14, shown=None, background=None):
-        """Every video frame as RGBA bytes. `shown(second)` False: an empty frame (quick). `background`: an RGB
-        colour behind the character instead of transparency."""
+               performance=None, events=(), transition: float = visemes.TRANSITION, arm: str = "both", bob: float = 14,
+               shown=None, background=None, part: tuple[int, int] | None = None):
+        """Every video frame as RGBA bytes. `energy`, `performance`: how much it moves (motion.settings); `events`: what
+        it reacts to (performance.events). `shown(second)` False: an empty frame (quick). `background`: an RGB colour
+        behind the character instead of transparency. `part`: only these frames (first, end), the same as in the whole."""
         import cv2
         import numpy as np
 
-        volume, blinks = loudness(wav, total), blink_frames(total, seed)
-        shapes = [value_at(cues, f / FPS, "X") for f in range(total)]
+        how = motion.settings(energy, performance)
+        volume, blinks = loudness(wav, total), motion.blink_frames(total, seed, how["blink_rate"])
+        shapes = visemes.mouths(cues, levels(wav, total), transition)
+        if performance is not None:
+            bob *= how["head_motion"]
         rig, empty = self.rig, bytes(self.width * self.height * 4)
         reach = (rig or {}).get("reach", (1, 1))  # how much of a gesture each wing can make
-        move, gaze = performance(volume, moods, seed, energy, arm) if rig else (None, [""] * total)
+        bob *= self.scale
+        move, gaze = (motion.curves(volume, moods, list(events), seed, how, arm, rig.get("limits")) if rig else
+                      (None, [""] * total))
+        if move:
+            move["turn"], move["nod"] = move["turn"] * self.scale, move["nod"] * self.scale  # these are pixels
         rows, cols = np.mgrid[0:self.height, 0:self.width].astype(np.float32)
         if rig:
             fx, fy, sx, sy = rig["face"]
@@ -262,13 +171,14 @@ class Character:
         def draw(f: int) -> bytes:
             if shown and not shown(f / FPS):
                 return empty
-            face = blinks.get(f, moods[f] + (gaze[f] if energy else ""))
+            face = blinks.get(f, moods[f] + gaze[f])
             if face not in self.faces:  # a character without half blinks or glances
                 face = "blink" if f in blinks else moods[f]
             looks = _over(self.head.copy(), self.faces[face])
-            top = _over(looks.copy(), self.mouths[shapes[f]])
-            if f and shapes[f - 1] != shapes[f]:  # a half-way frame between two mouth shapes
-                top = (top + _over(looks, self.mouths[shapes[f - 1]])) / 2
+            # while the mouth changes: a mix of its two shapes
+            (one, much), *other = shapes[f].items()
+            mouth = self.mouths[one] if not other else self.mouths[one] * much + self.mouths[other[0][0]] * other[0][1]
+            top = _over(looks, mouth)
             dy = -volume[f] * bob
             if rig:
                 # the face slides over the head: reads as turning and nodding
@@ -283,15 +193,19 @@ class Character:
                 frame = _over(self.body.copy(), _swing(top, (0, 0), 0, 0, round(dy)))
             alpha = frame[..., 3:]
             if background is None:
-                frame[..., :3] *= 255 / np.maximum(alpha, 1)
+                edge = (alpha[..., 0] > 0) & (alpha[..., 0] < 255)  # elsewhere it's all or nothing already
+                soft = frame[edge]
+                soft[:, :3] *= 255 / np.maximum(soft[:, 3:], 1)
+                frame[edge] = soft
             else:
                 frame[..., :3] += np.float32(background) * (1 - alpha / 255)
                 alpha[:] = 255
-            return np.clip(frame + 0.5, 0, 255).astype(np.uint8).tobytes()
+            return cv2.convertScaleAbs(frame).tobytes()
 
         with ThreadPoolExecutor(4) as pool:
-            for start in range(0, total, 16):  # a few at a time, so the frames don't pile up in memory
-                yield from pool.map(draw, range(start, min(start + 16, total)))
+            first, end = part or (0, total)
+            for start in range(first, end, 16):  # a few at a time, so the frames don't pile up in memory
+                yield from pool.map(draw, range(start, min(start + 16, end)))
 
 
 def stream(cmd: list[str], frames, cwd: Path | None = None, each=None) -> None:
@@ -315,56 +229,6 @@ def stream(cmd: list[str], frames, cwd: Path | None = None, each=None) -> None:
             raise RuntimeError(f"ffmpeg failed: {err.read().decode('utf-8', 'replace').strip()[-1500:]}")
 
 
-SENTENCE_END = re.compile(r"[.!?។៕…][\"'”’)]*$")
-QUESTION = re.compile(r"\?[\"'”’)]*$|^(តើ|ហេតុអ្វី)")  # Khmer often asks without a question mark
-GRAVE = re.compile(r"\b(extinct(ion)?|endangered|threatened|die[sd]?|dying|dead(ly)?|death|kill(s|ed|ing)?|danger(s|ous)?|"
-                   r"poach(ed|ing|ers)?|venom(ous)?|poison(ous)?|war|victims?)\b|ផុតពូជ|ស្លាប់|គ្រោះថ្នាក់|រងគ្រោះ|សង្គ្រាម|សម្លាប់", re.I)
-NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
-SURPRISE = 2.5  # seconds a surprised face lasts at most
-
-
-def _big_number(text: str) -> bool:
-    """A number worth a surprised face: 100 or more, but not a year."""
-    for n in NUMBER.findall(text):
-        value = float(n.replace(",", ""))
-        if value >= 100 and not ("," not in n and "." not in n and 1000 <= value <= 2100):
-            return True
-    return False
-
-
-def expressions(scenes: list[tuple[float, list, list[str]]]) -> list[dict]:
-    """The host's faces from what is said: [{"start", "end", "value"}] in seconds, the first that fits a moment wins.
-    scenes: (start in the video, its words, the words its script marks as hits). Questions are curious, big numbers
-    and hit words surprised, danger and death serious, and the hook opens curious; everything else stays neutral."""
-    from ..pacing import impacts
-
-    asked, wow, grave, hook = [], [], [], []
-    for n, (at, words, marked) in enumerate(scenes):
-        sentence: list = []
-        for k, word in enumerate(words):
-            sentence.append(word)
-            if not SENTENCE_END.search(word.text.strip()) and k < len(words) - 1:
-                continue
-            text = "".join(w.text + ("" if w.glue else " ") for w in sentence).strip()
-            start, end = at + sentence[0].start, at + word.end + 0.2
-
-            def cue(value: str, a: float = start, b: float = end) -> dict:
-                return {"start": round(max(a - 0.1, 0), 3), "end": round(b, 3), "value": value}
-
-            hits = impacts(sentence, marked) + [w.start for w in sentence if _big_number(w.text)]
-            if QUESTION.search(text):
-                asked.append(cue("curious"))
-            elif GRAVE.search(text):
-                grave.append(cue("serious"))
-            elif hits:
-                first = at + min(hits)
-                wow.append(cue("surprised", first, min(max(end, first + 1), first + SURPRISE)))
-            elif n == 0 and not hook and sentence[0] is words[0]:
-                hook.append(cue("curious"))
-            sentence = []
-    return asked + grave + wow + hook
-
-
 def windows(host, hook_end: float, total: float, cards: list[tuple[float, float]]) -> list[dict]:
     """When and where the host shows: [{"start", "end", "x", "y", "size", "drop"}], in seconds; places as in
     script.HostPlace. The end card is a full-frame card that runs to the end of the video."""
@@ -383,30 +247,45 @@ def windows(host, hook_end: float, total: float, cards: list[tuple[float, float]
 
 
 def overlay(work: Path, picture: str, host, hook_end: float, cards: list[tuple[float, float]], seed: str,
-            size: tuple[int, int], log=print, faces: list[dict] | None = None, text: str = "") -> str:
+            size: tuple[int, int], log=print, faces: list[dict] | None = None, text: str = "",
+            part: tuple[float, float] | None = None, progress=None, record: dict | None = None) -> str:
     """work/<picture> with the host over it, as a new file name in work/. The picture's own sound is the voice it
-    speaks; `faces`: expressions() of the script; `text`: an .ass file in work/ to burn in under the host. Raises when it
-    can't be drawn."""
-    from .. import addons
+    speaks; `faces`: events() of the script (or only its expressions()); `text`: an .ass file in work/ to burn in under the host.
+    `part`: only these seconds (start, end) of it, moving just as in the whole; `progress(fraction)` is called as it's
+    drawn; `record` gets what was drawn and from what, for the quality report. Raises when it can't be drawn."""
     from ..render import _on_cpu, _with_emoji, duration, intermediate
 
-    if addons.needed():  # the installed app has no NumPy of its own
-        raise RuntimeError("the host needs the AI add-on: install it in Settings, AI features")
+    state, problem = runtime.drawing(host.character)
+    if state != "ready":
+        raise RuntimeError(problem)
     program = rhubarb() or install_rhubarb(log)
     W, H = size
     out, length = "picture_host.mkv", duration(work / picture)
-    character = Character(HERE / host.character)
+    record = {} if record is None else record
+    record.update(character=host.character, art=runtime.art_version(host.character), renderer=VERSION, fps=FPS, warnings=[])
+    # half as big again as it shows, so that shrinking it still smooths its edges
+    sizes = [host.place.size, *([host.end_place.size] if host.end == "sign" else [])]
+    character = Character(HERE / host.character, max(sizes) * W * 1.5 / 1080)
     with tempfile.TemporaryDirectory() as tmp:
-        wav, cues, total = listen(work / picture, Path(tmp), program)
+        wav, cues, total = listen(work / picture, Path(tmp), program, log=log, about=record)
         total = max(1, total - 3)  # the sound can outlast the picture by a frame or two, which would make the video longer
         spans = windows(host, hook_end, length, cards)
         # the wing on the side of the middle of the frame points; near the middle, both do
         arm = "right" if host.place.x < 0.4 else "left" if host.place.x > 0.6 else "both"
         n = len(spans)
-        chain = [f"[1:v]split={n}" + "".join(f"[s{k}]" for k in range(n))] if n > 1 else ["[1:v]null[s0]"]
-        last = "0:v"
+        first, end = (max(0, round(part[0] * FPS)), min(total, round(part[1] * FPS))) if part else (0, total)
+        if first >= end:
+            raise RuntimeError("that part is after the video's end")
+        # a part keeps its times in the video until the end, so everything below is timed as in the whole
+        late = f"setpts=PTS+{first / FPS:.6f}/TB," if part else ""
+        chain = [f"[1:v]{late}split={n}" + "".join(f"[s{k}]" for k in range(n))] if n > 1 else [f"[1:v]{late}null[s0]"]
+        last, sound = "0:v", ["-map", "0:a?", "-c:a", "copy"]
+        if part:
+            span = f"start={first / FPS:.6f}:end={end / FPS:.6f}"
+            chain += [f"[0:v]trim={span}[part]", f"[0:a]atrim={span},asetpts=PTS-STARTPTS[sound]"]
+            last, sound = "part", ["-map", "[sound]", "-c:a", "aac"]
         if text:
-            chain.append(f"[0:v]ass={_with_emoji(work, text)}:fontsdir=fonts:shaping=complex[text]")
+            chain.append(f"[{last}]ass={_with_emoji(work, text)}:fontsdir=fonts:shaping=complex[text]")
             last = "text"
         for k, s in enumerate(spans):
             w = max(2, round(s["size"] * W / 2) * 2)
@@ -418,25 +297,42 @@ def overlay(work: Path, picture: str, host, hook_end: float, cards: list[tuple[f
             chain.append(f"[{last}][h{k}]overlay=x={x}:y='{y}{fall}':eof_action=repeat:"
                          f"enable='gte(t,{s['start']:.3f})*lt(t,{s['end']:.3f})'[o{k}]")
             last = f"o{k}"
+        if part:
+            chain.append(f"[{last}]setpts=PTS-STARTPTS[done]")
+            last = "done"
         cmd = ["ffmpeg", "-y", "-hide_banner", "-v", "error", "-i", picture, "-f", "rawvideo", "-pix_fmt", "rgba",
                "-s", f"{character.width}x{character.height}", "-r", str(FPS), "-i", "-", "-filter_complex", ";".join(chain),
-               "-map", f"[{last}]", "-map", "0:a?", *intermediate(), "-pix_fmt", "yuv420p", "-c:a", "copy", out]
+               "-map", f"[{last}]", *sound, *intermediate(), "-pix_fmt", "yuv420p", out]
 
         def each(n: int) -> None:  # a line now and then also lets a stopped job stop here
             if n and n % (10 * FPS) == 0:
-                log(f"      host: {n // FPS} of {total // FPS} s drawn")
+                log(f"      host: {n // FPS} of {(end - first) // FPS} s drawn")
+            if progress and n % 5 == 0:
+                progress(n / (end - first))
 
-        moods = [value_at(faces or [], f / FPS, "neutral") for f in range(total)]
+        looks = [e for e in faces or [] if "value" in e]
+        moods = [value_at(looks, f / FPS, "neutral") for f in range(total)]
+        reacts = [e for e in faces or [] if "type" in e]
+        if reacts:
+            log("      host reacts to: " + ", ".join(f"{e['at']:.1f}s {e['type']} ({e['reason']})"
+                                                     for e in sorted(reacts, key=lambda e: e["at"])))
 
         def frames():
-            return character.frames(wav, cues, total, moods, seed, energy=host.energy, arm=arm,
+            return character.frames(wav, cues, total, moods, seed, energy=host.energy, performance=host.performance, events=reacts,
+                                    transition=host.lip_sync.transition_ms / 1000, arm=arm, part=(first, end),
                                     shown=lambda t: any(s["start"] <= t + 0.05 and t - 0.05 < s["end"] for s in spans))
 
         try:
+            began = time.time()
             stream(cmd, frames(), cwd=work, each=each)
         except RuntimeError as e:
             if (cpu := _on_cpu(cmd)) is None:
                 raise
             log(f"      ! the GPU encoder refused the host ({str(e).splitlines()[-1][:120]}): trying on the CPU")
+            record["warnings"].append("The GPU encoder refused it, so the CPU encoded it.")
+            began, cmd = time.time(), cpu
             stream(cpu, frames(), cwd=work, each=each)
+        record.update(frames=end - first, draw_seconds=round(time.time() - began, 1), video_seconds=[round(length, 3), round(duration(work / out), 3)],
+                      encoder="NVENC" if "h264_nvenc" in cmd else "CPU", shown=[[round(s["start"], 2), round(s["end"], 2)] for s in spans])
+        log(f"      host drawn: {end - first} frames in {record['draw_seconds']} s ({record['encoder']}), lip-sync {record['lip_sync']}")
     return out

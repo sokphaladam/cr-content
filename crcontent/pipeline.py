@@ -2072,6 +2072,60 @@ def script_aspect(script: VideoScript) -> str:
     return "16:9" if wide > tall and wide * 2 >= len(shapes) else "9:16"
 
 
+def voice_scenes(script: VideoScript, voice: str, rate: str, work: Path) -> list[tuple[Path | None, list, float]]:
+    """Each scene's (voiceover in work/, its words, its length in the video)."""
+    timed = []
+    for i, scene in enumerate(script.scenes):
+        if not scene.narration.strip():  # silent beat (sound cue): no voice, fixed length
+            timed.append((None, [], scene.seconds or 3.0))
+            continue
+        # the same cached audio the transcript editor played, with the pauses cut there removed
+        cached, words = voiceover.scene_voice(scene.narration, voice, rate)
+        mp3 = work / f"voice_{i:02d}.mp3"
+        shutil.copy(cached, mp3)
+        if scene.cuts and scene.cuts_key == voiceover.voice_key(scene.narration, voice, rate):
+            mp3, words = voiceover.apply_cuts(mp3, words, scene.cuts, work / f"voice_{i:02d}_cut.wav")
+        timed.append((mp3, voiceover.with_emoji(scene.narration, words), duration(mp3) + SCENE_PAD_SEC))
+    return timed
+
+
+def write_captions(work: Path, script: VideoScript, timed: list, lang: str, size: tuple[int, int], hosted: bool):
+    """work/captions.ass with the fonts it names, timings offset by each scene's start in the joined video. Returns the
+    caption style and the video's length."""
+    profile = LANGS[lang]
+    from .captions import frame as caption_frame
+    with caption_frame(size):
+        caption_scenes, overlays, t = [], [], 0.0
+        from .graphic_templates import OWN_HEADLINE, card_windows
+        cards = card_windows(script)  # a full-frame card (wildlife poster) owns the caption band while it's on
+        heads = card_windows(script, OWN_HEADLINE)  # a paper hook draws the scene's headline itself
+        for scene, (_, words, length) in zip(script.scenes, timed):
+            words = [w for w in words if not any(a <= t + (w.start + w.end) / 2 < b for a, b in cards)]
+            # 0.1 s: a hook that ends on the cut (rounding) mustn't take the next scene's headline too
+            headline = "" if any(a < t + length - 0.1 and t < b - 0.1 for a, b in heads) else scene.on_screen_text
+            caption_scenes.append((t, t + length, words, headline, set(scene.keywords)))
+            overlays += overlay_lines(scene.texts, t, t + length, profile)
+            t += length
+        style = script.captions.clean(lang)
+        (work / "captions.ass").write_text(build_ass(caption_scenes, profile, style, overlays, bottom_fade=not hosted), encoding="utf-8")
+    _install_font(profile, work / "fonts")
+    # every face the captions name (caption, headline, emphasis): one kept only in the app's fonts folder would
+    # otherwise fall back to a plain font in the render
+    from .styles import FONTS
+    for family in {style.font, style.headline_font, style.emphasis_font} - {""}:
+        _install_font(profile, work / "fonts", FONTS.get(lang, FONTS["en"]).get(family, ""))
+    return style, t
+
+
+def host_events(script: VideoScript, timed: list) -> list[dict]:
+    """What the talking host reacts to in this script (host.events)."""
+    from . import host
+
+    starts = [sum(length for _, _, length in timed[:i]) for i in range(len(timed))]
+    return host.events([(at, words, scene.impacts, scene.keywords)
+                        for at, scene, (_, words, _) in zip(starts, script.scenes, timed)])
+
+
 def make_video(topic: str | None = None, *, script_path: Path | None = None, lang: str = "en",
                voice: str | None = None, scenes: int = 6, seconds: int = 45, style: str = "",
                music: str | None = None, rate: str = "+5%", script_only: bool = False,
@@ -2107,18 +2161,7 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
 
     # 2. Voiceover per scene (per-scene audio keeps visuals and narration aligned)
     log(f"[2/5] Voiceover ({voice})")
-    timed = []
-    for i, scene in enumerate(script.scenes):
-        if not scene.narration.strip():  # silent beat (sound cue): no voice, fixed length
-            timed.append((None, [], scene.seconds or 3.0))
-            continue
-        # the same cached audio the transcript editor played, with the pauses cut there removed
-        cached, words = voiceover.scene_voice(scene.narration, voice, rate)
-        mp3 = work / f"voice_{i:02d}.mp3"
-        shutil.copy(cached, mp3)
-        if scene.cuts and scene.cuts_key == voiceover.voice_key(scene.narration, voice, rate):
-            mp3, words = voiceover.apply_cuts(mp3, words, scene.cuts, work / f"voice_{i:02d}_cut.wav")
-        timed.append((mp3, voiceover.with_emoji(scene.narration, words), duration(mp3) + SCENE_PAD_SEC))
+    timed = voice_scenes(script, voice, rate, work)
 
     # 3. Footage (or AI pictures) + scene clips
     art_style = script.art_style if script.art_style and art_ready(script.art_style, log) else ""
@@ -2252,27 +2295,7 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
     # 4. Captions (timings are offset by each scene's start in the joined video)
     log("[4/5] Captions")
     hosted = script.host is not None and aspect == "9:16"
-    from .captions import frame as caption_frame
-    with caption_frame(size):
-        caption_scenes, overlays, t = [], [], 0.0
-        from .graphic_templates import OWN_HEADLINE, card_windows
-        cards = card_windows(script)  # a full-frame card (wildlife poster) owns the caption band while it's on
-        heads = card_windows(script, OWN_HEADLINE)  # a paper hook draws the scene's headline itself
-        for scene, (_, words, length) in zip(script.scenes, timed):
-            words = [w for w in words if not any(a <= t + (w.start + w.end) / 2 < b for a, b in cards)]
-            # 0.1 s: a hook that ends on the cut (rounding) mustn't take the next scene's headline too
-            headline = "" if any(a < t + length - 0.1 and t < b - 0.1 for a, b in heads) else scene.on_screen_text
-            caption_scenes.append((t, t + length, words, headline, set(scene.keywords)))
-            overlays += overlay_lines(scene.texts, t, t + length, profile)
-            t += length
-        style = script.captions.clean(lang)
-        (work / "captions.ass").write_text(build_ass(caption_scenes, profile, style, overlays, bottom_fade=not hosted), encoding="utf-8")
-    _install_font(profile, work / "fonts")
-    # every face the captions name (caption, headline, emphasis): one kept only in the app's fonts folder would
-    # otherwise fall back to a plain font in the render
-    from .styles import FONTS
-    for family in {style.font, style.headline_font, style.emphasis_font} - {""}:
-        _install_font(profile, work / "fonts", FONTS.get(lang, FONTS["en"]).get(family, ""))
+    style, t = write_captions(work, script, timed, lang, size, hosted)
     # the timeline's graphics clips (M4), laid over the picture at the times the editor shows them
     from . import graphic_templates as gt, timeline
     from .shorts import motion
@@ -2293,20 +2316,25 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
             left_out.update({c["clip"]: "Remotion couldn't draw it (see the render log)" for c in todo})
             todo = []
     text = "captions.ass"
+    host_record: dict = {}  # what of the host is in this video, or why it isn't (for the final inspector)
+    if script.host is not None and not hosted:
+        host_record = {"status": "skipped", "character": script.host.character, "reason": "the host only shows in vertical videos"}
+        log("      ! the host only shows in vertical videos: it's NOT in this 16:9 one")
     if hosted:  # over the graphics
         try:
             from . import host
 
             log("      drawing the host")
             picture = host.overlay(work, picture, script.host, timed[0][2], gt.card_windows(script), script.title, size, log,
-                                   faces=host.expressions([(sum(length for _, _, length in timed[:i]), words, scene.impacts)
-                                                           for i, (scene, (_, words, _)) in enumerate(zip(script.scenes, timed))]),
-                                   text=text if script.host.front else "")
+                                   faces=host_events(script, timed),
+                                   text=text if script.host.front else "", record=host_record)
+            host_record["status"] = "drawn"
             if script.host.front:  # the text is in the picture now, under the host: the final render adds none
                 text = "no_captions.ass"
                 (work / text).write_text(build_ass([], profile, style), encoding="utf-8")
         except Exception as e:  # the video is still worth having without it
             log(f"      ! the host couldn't be drawn and is NOT in this video ({type(e).__name__}: {str(e)[:300]})")
+            host_record = {"status": "skipped", "character": script.host.character, "reason": str(e)[:300] or type(e).__name__}
 
     # 5. Final render + post metadata
     log("[5/5] Final render")
@@ -2353,6 +2381,8 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
     meta["timeline"] = {"length": round(t, 3), "graphics": {c["clip"]: [c["at"], c["props"]["seconds"]] for c in todo},
                         "sounds": [c.id for c in script.clips if c.track == "sfx" and c.id not in left_out],
                         "left_out": left_out}
+    if host_record:
+        meta["host"] = host_record
     meta["sounds"] = [{"name": n, **(sfx.user_info(n[5:]) or {})} if n.startswith("user:") else {"name": n, "licence": sfx.SYNTH_LICENCE}
                       for n in dict.fromkeys(used)]
     _save_meta(job, meta)

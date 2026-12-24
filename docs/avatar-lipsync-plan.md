@@ -4,7 +4,7 @@
 
 **PC:** i5-10400, 32 GB RAM, RTX 3060 12 GB, Windows
 **Suggested folder:** `D:\Workplace\cr-content\avatar-lipsync`
-**Status (2026-12-23):** built into the app: editor Host tab, `crcontent/host` (render), `frontend/components/HostPanel.tsx`; off by default, Shorts only. Faces follow the script (`host.expressions`). Rhubarb is downloaded into the data folder's `tools` on the first render with the host; the installed app also needs its AI add-on (NumPy). Packaged engine tested; the installer itself has not been installed yet, and the Mac build is untested. `avatar-lipsync\avatar.py` still makes single clips.
+**Status (2026-12-23):** built into the app: editor Host tab, `crcontent/host` (render), `frontend/components/HostPanel.tsx`; off by default, Shorts only. Faces follow the script (`host.expressions`). Rhubarb is downloaded into the data folder's `tools` on the first render with the host; the installed app gets NumPy from the Host tab (`crcontent/host/runtime.py`), without the AI add-on. Packaged engine tested; the installer itself has not been installed yet, and the Mac build is untested. `avatar-lipsync\avatar.py` still makes single clips.
 
 ## 1. Which tool
 

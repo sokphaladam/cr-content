@@ -54,7 +54,7 @@ def test_a_video_that_stopped_is_finished_in_its_own_folder(client, tmp_path, mo
     (folder / "script.md").write_text("x", encoding="utf-8")
     (folder / "scenes.json").write_text("{}", encoding="utf-8")
     (folder / "meta.json").write_text(json.dumps({"title": "Birds", "script": str(script)}), encoding="utf-8")
-    monkeypatch.setattr(web, "_longform_dir", lambda name: folder)
+    monkeypatch.setattr(web, "_video_dir", lambda name: folder)  # not _longform_dir: that one wants a finished video
     monkeypatch.setattr(web, "jobs", {})
     r = client.post("/api/longform/v1/finish")
     assert r.status_code == 200, r.text

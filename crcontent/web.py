@@ -34,7 +34,7 @@ from .pipeline import (AUDIO_EXTS, COVER_STYLES, import_song, make_music_video, 
 from .post import set_title, suggest_posts, write_post
 from .render import duration, run as run_ffmpeg
 from .importer import import_script
-from .script import VideoScript, generate_script, suggest_queries, suggest_topics, translate_script
+from .script import HostCharacter, VideoScript, generate_script, suggest_queries, suggest_topics, translate_script
 from .song import elevenlabs_key
 from .styles import FONTS, caption_catalog, catalog as style_catalog
 from .tts import is_voice, list_voices, synthesize
@@ -406,6 +406,65 @@ def addon_install():
         raise HTTPException(400, "The AI add-on is already installed, or can't be installed here.")
     addons.install()
     return addons.status()
+
+
+@app.get("/api/host/runtime")
+def host_runtime(character: HostCharacter = "jackdaw"):
+    """Can the talking host be drawn here: its state, what's wrong, and how an install goes."""
+    from .host import runtime
+
+    return runtime.status(character)
+
+
+@app.post("/api/host/runtime/install")
+def host_runtime_install(character: HostCharacter = "jackdaw"):
+    """Install what the talking host lacks (not the AI add-on). Progress comes from GET /api/host/runtime."""
+    from .host import runtime
+
+    runtime.install()
+    return runtime.status(character)
+
+
+class HostPreviewRequest(BaseModel):
+    script: VideoScript
+    lang: str = "en"
+    voice: str
+    rate: str = "+5%"
+    start: float = Field(default=0, ge=0)  # seconds into the video
+    seconds: float = Field(default=5, ge=2, le=8)
+
+
+def _run_host_preview(job_id: str, req: HostPreviewRequest) -> None:
+    from .host import preview
+
+    job = jobs[job_id]
+    log = _job_logger(job, 1)
+    with jobs_lock:
+        job["status"] = "running"
+    try:
+        result = preview.make(req.script, req.lang, req.voice, req.rate, req.start, req.seconds, log)
+        with jobs_lock:
+            job.update(status="done", result=result, detail="", progress=1)
+    except Exception as e:
+        _fail(job, e)
+
+
+@app.post("/api/host/preview")
+def host_preview(req: HostPreviewRequest):
+    """A few seconds of the video with its talking host moving, small. Follow and stop it as any job (/api/jobs/<id>,
+    /api/jobs/<id>/cancel); its result is preview.make()'s."""
+    from .host import preview
+
+    if req.lang not in LANGS:
+        raise HTTPException(400, f"Unknown language {req.lang}")
+    if why := preview.problem(req.script, req.voice, req.rate):
+        raise HTTPException(400, why)
+    job_id = uuid.uuid4().hex[:10]
+    with jobs_lock:
+        jobs[job_id] = {"id": job_id, "kind": "host_preview", "quick": True, "status": "queued", "step": 0, "log": [],
+                        "title": "Host preview", "detail": "Waiting for the preview before it…", "progress": None}
+    host_pool.submit(_run_host_preview, job_id, req)
+    return {"id": job_id}
 
 
 @app.post("/api/art/download/{style}")
@@ -1697,8 +1756,12 @@ def _longform_making(name: str) -> bool:
 
 
 def _longform_busy(name: str) -> None:
+    from .longform import pair
+
     if _longform_job(name):
         raise HTTPException(409, "It's rendering: changes have to wait until it's done.")
+    if (other := pair.twin(OUTPUT_DIR / name)) and _longform_job(other.name):  # a change here is made there too
+        raise HTTPException(409, "Its other language is being made or rendered: changes have to wait until that's done.")
 
 
 @app.get("/api/longform/{name}/scenes/{n}/file")
@@ -1732,9 +1795,98 @@ def longform_draft(name: str):
             # so the editor stops holding its edits for a video that will never be done
             if not longform.finish_interrupted(folder):
                 stopped = "Making this video stopped before every scene had its voiceover and footage."
-        return {**editor.draft(folder), **({"building": False, "waiting": None, "stopped": stopped} if stopped else {})}
+        return {**editor.draft(folder), "pair": _pair_view(folder), **({"building": False, "waiting": None, "stopped": stopped} if stopped else {})}
     except (OSError, KeyError, ValueError) as e:
         raise HTTPException(500, f"Couldn't open it in the editor ({type(e).__name__}: {str(e)[:160]}).")
+
+
+def _pair_view(folder: Path) -> dict | None:
+    from .longform import pair
+
+    other = pair.twin(folder)
+    return {"name": other.name, "lang": _read_meta(other).get("lang", "")} if other else None
+
+
+def _run_linked(job_id: str, folder: Path, lang: str = "", text: str = "", voice: str = "") -> None:
+    """Make `folder`'s other language (lang: translated, or from the pasted `text`), or finish one that stopped."""
+    from . import longform
+    from .longform import pair
+
+    job = jobs[job_id]
+    log = _job_logger(job, longform.STEPS)
+    with jobs_lock:
+        job["status"] = "running"
+    try:
+        if lang:
+            log(f"[1/{longform.STEPS}] The script in {LANGS[lang].name}")
+            words, titles = pair.pasted(folder, text, lang) if text else pair.translate(folder, lang, log)
+            folder = pair.create(folder, lang, words, titles, voice)
+        with jobs_lock:
+            job.update(source=folder.name, title=_summary(folder)["title"])
+        pair.finish(folder, log)
+        with jobs_lock:
+            job.update(status="done", step=5, video=folder.name)
+    except Exception as e:
+        _fail(job, e)
+
+
+class LongLanguage(BaseModel):
+    lang: str
+    text: str = ""   # that language's script; "" = translate this one's
+    voice: str = ""  # "" = the channel's narrator for that language
+
+
+@app.post("/api/longform/{name}/language")
+def longform_add_language(name: str, req: LongLanguage):
+    """The long video in a second language too: a linked video with the same footage and its own words and voice."""
+    from .longform import pair
+
+    folder = _longform_dir(name)
+    _longform_busy(name)
+    if req.lang not in LANGS:
+        raise HTTPException(400, f"Unknown language {req.lang}")
+    if len(req.text) > 2_000_000:
+        raise HTTPException(400, "That script is too big (over 2 MB). It should be text only.")
+    if pair.twin(folder):
+        raise HTTPException(409, "This video already has its other language.")
+    if req.voice and req.voice not in _voices(req.lang):
+        raise HTTPException(400, f"{req.voice} doesn't speak {LANGS[req.lang].name}.")
+    profile = profiles.PROFILES.get(_read_meta(folder).get("channel_profile_id", ""))
+    voice = req.voice or (profile and (profile.voice_km if req.lang == "km" else profile.voice)) or ""
+    job_id = uuid.uuid4().hex[:10]
+    with jobs_lock:
+        if any(j.get("linking") == name and j["status"] in ("queued", "running") for j in jobs.values()):
+            raise HTTPException(409, "Its other language is already being made.")
+        jobs[job_id] = {"id": job_id, "kind": "long_video", "status": "queued", "step": 0, "log": [],
+                        "title": _summary(folder)["title"], "linking": name}
+    renderer.submit(_run_linked, job_id, folder, req.lang, req.text.strip(), voice)
+    return {"id": job_id}
+
+
+class LongPair(BaseModel):
+    other: str
+
+
+@app.put("/api/longform/{name}/pair")
+def longform_link(name: str, req: LongPair):
+    """Link two long videos of the same script in two languages."""
+    from .longform import pair
+
+    try:
+        pair.link(_longform_dir(name), _longform_dir(req.other))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return _pair_view(_longform_dir(name))
+
+
+@app.delete("/api/longform/{name}/pair")
+def longform_unlink(name: str):
+    from .longform import pair
+
+    folder = _longform_dir(name)
+    _longform_busy(name)
+    pair.unlink(folder)
+    return {"unlinked": name}
 
 
 class EndCardChoice(BaseModel):
@@ -2019,13 +2171,14 @@ def longform_new(file: UploadFile = File(...)):
 @app.post("/api/longform/{name}/finish")
 def longform_finish(name: str):
     """Carry on making a long video that stopped before its storyboard; scenes already voiced come from the cache."""
-    folder = _longform_dir(name)
+    folder = _longform_started(name)  # it has no footage.json yet
     if (folder / "footage.json").exists():
         raise HTTPException(400, "This video is already made.")
     meta = _read_meta(folder)
+    linked = (folder / "linked.json").exists()  # a second language that stopped part way: its own way to finish
     # the original file, not the folder's copy: its name is where the script's own footage is looked up
     script_md = Path(meta.get("script") or LONG_SCRIPTS / f"{name}.md")
-    if not script_md.exists():
+    if not linked and not script_md.exists():
         script_md.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(folder / "script.md", script_md)
     job_id = uuid.uuid4().hex[:10]
@@ -2035,7 +2188,10 @@ def longform_finish(name: str):
             raise HTTPException(409, "It's already being made.")
         jobs[job_id] = {"id": job_id, "kind": "long_video", "status": "queued", "step": 0, "log": [],
                         "title": meta.get("title", name), "source": name}
-    renderer.submit(_run_storyboard, job_id, script_md, None, None, None, folder)
+    if linked:
+        renderer.submit(_run_linked, job_id, folder)
+    else:
+        renderer.submit(_run_storyboard, job_id, script_md, None, None, None, folder)
     return {"id": job_id}
 
 
@@ -2287,6 +2443,7 @@ def longform_approve(name: str):
 
 plan_busy: set[str] = set()
 plan_jobs: dict[str, str] = {}  # "kind/ref" -> its footage job id while one is queued or running
+host_pool = JobPool(max_workers=1)  # a preview of the host doesn't wait behind a render
 footage_pool = JobPool(max_workers=1)  # footage searches don't wait behind a render
 
 

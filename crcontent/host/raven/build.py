@@ -24,7 +24,7 @@ WINGS = {"left": (((420, 440), (412, 497), (396, 530), (389, 600), (383, 690), (
 # the cape that stays on the shoulders ends here (its lines are extended upwards): (outer end, inner end)
 CUTS = (((300, 440), (425, 497)), ((748, 425), (672, 512)))
 RIG = {"neck": (520, 330), "face": (540, 160, 110, 95), "left": WINGS["left"][1], "right": WINGS["right"][1],
-       "reach": (0.2, 0.42)}  # its wings are half raised already, and the left one would leave the picture
+       "reach": (0.2, 0.42), "limits": {"turn": 16, "left": 115, "right": 130}}  # its wings are half raised already, and the left one would leave the picture
 MOUTHS = {"A": -3, "X": 0, "B": 5, "C": 12, "D": 20, "E": 14, "F": 8}  # degrees the lower beak opens
 
 

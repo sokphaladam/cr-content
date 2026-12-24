@@ -70,6 +70,7 @@ export interface ChannelProfile {
   palette: Record<string, string>;
   voice_defaults: string;
   voice: string; // the voice a new project starts with; "" = the language default
+  voice_km: string; // the voice a Khmer project starts with
   voice_rate: string;
   music_mood: string;
   sound_design_defaults: string[];
@@ -235,6 +236,7 @@ export interface Scene {
   // calm: no automatic hits or flash, slower re-framing ("auto" = the Edit Director's, "on"/"off" = yours)
   calm?: "" | "auto" | "on" | "off";
   calm_note?: string;
+  alt?: Partial<Pick<Scene, "narration" | "on_screen_text" | "keywords" | "impacts" | "cuts" | "cuts_key">>; // a two-language draft: the other language's words (lib/bilingual.ts)
   transition?: SceneTransition; // how the cut into this scene looks; "" = a hard cut (ignored on the first scene)
 }
 
@@ -330,6 +332,15 @@ export interface ArtStatus {
   addon?: AddonStatus;
 }
 
+/** Whether the talking host can be drawn on this computer (crcontent/host/runtime.py). */
+export interface HostRuntime {
+  state: "ready" | "no_libraries" | "no_lipsync" | "unsupported" | "bad_art" | "bad_rig" | "failed";
+  message: string; // what's wrong; "" when ready
+  installing: boolean;
+  stage: string;
+  error: string; // why the last install failed
+}
+
 export interface AddonStatus {
   needed: boolean; // this engine lacks the AI libraries and the add-on can be installed here
   ready: boolean;
@@ -356,6 +367,13 @@ export interface BRoll {
   sound?: string; // a sound effect on the cut: whoosh, impact or thunder
   speed?: number; // playback speed of a video clip (0.5 = slow motion, from a Director Plan)
   basis?: number; // >0: timed on the Director Plan's estimate; the render stretches it to the real voice
+  alt?: AltTiming & { basis?: number }; // a two-language draft: the other language's timing (lib/bilingual.ts)
+}
+
+/** An item's [start, duration] in the other language's video; `ref`: where it was in this one when that was noted. */
+export interface AltTiming {
+  at?: [number, number];
+  ref?: [number, number];
 }
 
 /** Extra text on the frame for a while (seconds from the scene's start); x, y = its middle as fractions. */
@@ -368,6 +386,7 @@ export interface TextOverlay {
   size: "s" | "m" | "l";
   color: string;
   box: boolean;
+  alt?: AltTiming & { text?: string }; // the other language's
 }
 
 /** How a narrated video's captions and headlines look (crcontent/styles.py CaptionStyle). */
@@ -469,6 +488,16 @@ export const keyword = (text: string) => text.replace(/^[\p{P}\p{S}\s]+|[\p{P}\p
 
 /** Where the talking host's square picture goes: its middle and width as fractions of the frame. */
 export interface HostPlace { x: number; y: number; size: number }
+/** How the host moves (crcontent/script.py HostPerformance): a preset, and what was changed in it (0-2, 1 = normal). */
+export interface HostPerformance {
+  preset: "calm" | "natural" | "expressive";
+  head_motion?: number | null;
+  gaze_motion?: number | null;
+  gesture_intensity?: number | null;
+  gesture_frequency?: number | null;
+  idle_motion?: number | null;
+  blink_rate?: number | null;
+}
 /** The talking character over a Short (crcontent/script.py Host). */
 export interface Host {
   character: "jackdaw" | "raven";
@@ -476,7 +505,9 @@ export interface Host {
   show: "all" | "ends"; // the whole video, or only the opening scene and the end card
   end: "sign" | "stay" | "hide"; // on a full-frame end card: lands at end_place, stays, or leaves
   end_place: HostPlace;
-  energy: number; // 0-2: how much it moves
+  energy: number; // 0-2: how much it moves, when `performance` is not set
+  performance?: HostPerformance | null;
+  lip_sync?: { transition_ms: number }; // one mouth shape turning into the next
   front?: boolean; // over the captions and headlines (the default), or behind them
 }
 /** Where each character starts: in the corner under the captions, and on its channel's end card. */
@@ -484,6 +515,9 @@ export const HOST_PLACES: Record<Host["character"], Pick<Host, "place" | "end_pl
   jackdaw: { place: { x: 0.255, y: 1.01, size: 0.926 }, end_place: { x: 0.5, y: 0.327, size: 0.78 } }, // on the wildlife sign
   raven: { place: { x: 0.255, y: 1.06, size: 0.926 }, end_place: { x: 0.82, y: 0.47, size: 0.36 } }, // beside the case file's question
 };
+/** A few seconds of the Short with its host moving (crcontent/host/preview.py). */
+export interface HostPreviewRequest { script: VideoScript; lang: Lang; voice: string; rate: string; start: number; seconds: number }
+export interface HostPreview { video: string; start: number; seconds: number; notes: string[] }
 export const newHost = (character: Host["character"]): Host => ({ character, ...HOST_PLACES[character], show: "all", end: "sign", energy: 1 });
 
 export interface VideoScript {
@@ -534,6 +568,7 @@ export interface Clip {
   essential?: boolean; // sfx: false = a nice-to-have (a suggestion marked optional)
   note?: string; // why it's there (a suggestion's reason)
   origin?: "" | "director" | "pack" | "edited"; // the Edit Director's or a style pack's (replaced when re-run), or one of theirs you changed
+  alt?: AltTiming & { props?: Record<string, string | number> }; // the other language's timing and words
 }
 export interface TrackState {
   mute: boolean;
@@ -773,7 +808,7 @@ export type Aspect = "16:9" | "9:16";
 
 export interface Job {
   id: string;
-  kind?: "song" | "song_video" | "lyrics_sync" | "excel" | "publish" | "campaign_prepare" | "campaign_clips" | "highlights" | "long_video" | "short" | "lyric_video" | "inspect" | "plan_footage" | "research" | "style_pack" | "voiceover" | "fact_check";
+  kind?: "song" | "song_video" | "lyrics_sync" | "excel" | "publish" | "campaign_prepare" | "campaign_clips" | "highlights" | "long_video" | "short" | "lyric_video" | "inspect" | "plan_footage" | "research" | "style_pack" | "voiceover" | "fact_check" | "host_preview";
   status: "queued" | "running" | "done" | "error";
   step: number;
   progress?: number | null; // how far the current step is, 0..1 (null/absent: no measure for it)
@@ -1154,7 +1189,22 @@ export interface MediaInfo {
   kind: "video" | "photo";
 }
 
+/** A two-language draft's other language: its title, post text, voice and caption look (lib/bilingual.ts). */
+export interface AltDraft {
+  lang: Lang;
+  title: string;
+  caption: string;
+  hashtags: string;
+  topic: string;
+  voice: string;
+  rate: string;
+  captions: CaptionStyle;
+  facts: string[];
+  pinned_comment: string;
+}
+
 export interface DraftData {
+  alt?: AltDraft | null;
   script: VideoScript;
   lang: Lang;
   topic: string;
@@ -1168,6 +1218,7 @@ export interface DraftSummary {
   id: string; // script: draft id; song: its output folder name
   title: string;
   lang: Lang;
+  alt_lang?: Lang | ""; // a two-language draft's other language
   updated: string;
   scenes: number;
   cover: string; // first scene background (project path) or ""
@@ -1865,7 +1916,7 @@ export const api = {
   cancelJob: (id: string) => request<{ id: string; status: Job["status"] }>(`/api/jobs/${id}/cancel`, { method: "POST" }),
   inspection: (t: InspectTarget) => request<{ report: QualityReport | null; job: string | null }>(inspectPath(t)),
   inspect: (t: InspectTarget) => request<{ id: string }>(inspectPath(t), { method: "POST" }),
-  previewShort: (body: { script: VideoScript; lang: Lang; music: string; lengths: number[]; full: boolean; draft?: string; aspect?: "9:16" | "16:9" }) =>
+  previewShort: (body: { script: VideoScript; lang: Lang; music: string; lengths: number[]; full: boolean; draft?: string; aspect?: "9:16" | "16:9"; host_preview?: "" | "current" | "outdated" }) =>
     request<QualityReport>("/api/inspect/preview/short", { method: "POST", json: body }),
   storyReview: (body: { script: VideoScript; lang: Lang }) =>
     request<QualityReport>("/api/inspect/preview/short/story", { method: "POST", json: body, timeout: 0 }),
@@ -2081,6 +2132,11 @@ export const api = {
   setYouTubeThumbnail: (name: string) => request<ThumbnailState>(`/api/videos/${encodeURIComponent(name)}/youtube/thumbnail`, { method: "POST", timeout: 90_000 }),
   artStatus: () => request<ArtStatus>("/api/art/status"),
   artProgressUrl: `${API_BASE}/api/art/progress`, // server-sent events: the status while a model downloads
+  hostRuntime: (character: Host["character"]) => request<HostRuntime>(`/api/host/runtime?character=${character}`),
+  hostPreview: (body: HostPreviewRequest) => request<{ id: string }>("/api/host/preview", { method: "POST", json: body }),
+  hostPreviewJob: (id: string) => request<Job & { result?: HostPreview }>(`/api/jobs/${id}`),
+  installHostRuntime: (character: Host["character"]) =>
+    request<HostRuntime>(`/api/host/runtime/install?character=${character}`, { method: "POST" }),
   installAddon: () => request<AddonStatus>("/api/addon/install", { method: "POST" }),
   artDownload: (style: ArtStyle) => request<{ downloading: boolean }>(`/api/art/download/${style}`, { method: "POST" }),
   /** `score`: how well the picture shows the subject (0-10; null when it wasn't checked), `problem`: what's wrong. */
@@ -2136,6 +2192,7 @@ export const api = {
       voice: string; rate: string; music: string; // what it's made with: Create Video's choice over Settings
       building: boolean; // Create Video is still making it: the scenes waiting for a voiceover / footage
       waiting: { voice: number[]; footage: number[] } | null;
+      pair?: { name: string; lang: Lang } | null; // the same video in its other language
       stopped?: string; // making it stopped part way (the engine closed) and it couldn't be finished: finishLong carries on
     }>(
       `/api/longform/${encodeURIComponent(name)}/draft`,
@@ -2154,6 +2211,12 @@ export const api = {
     runJob<{ pad: number; scenes: (SceneVoice | null)[] }>(`/api/longform/${encodeURIComponent(name)}/scenes/${n}/revoice`, { narration }),
   /** Carry on making a long video that stopped part way (the job's id). */
   finishLong: (name: string) => request<{ id: string }>(`/api/longform/${encodeURIComponent(name)}/finish`, { method: "POST" }),
+  /** Make the long video in a second language too, linked to it (the job's id): from that language's script, or translated. */
+  addLongLanguage: (name: string, lang: Lang, text: string, voice: string) =>
+    request<{ id: string }>(`/api/longform/${encodeURIComponent(name)}/language`, { method: "POST", json: { lang, text, voice } }),
+  linkLong: (name: string, other: string) =>
+    request<{ name: string; lang: Lang }>(`/api/longform/${encodeURIComponent(name)}/pair`, { method: "PUT", json: { other } }),
+  unlinkLong: (name: string) => request<{ unlinked: string }>(`/api/longform/${encodeURIComponent(name)}/pair`, { method: "DELETE" }),
   /** Approve the long video as it is and render it (the job's id). */
   renderLong: (name: string) => request<{ id: string }>(`/api/longform/${encodeURIComponent(name)}/approve`, { method: "POST" }),
   /** Each channel with a long-video package and its end card layout. */

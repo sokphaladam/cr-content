@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -35,6 +36,7 @@ SHORT_RULES |= {"hook_sec": 4.0,       # the first shot held this long before an
                 "still_run": 3}         # this many still pictures in a row reads as a slideshow
 HEADLINE_H, CAPTION_HALF = 0.11, 0.05  # the headline card's height (2 lines), half a caption's: shares of the height
 DEFAULT_CAPTION_Y, DEFAULT_HEADLINE_Y = 0.62, 0.13  # styles.CaptionStyle's
+KHMER = re.compile(r"[\u1780-\u17FF]")
 STOP = set("a an the and or but of to in on at is are was were be it its this that these those for with as by from "
            "than then so very can could will would has have had do does did not no they them their there here".split())
 LYRIC_RULES = {"max_chars": 42, "min_line_sec": 0.7, "gap_sec": 12, "min_font_px": 48, "font_px": 66,
@@ -398,6 +400,12 @@ def timeline_checks(checks: list, script: VideoScript, total: float) -> None:
     for n, w in enumerate(timeline.check(script.clips)):
         _check(checks, f"timeline.clip.{n}", "technical", "warning", w, "It won't be in the render.", "medium",
                "Pick one in the inspector, or delete the clip.")
+    if not KHMER.search("".join(s.narration for s in script.scenes)):  # a two-language draft's graphic left in the other one
+        for c in script.clips:
+            if c.track == "graphics" and (said := [v for v in c.props.values() if isinstance(v, str) and KHMER.search(v)]):
+                _check(checks, f"timeline.language.{c.id}", "captions", "warning", "A graphic has Khmer words in this video",
+                       "; ".join(said), "medium", "Click it on the timeline and write its words in this video's language.",
+                       c.start, c.start + c.duration)
     late = [c.id for c in script.clips if total and c.start >= total]
     if late:
         _check(checks, "timeline.late", "technical", "warning", f"{len(late)} clip(s) start after the video ends",
@@ -407,6 +415,54 @@ def timeline_checks(checks: list, script: VideoScript, total: float) -> None:
         _check(checks, "timeline.remotion", "technical", "warning", "Graphics can't be drawn on this computer",
                f"Remotion (Node and its packages in {motion.PROJECT}) isn't available, so the timeline's graphics "
                "would be left out of the render.", "high", "Run `npm install` at the project root, or remove the graphics.")
+
+
+# where the bird's head is in its square picture: left, top, right, bottom
+HOST_HEAD = (0.33, 0.04, 0.66, 0.40)
+
+
+def host_checks(checks: list, script: VideoScript, aspect: str, preview: str) -> None:
+    """Can the talking host be drawn, and is it in the picture? preview: the editor's animated preview of it is
+    "current", "outdated" or "" (none made)."""
+    from .host import runtime
+
+    host = script.host
+    if host is None:
+        return
+    if aspect == "16:9":
+        _check(checks, "host.ready", "technical", "warning", "The host won't be in this video",
+               "It only shows in vertical videos, and this one renders 16:9.", "medium", "Remove the host, or use vertical footage.")
+        return
+    state, message = runtime.check(host.character)
+    if state == "ready":
+        _check(checks, "host.ready", "technical", "pass", f"The {host.character} can be drawn on this computer")
+    elif state == "no_lipsync":  # the render gets it
+        _check(checks, "host.ready", "technical", "warning", "The host's lip-sync program isn't installed yet", message, "low",
+               "Install it in the Host tab.")
+    else:
+        _check(checks, "host.ready", "technical", "fail", "The host can't be drawn, so the video would render without it",
+               message, "high", "Open the Host tab to fix it, or remove the host.")
+    W, H = frame_size("9:16")
+    out = []
+    for where, place in (("", host.place), *([(" on the end card", host.end_place)] if host.end == "sign" else [])):
+        tall = place.size * W / H
+        x0, y0, x1, y1 = (place.x + (HOST_HEAD[0] - 0.5) * place.size, place.y + (HOST_HEAD[1] - 0.5) * tall,
+                          place.x + (HOST_HEAD[2] - 0.5) * place.size, place.y + (HOST_HEAD[3] - 0.5) * tall)
+        seen = max(0, min(x1, 1) - max(x0, 0)) * max(0, min(y1, 1) - max(y0, 0)) / ((x1 - x0) * (y1 - y0))
+        if seen < 0.7:
+            out.append(f"{seen:.0%} of its head shows{where}")
+    if out:
+        _check(checks, "host.place", "visual", "warning", "The host's head is partly outside the picture",
+               "; ".join(out) + ". Fine if you meant it.", "low", "Drag the bird on the preview, or press Reset position in the Host tab.")
+    else:
+        _check(checks, "host.place", "visual", "pass", "The host's head is in the picture")
+    if preview == "current":
+        _check(checks, "host.preview", "visual", "pass", "The host's preview is up to date", "How natural it looks is yours to judge.")
+    elif preview == "outdated":
+        _check(checks, "host.preview", "visual", "warning", "The host's preview is out of date", "The video changed since it was made.",
+               "low", "Press Preview again in the Host tab.")
+    else:
+        _check(checks, "host.preview", "visual", "not_checked", "How the host moves", "Press Preview animation in the Host tab to see it.")
 
 
 def label_methods(checks: list) -> None:
@@ -583,7 +639,7 @@ def plan_footage_checks(checks: list, plan, scenes: list, starts: list[float] = 
 
 
 def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[float], full: bool, plan=None,
-                  research=None, aspect: str = "9:16") -> dict:
+                  research=None, aspect: str = "9:16", host_preview: str = "") -> dict:
     """lengths: each scene's length in seconds as the editor's timeline has it (0 = not voiced yet).
     plan: the draft's Director Plan (None: the story-beat checks say not checked)."""
     rules, checks = rules_for("short_preview"), []
@@ -754,6 +810,7 @@ def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[floa
 
     retention_checks(checks, scenes, lengths, starts, cs, rules)
     timeline_checks(checks, script, sum(lengths) if not unvoiced else 0)
+    host_checks(checks, script, aspect, host_preview)
     plan_story_checks(checks, plan, scenes, starts, lengths)
     plan_footage_checks(checks, plan, scenes, starts, lengths)
     evidence_checks(checks, script, plan, starts, lengths)
@@ -987,6 +1044,7 @@ class ShortPreviewRequest(BaseModel):
     lengths: list[float] = []
     full: bool = False
     draft: str = ""  # its Director Plan feeds the story-beat checks
+    host_preview: Literal["", "current", "outdated"] = ""  # the editor's animated preview of the talking host
     aspect: str = "9:16"  # "16:9": a long video (no Shorts length limit)
 
 
@@ -1265,7 +1323,7 @@ def preview_short(req: ShortPreviewRequest):
             research = hr.load(drafts.DRAFTS_DIR / req.draft / "research.json")
         except (ValueError, OSError):
             pass  # an unreadable brief: the hook is judged without it
-    return inspect_short(req.script, req.lang, req.music, req.lengths, req.full, plan, research, req.aspect)
+    return inspect_short(req.script, req.lang, req.music, req.lengths, req.full, plan, research, req.aspect, req.host_preview)
 
 
 def _song_report(folder: Path) -> Path:
