@@ -4,10 +4,11 @@ import { Crosshair, Pause, Play, RotateCcw, SquareDashed } from "lucide-react";
 import { useEyeTrack, useProxyMode, useProxySize, useSafeZone } from "@/lib/appearance";
 import { LiveGraphic, liveProps, useLiveGraphics } from "./LiveGraphic";
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { API_BASE, api, DEFAULT_CAPTIONS, TRANSITIONS, fileUrl, keyword, type CaptionStyle, type ChannelProfile, type Clip, type Lang, type Look, type Options, type Scene, type TextOverlay, type TrackName, type TrackState } from "@/lib/api";
+import { API_BASE, api, DEFAULT_CAPTIONS, TRANSITIONS, fileUrl, keyword, type CaptionStyle, type ChannelProfile, type Clip, type Host, type Lang, type Look, type Options, type Scene, type TextOverlay, type TrackName, type TrackState } from "@/lib/api";
 import { audible, trackOf } from "@/lib/clips";
 import type { GraphicStill, LongPackage } from "@/lib/api";
 import { loadCaptionFonts } from "@/lib/captionFonts";
+import { HostItem } from "./HostPanel";
 import { LongPackageOverlay } from "./LongPackageOverlay";
 import { isImagePath } from "@/lib/format";
 import { useMediaSync } from "@/lib/mediaSync";
@@ -347,6 +348,8 @@ export interface FrameEdits {
   selectedClip?: string | null;
   onSelectClip?: (id: string) => void;
   patchClip?: (id: string, patch: Partial<Clip>) => void; // the effect picker under the preview
+  host?: Host | null; // the talking character, drawn as a still (it talks in the render)
+  patchHost?: (patch: Partial<Host>) => void;
   motion?: "" | "measured"; // the project's motion style (a measured edit: every scene calm unless switched off)
   longPackage?: LongPackage | null; // a long video's channel package: its text drawn in place of the Shorts captions
   landscape?: boolean; // a long 16:9 video: its graphics are drawn on the wide frame
@@ -422,6 +425,17 @@ export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimelin
   const broll = brollK >= 0 ? scene.broll![brollK] : undefined;
   const sel = edit?.selected?.uid === scene.uid ? edit.selected : null;
   const cutLook = cutStyle(segments, pos.i, offset, seg.length);
+  // when the host shows, and where (crcontent/host windows())
+  const last = segments[segments.length - 1];
+  const total = last.start + last.length;
+  const card = lane.filter((c) => FULL_CARDS.has(c.template) && c.start > 0 && c.start + c.duration >= total - 1).sort((a, b) => a.start - b.start)[0];
+  const host = long || edit?.landscape ? null : edit?.host;
+  const onCard = !!card && timeline.now >= card.start;
+  const hostAt = host && (onCard ? (host.end === "hide" ? null : host.end === "sign" ? "end_place" : "place")
+    : host.show === "all" || timeline.now < segments[0].length ? "place" : null);
+  const hostItem = host && hostAt && (
+    <HostItem character={host.character} place={host[hostAt]} frame={frame} onMove={edit?.patchHost && ((place) => edit.patchHost!({ [hostAt]: place }))} />
+  );
   const texts = (scene.texts ?? []).map((t, k) => ({ t, k })).filter(({ t }) => t.text.trim() && offset >= t.at && offset < t.at + t.duration);
   const moveText = (k: number) => (x: number, y: number) =>
     edit?.patchScene(scene.uid, (s) => ({ texts: (s.texts ?? []).map((t, j) => (j === k ? { ...t, x, y } : t)) }));
@@ -500,7 +514,8 @@ export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimelin
               </div>
             );
           })}
-      {style.headline_style && style.headline_style !== "box" && (
+      {host?.front === false && hostItem}
+      {!host && style.headline_style && style.headline_style !== "box" && (
         // the clean look's dark fade from a little above the captions to the bottom, under them (captions.build_ass)
         <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0"
           style={{ top: `${(style.y - 0.1) * 100}%`, background: "linear-gradient(rgb(5 8 12 / 0), rgb(5 8 12 / 0.7))" }} />
@@ -591,6 +606,7 @@ export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimelin
           </p>
         </Draggable>
       )}
+      {host?.front !== false && hostItem}
       {long && (
         <LongPackageOverlay pkg={long} segments={segments} seg={seg} offset={offset} now={timeline.now} graphics={lane}
           caption={spoken ? spoken.words.map((w) => (w.caption ?? w.text) + (w.glue ? "" : " ")).join("").trim() : null} />

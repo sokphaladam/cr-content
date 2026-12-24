@@ -55,13 +55,13 @@ export const RIM = "#FBF7EC";
 
 type Base = { accent: string; paper: string; font?: string; title_font?: string; seconds?: number };
 
-const KHMER = /[\u1780-\u17FF\u19E0-\u19FF]/;
+export const KHMER = /[\u1780-\u17FF\u19E0-\u19FF]/;
 /** The project's caption face (the `font` prop), for Khmer text: Impact and the marker face have no Khmer letters. */
-const useFace = (font?: string) => useFont(font, "PaperFace", IMPACT);
+export const useFace = (font?: string) => useFont(font, "PaperFace", IMPACT);
 /** `s` for `text`; Khmer text in `face` without caps or letter spacing (spacing tears its stacked letters apart)
  *  and with room above and below the line for its vowel marks. */
-const kh = (text: string, face: string, s: CSSProperties): CSSProperties =>
-  KHMER.test(text) ? { ...s, fontFamily: face, fontWeight: 700, fontStyle: "normal", letterSpacing: 0, textTransform: "none",
+export const kh = (text: string, face: string, s: CSSProperties, weight = 700): CSSProperties =>
+  KHMER.test(text) ? { ...s, fontFamily: face, fontWeight: weight, fontStyle: "normal", letterSpacing: 0, textTransform: "none",
     lineHeight: Math.max(Number(s.lineHeight ?? 1.2), 1.5) } : s;
 
 export const usePop = () => {

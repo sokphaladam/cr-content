@@ -439,6 +439,12 @@ export interface LongPackage {
   thanks: string;
   title_font: string;
   body_font: string;
+  lang: Lang;
+  of: string; // "CHAPTER 1 OF 6"
+  title_scale: number; // the render's text sizes -> CSS px in these fonts (package.metrics)
+  body_scale: number;
+  label_scale: number;
+  title_line: number; // a title's CSS line height
   title_seconds: number;
   card_seconds: number;
   lower_third_seconds: number;
@@ -449,13 +455,36 @@ export interface LongPackage {
 export type EndCardLayout = LongPackage["end_layout"];
 
 export interface SceneVoice {
-  key: string; // the cached audio, at voiceoverUrl(key)
+  key: string; // the cached audio's name
+  take?: number; // changes when the scene is voiced again under the same key
   duration: number;
   words: VoiceWord[];
 }
 
+/** Which audio a voiceover plays, for voiceoverUrl / voiceoverPeaks: a new take has a new URL, so the old one isn't reused. */
+export const takeOf = (v: SceneVoice) => (v.take ? `${v.key}?take=${v.take}` : v.key);
+
 /** A word as Scene.keywords stores it (same as crcontent/voiceover.py keyword()). */
 export const keyword = (text: string) => text.replace(/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu, "").toLowerCase();
+
+/** Where the talking host's square picture goes: its middle and width as fractions of the frame. */
+export interface HostPlace { x: number; y: number; size: number }
+/** The talking character over a Short (crcontent/script.py Host). */
+export interface Host {
+  character: "jackdaw" | "raven";
+  place: HostPlace;
+  show: "all" | "ends"; // the whole video, or only the opening scene and the end card
+  end: "sign" | "stay" | "hide"; // on a full-frame end card: lands at end_place, stays, or leaves
+  end_place: HostPlace;
+  energy: number; // 0-2: how much it moves
+  front?: boolean; // over the captions and headlines (the default), or behind them
+}
+/** Where each character starts: in the corner under the captions, and on its channel's end card. */
+export const HOST_PLACES: Record<Host["character"], Pick<Host, "place" | "end_place">> = {
+  jackdaw: { place: { x: 0.255, y: 1.01, size: 0.926 }, end_place: { x: 0.5, y: 0.327, size: 0.78 } }, // on the wildlife sign
+  raven: { place: { x: 0.255, y: 1.06, size: 0.926 }, end_place: { x: 0.82, y: 0.47, size: 0.36 } }, // beside the case file's question
+};
+export const newHost = (character: Host["character"]): Host => ({ character, ...HOST_PLACES[character], show: "all", end: "sign", energy: 1 });
 
 export interface VideoScript {
   title: string;
@@ -482,6 +511,7 @@ export interface VideoScript {
   timeline_version?: number;
   clips?: Clip[];
   tracks?: Partial<Record<TrackName, TrackState>>;
+  host?: Host | null; // the talking character; null = none
 }
 
 export type TrackName = "voice" | "music" | "graphics" | "sfx";
@@ -2097,8 +2127,8 @@ export const api = {
   factCheck: (script: VideoScript, onStatus?: OnStatus) =>
     runJob<{ notes: string[]; problems: FactProblem[] }>("/api/facts/check", { script }, onStatus),
   // an Audio8 voice takes ~1 min a scene on the GPU; onStatus counts the scenes voiced
-  voiceover: (scenes: string[], voice: string, rate: string, onStatus?: OnStatus) =>
-    runJob<{ pad: number; scenes: (SceneVoice | null)[] }>("/api/voiceover", { scenes, voice, rate }, onStatus),
+  voiceover: (scenes: string[], voice: string, rate: string, onStatus?: OnStatus, fresh = false) =>
+    runJob<{ pad: number; scenes: (SceneVoice | null)[] }>("/api/voiceover", { scenes, voice, rate, fresh }, onStatus),
   /** A long (16:9) video job as a draft for the editor, with each scene's ready-made voiceover (null = silent). */
   longDraft: (name: string) =>
     request<{
@@ -2106,7 +2136,7 @@ export const api = {
       voice: string; rate: string; music: string; // what it's made with: Create Video's choice over Settings
       building: boolean; // Create Video is still making it: the scenes waiting for a voiceover / footage
       waiting: { voice: number[]; footage: number[] } | null;
-      stopped?: string; // making it stopped part way (the engine closed) and it couldn't be finished: make it again
+      stopped?: string; // making it stopped part way (the engine closed) and it couldn't be finished: finishLong carries on
     }>(
       `/api/longform/${encodeURIComponent(name)}/draft`,
       { timeout: 120_000 },
@@ -2119,13 +2149,18 @@ export const api = {
     post?: { caption: string; hashtags: string[]; sources: string; pinned_comment: string }) => // the rest of the Post tab
     // split: scenes split in the editor, by their old number: the new numbers of their later pieces, in order
     request<{ notes: string[]; split?: Record<string, number[]> }>(`/api/longform/${encodeURIComponent(name)}/draft`, { method: "PUT", json: { scenes, clips, tracks, choice, captions, facts, post } }),
+  /** One scene of a long video voiced again; `narration` must be what's saved. The same answer as voiceover(). */
+  revoiceLong: (name: string, n: number, narration: string) =>
+    runJob<{ pad: number; scenes: (SceneVoice | null)[] }>(`/api/longform/${encodeURIComponent(name)}/scenes/${n}/revoice`, { narration }),
+  /** Carry on making a long video that stopped part way (the job's id). */
+  finishLong: (name: string) => request<{ id: string }>(`/api/longform/${encodeURIComponent(name)}/finish`, { method: "POST" }),
   /** Approve the long video as it is and render it (the job's id). */
   renderLong: (name: string) => request<{ id: string }>(`/api/longform/${encodeURIComponent(name)}/approve`, { method: "POST" }),
   /** Each channel with a long-video package and its end card layout. */
   endCards: () => request<{ id: string; name: string; layout: EndCardLayout }[]>("/api/longform-end-cards"),
   saveEndCard: (channel: string, layout: EndCardLayout) =>
     request<{ id: string; name: string; layout: EndCardLayout }[]>("/api/longform-end-cards", { method: "PUT", json: { channel, layout } }),
-  voiceoverUrl: (key: string) => `${API_BASE}/api/voiceover/${key}.mp3`,
+  voiceoverUrl: (take: string) => `${API_BASE}/api/voiceover/${take.replace(/(?=\?)|$/, ".mp3")}`,
   timelineCatalog: () => request<TimelineCatalog>("/api/timeline/catalog"),
   /** Preview frames of graphics (Remotion stills, cached by the engine); one answer per item, in order. */
   /** captions: the project's caption style (its fonts and channel look, which the graphics draw with). */
@@ -2157,7 +2192,7 @@ export const api = {
     request<{ source: "ai" | "rules"; note: string; events: SoundSuggestion[] }>("/api/sounds/suggest", { method: "POST", json: body, timeout: 0 }),
   sfxPeaks: (name: string) => request<{ rate: number; peaks: number[] }>(`/api/sfx/${encodeURIComponent(name)}/peaks`),
   /** The voiceover's loudness: `rate` values per second, 0-1. */
-  voiceoverPeaks: (key: string) => request<{ rate: number; peaks: number[] }>(`/api/voiceover/${key}/peaks`),
+  voiceoverPeaks: (take: string) => request<{ rate: number; peaks: number[] }>(`/api/voiceover/${take.replace(/(?=\?)|$/, "/peaks")}`),
   /** A strip of `frames` frames across a clip (project path of one image) and the clip's length (0 for a photo). */
   /** Where eye track follows the subject in a clip: [t, crop x %, crop y %, subject x, subject y on screen (0-1)]. */
   eyeTrack: (path: string, start: number, length: number, speed: number, w: number, h: number) =>

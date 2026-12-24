@@ -79,7 +79,7 @@ def build(script: Script, voices: list[Voice], cfg: dict) -> Timeline:
     if script.chapters:
         marks = [(c.planned, c.title, _scene_for(script, c.planned)) for c in script.chapters]
     else:
-        marks = [(0.0, "Intro", 0)] + [(s.planned, s.name.title(), i) for i, s in enumerate(script.scenes) if s.rank]
+        marks = [(0.0, "សេចក្ដីផ្ដើម" if script.lang == "km" else "Intro", 0)] + [(s.planned, s.name.title(), i) for i, s in enumerate(script.scenes) if s.rank]
         notes.append("the script has no Chapters line; chapters start at each title card")
     chapters = []
     for planned, title, i in marks:

@@ -72,11 +72,12 @@ def _phrases(words: list[Word]) -> list[Word]:
     return out
 
 
-def scene_voice(text: str, voice: str, rate: str) -> tuple[Path, list[Word]]:
-    """The cached voiceover of `text` (synthesized on first use) and its word timings."""
+def scene_voice(text: str, voice: str, rate: str, fresh: bool = False) -> tuple[Path, list[Word]]:
+    """The cached voiceover of `text` (synthesized on first use) and its word timings. fresh: a new take in place of
+    the cached one, which is kept if making it fails."""
     key = voice_key(text, voice, rate)
     mp3, words_file = VOICE_CACHE / f"{key}.mp3", VOICE_CACHE / f"{key}.json"
-    if mp3.exists() and words_file.exists():
+    if not fresh and mp3.exists() and words_file.exists():
         words = [Word(**w) for w in json.loads(words_file.read_text(encoding="utf-8"))]
         # a Gemini take kept before tts checked them that says more than its line (read twice, its notes read
         # aloud) is made again
@@ -118,15 +119,16 @@ def scene_voice(text: str, voice: str, rate: str) -> tuple[Path, list[Word]]:
         tmp.unlink(missing_ok=True)
         raise
     tmp.replace(mp3)
+    mp3.with_suffix(".peaks.json").unlink(missing_ok=True)  # the old take's waveform
     words_file.write_text(json.dumps([w.__dict__ for w in words]), encoding="utf-8")
     return mp3, words
 
 
-def transcript(text: str, voice: str, rate: str) -> dict:
-    """What the editor shows for one scene: the audio's key and length, and each word with its time and where it
+def transcript(text: str, voice: str, rate: str, fresh: bool = False) -> dict:
+    """What the editor shows for one scene: the audio's key, take (changes when it's voiced again) and length, and each word with its time and where it
     sits in `text` (character offsets, so deleting a word can edit the narration)."""
-    mp3, words = scene_voice(text, voice, rate)
-    return {"key": voice_key(text, voice, rate), "duration": round(duration(mp3), 3), "words": word_spans(text, words)}
+    mp3, words = scene_voice(text, voice, rate, fresh)
+    return {"key": voice_key(text, voice, rate), "take": mp3.stat().st_mtime_ns // 1_000_000, "duration": round(duration(mp3), 3), "words": word_spans(text, words)}
 
 
 def word_spans(text: str, words: list[Word]) -> list[dict]:

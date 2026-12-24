@@ -157,3 +157,9 @@ def test_digits_and_us_spellings_still_pass(monkeypatch, tmp_path):
     assert tts.says_the_line(tmp_path / "o.mp3", "Show the symbol for three, and the crow must call exactly three times.")
     _heard(monkeypatch, "Each crow linked four colored symbols and four sounds to the numbers 1 to 4.")
     assert tts.says_the_line(tmp_path / "o.mp3", "Each crow linked four coloured symbols, and four sounds, to the numbers one to four.")
+
+
+def test_a_year_in_words_heard_as_digits_passes(monkeypatch, tmp_path):
+    line = "Nineteen hundred and twenty-eight metres. That is how deep scientists have tracked this shark."
+    _heard(monkeypatch, "1,928 meters. That is how deep scientists have tracked this shark.")
+    assert tts.says_the_line(tmp_path / "o.mp3", line)

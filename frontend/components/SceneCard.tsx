@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Clapperboard, Film, ImageIcon, Palette, Pause, Play, Search, Sparkles, Trash2, Type, Upload, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Clapperboard, Film, ImageIcon, Palette, Pause, Play, RefreshCw, Search, Sparkles, Trash2, Type, Upload, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, fileUrl, type ArtStatus, type ArtStyle, type ArtSubject, type BRoll, type Lang, type Scene, type StockResult, type TextOverlay } from "@/lib/api";
 import { isImagePath } from "@/lib/format";
@@ -292,6 +292,8 @@ export function SceneCard({
   onMove,
   onRemove,
   onListen,
+  onRevoice,
+  revoicing = false,
   artStyle = "",
   artStatus = null,
   artSubject,
@@ -309,6 +311,8 @@ export function SceneCard({
   onMove: (dir: -1 | 1) => void;
   onRemove: () => void;
   onListen: () => void;
+  onRevoice?: () => void; // a new take of the voiceover (left out for voices that always read a line the same way)
+  revoicing?: boolean;
   artStyle?: ArtStyle | ""; // the draft draws its scenes in this look ("" = stock footage)
   artSubject?: ArtSubject; // the video's real subject, checked in every picture that shows it
   usedMedia?: string[]; // what the other scenes show
@@ -507,6 +511,19 @@ export function SceneCard({
           <Button size="sm" variant="ghost" onClick={onListen} aria-label={`Listen to scene ${index + 1}`} icon={<ListenIcon className={listenState === "loading" ? "size-3.5" : "size-3.5 fill-current"} />}>
             {listenState === "playing" ? "Stop" : "Listen"}
           </Button>
+          {onRevoice && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={onRevoice}
+              disabled={revoicing || !scene.narration.trim()}
+              title="Record this scene again with the same voice, if it sounds wrong"
+              aria-label={`Re-voice scene ${index + 1}`}
+              icon={revoicing ? <Spinner className="size-3.5" /> : <RefreshCw className="size-3.5" />}
+            >
+              {revoicing ? "Voicing…" : "Re-voice"}
+            </Button>
+          )}
           <Button size="sm" variant="ghost" onClick={() => openPicker("media")} icon={<Search className="size-3.5" />} aria-expanded={pickFor === "media"}>
             Find footage
           </Button>

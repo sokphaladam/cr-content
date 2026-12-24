@@ -52,7 +52,7 @@ def cues(script: Script, tl: Timeline, voices: dict[int, list[Word]]) -> list[tu
                 start = ws
             line.append(w.text)
             end = we
-            if w.text[-1:] in ".?!" and len(" ".join(line)) >= 12:
+            if w.text[-1:] in ".?!។៕" and len(" ".join(line)) >= 12:
                 out.append((start, end, " ".join(line)))
                 line = []
         if line:
@@ -116,6 +116,7 @@ def text_ass(script: Script, tl: Timeline, cfg: dict, cue_list: list | None, car
     W, H = int(rc["width"]), int(rc["height"])
     (body, body_file), (title, title_file) = _fonts(script.lang)
     k = H / 1080  # sizes are designed at 1080p
+    track = 0 if script.lang == "km" else 2  # letter spacing tears stacked Khmer letters apart
     lower_px, cap_px, rank_px, name_px = round(50 * k), round(44 * k), round(92 * k), round(124 * k)
     events = []
     ev = lambda layer, s, e, style, text: events.append(f"Dialogue: {layer},{_ts(s)},{_ts(e)},{style},,0,0,0,,{text}")
@@ -155,8 +156,8 @@ def text_ass(script: Script, tl: Timeline, cfg: dict, cue_list: list | None, car
         f"Style: Lower,{body},{lower_px},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1",
         f"Style: Box,{body},10,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1",
         f"Style: Card,{body},10,&H00000000,&H00000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1",
-        f"Style: Rank,{title},{rank_px},{ACCENT},&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,2,0,1,0,3,2,0,0,0,1",
-        f"Style: Name,{title},{name_px},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,2,0,1,0,4,8,0,0,0,1",
+        f"Style: Rank,{title},{rank_px},{ACCENT},&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,{track},0,1,0,3,2,0,0,0,1",
+        f"Style: Name,{title},{name_px},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,{track},0,1,0,4,8,0,0,0,1",
         f"Style: Caption,{body},{cap_px},&H00FFFFFF,&H00FFFFFF,&H00000000,&H90000000,0,0,0,0,100,100,0,0,1,"
         f"{3 * k:.1f},1,2,{round(160 * k)},{round(160 * k)},{round(48 * k)},1",
     ]
@@ -397,7 +398,7 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     last = len(tl.slots) - 1
     from . import package as packages
 
-    pkg = packages.package(job) if script.lang != "km" else None  # Khmer keeps its own fonts
+    pkg = packages.package(job, script.lang)
     look = str(rc.get("look") or "")
     if pkg and pkg.get("look") and look == "natural":  # "natural" is the settings default: the channel's grade wins
         look = pkg["look"]

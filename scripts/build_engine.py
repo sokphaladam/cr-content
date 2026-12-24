@@ -53,6 +53,8 @@ def main() -> int:
         "--add-data", f"{ROOT / 'web'}{os.pathsep}web",
         "--add-data", f"{build / 'sfx'}{os.pathsep}sfx",
         "--add-data", f"{ROOT / '.env.example'}{os.pathsep}.",  # app.py copies it to the data folder on first run
+        *[arg for host in ("jackdaw", "raven")
+          for arg in ("--add-data", f"{ROOT / 'crcontent' / 'host' / host}{os.pathsep}crcontent/host/{host}")],
         "--collect-submodules", "crcontent",
         "--collect-submodules", "uvicorn",
         "--collect-data", "edge_tts",

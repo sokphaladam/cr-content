@@ -133,6 +133,25 @@ class TrackState(BaseModel):
     duck: float = Field(default=1, ge=0, le=1)  # music: how far it dips under the voice (0 = not at all)
 
 
+class HostPlace(BaseModel):
+    """Where the host's square picture goes: its middle as fractions of the frame, its width as a fraction of the
+    frame's (part of it may hang over the edge: a corner shows just the head and shoulders)."""
+    x: float = Field(default=0.255, ge=-0.5, le=1.5)
+    y: float = Field(default=1.01, ge=-0.5, le=1.5)
+    size: float = Field(default=0.926, ge=0.15, le=2.5)
+
+
+class Host(BaseModel):
+    """The talking character over the video (host/__init__.py)."""
+    character: Literal["jackdaw", "raven"] = "jackdaw"  # a folder in crcontent/host
+    place: HostPlace = HostPlace()
+    show: Literal["all", "ends"] = "all"            # the whole video, or only the opening scene and the end card
+    end: Literal["sign", "stay", "hide"] = "sign"   # on a full-frame end card: lands at end_place, stays, or leaves
+    end_place: HostPlace = HostPlace(x=0.5, y=0.327, size=0.78)
+    energy: float = Field(default=1, ge=0, le=2)    # how much it moves
+    front: bool = True                              # over the captions and headlines, or behind them
+
+
 class VideoScript(BaseModel):
     title: str
     scenes: list[Scene]
@@ -166,6 +185,7 @@ class VideoScript(BaseModel):
     timeline_version: int = TIMELINE_VERSION
     clips: list[Clip] = []
     tracks: dict[str, TrackState] = {}
+    host: Host | None = None  # None = no host
 
     @field_validator("clips")
     @classmethod
@@ -462,4 +482,5 @@ def translate_script(script: VideoScript, target: str, client: llm.Client | None
                 for s, t in zip(script.scenes, data["scenes"])],
         caption=data["caption"],
         hashtags=[h.lstrip("#").replace(" ", "") for h in data["hashtags"]],
+        host=script.host,
     )

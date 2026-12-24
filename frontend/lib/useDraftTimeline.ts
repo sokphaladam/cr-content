@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { DraftScene } from "@/components/SceneCard";
-import { api, type SceneVoice } from "./api";
+import { api, takeOf, type SceneVoice } from "./api";
 import { TimelinePlayer } from "./timelinePlayer";
 
 /** A scene's voiceover and what it was made from (it's stale once the narration, voice or speed changes). */
@@ -60,6 +60,7 @@ export function useDraftTimeline(
   }
   const [loading, setLoading] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState(""); // "Voiced 2 of 6 scenes…" while loading
+  const [revoicing, setRevoicing] = useState<string | null>(null); // the scene (uid) getting a new take
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [auto, setAuto] = useState<{ key: string; media: Record<string, string | null> }>({ key: "", media: {} });
@@ -191,7 +192,7 @@ export function useDraftTimeline(
 
   useEffect(() => {
     player.update(
-      segments.map((s) => ({ length: s.length, key: s.voice?.key ?? null, duration: s.voice?.duration ?? 0, cuts: s.cuts })),
+      segments.map((s) => ({ length: s.length, key: s.voice ? takeOf(s.voice) : null, duration: s.voice?.duration ?? 0, cuts: s.cuts })),
       pad,
     );
   }, [player, segments, pad]);
@@ -231,6 +232,21 @@ export function useDraftTimeline(
     },
     stop: () => player.stop(),
     pad,
+    revoicing,
+    /** A new take of a scene's voiceover in place of the one it has (kept if this fails, which throws).
+     *  make: how a long video's scene is voiced (into its own job). */
+    async revoice(uid: string, narration: string, make?: () => ReturnType<typeof api.voiceover>) {
+      player.stop();
+      setRevoicing(uid);
+      try {
+        const res = await (make ? make() : api.voiceover([narration], voice, rate, undefined, true));
+        const made = res.scenes[0];
+        setPad(res.pad);
+        if (made) setVoices((all) => ({ ...all, [uid]: { ...made, narration, sig } }));
+      } finally {
+        setRevoicing(null);
+      }
+    },
     /** Voiceovers made already, by scene uid (a split scene's halves keep their pieces of its take: no new voice). */
     adoptVoices: useCallback(
       (given: Record<string, Omit<Voiced, "sig">>) =>

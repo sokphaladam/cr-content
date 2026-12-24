@@ -459,7 +459,7 @@ def make_card(entry: dict, scene: Scene, out: Path, cfg: dict, lang: str, under:
 
     card = plan_card(entry, scene)
     # out is <job>/storyboard: the job's channel colours the cards it draws
-    path = cards.draw(card, out / f"card-{scene.n:02d}.png", _size(cfg), lang, under, pictures, theme=theme(out.parent))
+    path = cards.draw(card, out / f"card-{scene.n:02d}.png", _size(cfg), lang, under, pictures, theme=theme(out.parent, lang))
     return {"source": "card", "kind": "photo", "file": str(path), "page": "", "author": "", "licence": "",
             "licence_url": "", "style": card["style"]}
 

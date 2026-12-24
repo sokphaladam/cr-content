@@ -536,3 +536,32 @@ def test_a_long_video_stops_rather_than_finishing_without_its_graphics(tmp_path,
     with pytest.raises(RuntimeError, match="render stopped"):
         motion.overlay(tmp_path, "picture.mkv", todo(), log=lambda *_: None, strict=True)
     assert motion.overlay(tmp_path, "picture.mkv", todo(), log=lambda *_: None) is None  # a Short: left out, as before
+
+
+def test_a_new_take_replaces_one_scenes_voice_and_retimes_the_video(tmp_path, monkeypatch):
+    """Re-voice in a long video: asked for fresh, only that scene, refused for an unsaved edit or your own recording."""
+    from crcontent.longform import voice as voice_mod
+    from crcontent.tts import Word
+
+    job, _ = _job(tmp_path, monkeypatch)
+    said = editor.draft(job)["script"]["scenes"][0]["narration"]
+    before = json.loads((job / "voice.json").read_text(encoding="utf-8"))
+
+    def fake_make(script, media, out, cfg, log=print, on_voice=None, fresh=False):
+        assert fresh and [s.n for s in script.scenes] == [1]
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "scene-01.mp3").write_bytes(b"new take")
+        return [voice_mod.Voice(1, "scene-01.mp3", 7.5, [Word("A", 0.1, 0.2)], "engine", said)]
+    monkeypatch.setattr(voice_mod, "make_voices", fake_make)
+
+    with pytest.raises(ValueError, match="isn't saved"):
+        editor.new_take(job, 1, "Something the job doesn't say.")
+    got = editor.keep_take(job, editor.new_take(job, 1, said))
+    assert got["scenes"][0]["duration"] == 7.5 and (job / "voice" / "scene-01.mp3").read_bytes() == b"new take"
+    after = json.loads((job / "voice.json").read_text(encoding="utf-8"))
+    assert after[0]["seconds"] == 7.5 and after[1:] == before[1:]
+    slots = json.loads((job / "timeline.json").read_text(encoding="utf-8"))["slots"]
+    assert slots[1]["start"] == slots[0]["length"] == pytest.approx(7.5 + got["pad"])
+    monkeypatch.setattr(voice_mod, "recording", lambda media, n: media / "scene-01.wav")
+    with pytest.raises(ValueError, match="own recording"):
+        editor.new_take(job, 1, said)

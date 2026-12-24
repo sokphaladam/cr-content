@@ -159,10 +159,11 @@ def caption_styles(profile: LangProfile, style: "CaptionStyle", size: tuple[int,
 
 
 def build_ass(scenes: list[tuple], profile: LangProfile, style: "CaptionStyle | None" = None,
-              extra: list[str] | None = None) -> str:
+              extra: list[str] | None = None, bottom_fade: bool = True) -> str:
     """scenes: (scene_start, scene_end, words with times relative to scene_start, on_screen_text[, keywords]).
     Drawn in `style` (styles.CaptionStyle): the spoken word in its highlight colour, keywords (voiceover.keyword()
-    form) in its keyword colour, the rest in its text colour. `extra`: more Dialogue lines (text overlays)."""
+    form) in its keyword colour, the rest in its text colour. `extra`: more Dialogue lines (text overlays).
+    `bottom_fade`: False leaves out the clean look's dark fade behind the captions (it would darken a host there)."""
     from .styles import CaptionStyle, ass_color, ass_weight, is_light
     from .voiceover import keyword
 
@@ -253,7 +254,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     ("\\N" if j in breaks else " " if j and not group[j - 1].glue else "") + part
                     for j, part in enumerate(parts))
                 lines.append(f"Dialogue: 0,{_ts(start)},{_ts(end)},Caption,,0,0,0,,{text}")
-    if scenes and style.headline_style != "box":
+    if bottom_fade and scenes and style.headline_style != "box":
         # the clean look's dark fade from a little above the captions to the bottom (0 -> 70%), under the captions
         top, strips, t1, fade = cap_y - round(_FRAME.get()[1] * 0.1), 10, _ts(scenes[-1][1]), []
         for k in range(strips):

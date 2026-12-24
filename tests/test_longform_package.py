@@ -1,5 +1,6 @@
 """Channel packages for long videos: the burned-in text in each channel's look (package.py)."""
 import json
+import re
 
 import pytest
 
@@ -126,3 +127,48 @@ def test_the_end_card_endpoint_refuses_unknown_values():
         web.longform_end_card_save(web.EndCardChoice(channel="wildlife_facts", layout="three"))
     with pytest.raises(HTTPException):
         web.longform_end_card_save(web.EndCardChoice(channel="cooking", layout="two"))
+
+
+# ---------- Khmer ----------
+
+@pytest.mark.parametrize("channel", ["wildlife_facts", "hidden_history_files"])
+def test_a_khmer_video_gets_the_channel_look_without_letter_spacing(channel):
+    """Letter spacing tears stacked Khmer letters into dotted circles; Latin faces have no Khmer at all."""
+    script, tl = _video()
+    script.lang, script.title = "km", "ហេតុអ្វីត្រីឆ្លាមធំជាងគេ មុជទៅទីងងឹតក្រោមសមុទ្រ?"
+    pkg = packages.look(channel, "km")
+    ass = packages.package_ass(script, tl, CFG, [(1.0, 2.0, "អ្នកវិទ្យាសាស្ត្រ")], set(), pkg, "two")
+    assert not [t for t in re.findall(r"\\fsp([\d.]+)", ass) if float(t)]
+    assert not any(f"Style: {s},{f}," in ass for s in ("Title", "Bold", "Caption") for f in ("Anton", "Cinzel", "Inter"))
+    assert _events(ass, packages.KHMER[channel]["chapter"]) and _events(ass, packages.KHMER[channel]["end_title"])
+    assert "CHAPTER" not in ass and "FILE 0" not in ass
+
+
+def test_a_khmer_title_wraps_inside_the_frame_and_keeps_its_words():
+    from crcontent.longform.video import _width
+
+    title = "ហេតុអ្វីត្រីឆ្លាមធំជាងគេមុជទៅទីងងឹតក្រោមសមុទ្រដ៏ជ្រៅបំផុត"  # no space to break at
+    file = packages.look("wildlife_facts", "km")["title_font"][1]
+    lines, px = packages._lines(title, file, 124, 1000, lang="km")
+    assert "".join(lines) == title and len(lines) <= 3 and all(_width(ln, file, px) <= 1000 for ln in lines)
+
+
+def test_the_general_look_has_no_letter_spacing_in_khmer():
+    from crcontent.longform.video import text_ass
+
+    script, tl = _video()
+    script.lang = "km"
+    cfg = {"render": {**CFG["render"], "title_card_seconds": 2.5}}
+    name = next(ln for ln in text_ass(script, tl, cfg, None).splitlines() if ln.startswith("Style: Name,"))
+    assert name.split(",")[13] == "0"
+
+
+def test_khmer_cards_are_drawn_shaped(tmp_path):
+    from PIL import Image
+
+    from crcontent.longform import cards
+
+    for style in cards.STYLES:
+        out = cards.draw({"style": style, "title": "ពន្លឺចាប់ផ្ដើមខ្សោយ", "items": ["ជ្រៅ", "ត្រជាក់", "ងងឹត"]},
+                         tmp_path / f"{style}.png", (960, 540), "km")
+        assert Image.open(out).size == (960, 540)

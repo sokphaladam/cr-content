@@ -34,13 +34,14 @@ import {
   SlidersHorizontal,
   Sparkles,
   Blend,
+  Bird,
   Trash2,
   Undo2,
   Wand2,
   BookOpenCheck,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { api, DEFAULT_CAPTIONS, fileUrl, pinnedComment, type ArtStyle, type CaptionStyle, type ChannelProfile, type Clip, type DraftData, type Lang, type Look, type Options, type TrackName, type TrackState, type VideoScript } from "@/lib/api";
+import { api, DEFAULT_CAPTIONS, fileUrl, pinnedComment, type ArtStyle, type CaptionStyle, type ChannelProfile, type Clip, type DraftData, type Host, type Lang, type Look, type Options, type TrackName, type TrackState, type VideoScript } from "@/lib/api";
 import { usePaneWidth } from "@/lib/appearance";
 import { isImagePath } from "@/lib/format";
 import type { DraftTimeline } from "@/lib/useDraftTimeline";
@@ -53,6 +54,7 @@ import { applyFix } from "@/lib/qualityFix";
 import { MusicFinder } from "./MusicFinder";
 import { CaptionPanel, type FrameEdits, type ItemRef } from "./LivePreview";
 import { EffectsPanel, TransitionsPanel } from "./EffectPicker";
+import { HostPanel } from "./HostPanel";
 import { SceneCard, type DraftScene } from "./SceneCard";
 import { Timeline } from "./Timeline";
 import { DirectorPlanPanel, goToShot } from "./DirectorPlanPanel";
@@ -97,6 +99,7 @@ export interface Draft {
   art_avoid: string; // what the image model must not draw instead
   clips: Clip[]; // the timeline's graphics and sound effects (seconds from the video's start)
   tracks: Partial<Record<TrackName, TrackState>>; // the timeline lanes' mute / solo / volume / lock / hide
+  host: Host | null; // the talking character over the video; null = none
 }
 
 export type SaveState = "idle" | "saving" | "saved" | "error";
@@ -142,6 +145,7 @@ export function toDraft(
     art_avoid: script.art_avoid ?? "",
     clips: script.clips ?? [],
     tracks: script.tracks ?? {},
+    host: script.host ?? null,
   };
 }
 
@@ -152,7 +156,7 @@ function planFields(
 ): Pick<
   VideoScript,
   | "mood" | "key_visual" | "key_scene" | "captions" | "look" | "channel" | "style_pack" | "motion" | "facts" | "sources" | "pinned_comment" | "art_style" | "art_bible" | "art_subject" | "art_avoid"
-  | "clips" | "tracks"
+  | "clips" | "tracks" | "host"
 > {
   return {
     mood: d.mood,
@@ -172,6 +176,7 @@ function planFields(
     art_avoid: d.art_avoid,
     clips: d.clips,
     tracks: d.tracks,
+    host: d.host,
   };
 }
 
@@ -365,6 +370,7 @@ export function Storyboard({
   onNewDraft,
   onDeleteDraft,
   onRender,
+  revoiceLong,
   timeline,
   history,
   onMusicAdded,
@@ -387,6 +393,7 @@ export function Storyboard({
   onNewDraft: (draft: Draft, notice: string) => void;
   onDeleteDraft: () => void;
   onRender: (script: VideoScript, settings: { voice: string; rate: string; music: string }) => Promise<string | null>;
+  revoiceLong?: (sourceN: number, narration: string) => ReturnType<typeof api.voiceover>; // a long video's scene voiced again in its job (none while it's still being made)
   timeline: DraftTimeline;
   history: { canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void };
   onMusicAdded: () => void; // a track was added to the music library: reload the list
@@ -693,6 +700,18 @@ export function Storyboard({
       for (const over of list) clips = [...clips, makeClip(clips, "sfx", over.start ?? timeline.now, over)];
       return { ...d, clips };
     });
+
+  const revoice = async ({ uid, narration, source_n }: DraftScene) => {
+    preview.stop();
+    try {
+      await timeline.revoice(uid, narration, revoiceLong && source_n !== undefined ? () => revoiceLong(source_n, narration) : undefined);
+      // the transcript's cuts were timed on the old take
+      setDraft((d) => ({ ...d, scenes: d.scenes.map((s) => (s.uid === uid && s.cuts?.length ? { ...s, cuts: [], cuts_key: "" } : s)) }));
+      toast("New voiceover ready. Press Listen to hear it.", "success");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
 
   const audioPanel = (
     <div className="grid gap-4 p-3">
@@ -1021,6 +1040,7 @@ export function Storyboard({
     ),
     visuals: visualsPanel,
     audio: audioPanel,
+    host: <HostPanel host={draft.host} suggested={channel === "hidden_history_files" ? "raven" : "jackdaw"} onChange={(host) => setDraft((d) => ({ ...d, host }))} />,
     // finishing: the post text, then (once rendered) the video's cover and publishing
     post: exportPanel ? exportPanel(postPanel) : postPanel,
     scene: clip ? (
@@ -1052,6 +1072,8 @@ export function Storyboard({
           onMove={(dir) => moveScene(activeIndex, dir)}
           onRemove={() => removeScene(activeIndex)}
           onListen={() => preview.toggle(activeScene.uid, activeScene.narration, voice, rate)}
+          onRevoice={(long && (!revoiceLong || activeScene.source_n === undefined)) || voice.endsWith("Neural") ? undefined : () => void revoice(activeScene)}
+          revoicing={timeline.revoicing !== null}
           artStyle={draft.art_style}
           artStatus={art.status}
           artSubject={{ subject: draft.art_subject, avoid: draft.art_avoid }}
@@ -1127,7 +1149,8 @@ export function Storyboard({
   };
 
   // Research is part of the history workflow only (spec 5.1: no one else is pushed into research-first)
-  const leftTabs = channel === "hidden_history_files" ? LEFT_TABS : LEFT_TABS.filter((t) => t.value !== "research");
+  let leftTabs = channel === "hidden_history_files" ? LEFT_TABS : LEFT_TABS.filter((t) => t.value !== "research");
+  if (long) leftTabs = leftTabs.filter((t) => t.value !== "host"); // Shorts only
   const narrowTabs = [INSPECTOR_TAB, ...leftTabs];
 
   return (
@@ -1267,7 +1290,7 @@ export function Storyboard({
   );
 }
 
-type LeftTab = "scenes" | "script" | "media" | "captions" | "effects" | "transitions" | "visuals" | "audio" | "director" | "research" | "check" | "post";
+type LeftTab = "scenes" | "script" | "media" | "captions" | "effects" | "transitions" | "visuals" | "audio" | "host" | "director" | "research" | "check" | "post";
 
 // in workflow order, in groups: build the story, then style it, the AI helpers, then finish and publish
 const LEFT_TABS: { value: LeftTab; label: string; icon: ReactNode; group: number }[] = [
@@ -1279,6 +1302,7 @@ const LEFT_TABS: { value: LeftTab; label: string; icon: ReactNode; group: number
   { value: "transitions", label: "Transitions", icon: <Blend className="size-[18px]" />, group: 1 },
   { value: "visuals", label: "Style", icon: <Palette className="size-[18px]" />, group: 1 },
   { value: "audio", label: "Audio", icon: <AudioLines className="size-[18px]" />, group: 1 },
+  { value: "host", label: "Host", icon: <Bird className="size-[18px]" />, group: 1 },
   { value: "director", label: "Director", icon: <Clapperboard className="size-[18px]" />, group: 2 },
   { value: "research", label: "Research", icon: <BookOpenCheck className="size-[18px]" />, group: 2 },
   { value: "check", label: "Check", icon: <ClipboardCheck className="size-[18px]" />, group: 3 },

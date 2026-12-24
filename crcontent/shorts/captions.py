@@ -1,6 +1,6 @@
 """A Short's text layer (ASS, 1080x1920), all of it inside the safe zone: nothing in the bottom 20% (the title,
 caption and music line the apps draw) or the right 15% (like / comment / share), nor the top 8% (the app's header);
-covers.SAFE holds those edges.
+highlights.settings.SAFE holds those edges.
 
 - the hook: beat 1's On-screen Text on a white card (captions._hook_events) from the very first frame
 - labels: every other beat's On-screen Text, at the top, white on a dark card
@@ -11,7 +11,7 @@ HarfBuzz (finalize uses shaping=complex). Emoji in the sheet's text are drawn by
 """
 from ..captions import _balance, _case, _esc, _hook_events, _rounded, _text_width, _ts, _words, khmer_groups, BREAK
 from ..config import HEIGHT, LANGS, WIDTH
-from ..highlights.covers import SAFE
+from ..highlights.settings import SAFE  # not from covers: that needs NumPy, which the installed app may lack
 from ..longform.parse import Script
 from ..longform.timing import Timeline
 from ..longform.video import _fonts

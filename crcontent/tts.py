@@ -212,15 +212,17 @@ def khmer_paused(text: str, audio: Path) -> list[Word]:
 
 def says_the_line(out_path: Path, text: str) -> bool:
     """Whether an English take says its line: Whisper's transcript has at least 80% of the line's words, in order,
-    and no more than 35% extra (gemini-3.8 has cut a line short with its delivery notes, and made one up). Lenient
-    enough for "3" heard for "three" and US spellings. True when Whisper can't run (nothing to check with)."""
+    and no more than 35% extra (gemini-3.8 has cut a line short with its delivery notes, and made one up). Both are
+    normalized first: "nineteen hundred and twenty-eight metres" is heard as "1928 meters". True when Whisper can't run (nothing to check with)."""
     import difflib
-    import re
 
-    words = lambda t: re.sub(r"[^a-z0-9' ]+", " ", t.lower()).split()  # noqa: E731
     try:
+        from whisper.normalizers import EnglishTextNormalizer
+
         from .align import _load_model
 
+        normal = EnglishTextNormalizer()
+        words = lambda t: normal(t).split()  # noqa: E731
         heard = words(" ".join(s.text for s in _load_model().transcribe(str(out_path), language="en", verbose=None).segments))
     except Exception as e:  # Whisper missing or broken: the length check still runs
         print(f"  ! couldn't check the take against its line ({type(e).__name__})")

@@ -29,7 +29,8 @@ PACKS = {
                       "end": "HistEndCard",
                       "of": {"LowerThird": "HistTag", "SplitCompare": "HistCompare"}},
 }
-UNSOLVED = re.compile(r"no one knows|nobody knows|unknown|unsolved|never (?:been )?(?:found|solved|explained)|mystery (?:remains|endures)", re.I)
+UNSOLVED = re.compile(r"no one knows|nobody knows|unknown|unsolved|never (?:been )?(?:found|solved|explained)|mystery (?:remains|endures)"
+                      r"|គ្មាននរណាដឹង|គ្មានអ្នកណាដឹង|មិនទាន់(?:មាន)?(?:ចម្លើយ|ដឹង|ដោះស្រាយ)", re.I)
 HIGH = 70                 # tension from which the cut into the next scene tears
 RIP_SEC = 0.8
 POSTER_SEC = 4.5
@@ -144,6 +145,7 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
     name, _, latin = subject.partition("(")
     name, latin = name.strip(), latin.split(")")[0].strip()
     hist = pack == "history_paper"
+    km = bool(KHMER.search(script.title + "".join(s.narration for s in script.scenes)))
     place_name = (plan.continuity.locations[0] if plan and plan.continuity.locations else "").split(",")[0].strip()
     period = next((sh.period for sh in plan.shots if sh.period), "") if plan else ""
     drawing = ""
@@ -205,7 +207,7 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
             row["skipped"] = "a long video opens with its own intro"
         elif i == 0 and hist:
             d = g("HistHook", {"header": ed._fit(" · ".join(x for x in (period, place_name) if x), 40),
-                               "headline": ed._fit(text or script.title, 70), "tagline": "", "stamp": "Case open", "drawing": drawing},
+                               "headline": ed._fit(text or script.title, 70), "tagline": "", "stamp": "បើក សំណុំរឿង" if km else "Case open", "drawing": drawing},
                   "The hook: the case-file page, torn open onto the footage after ~2 s.", at=0.0, most=4.0)
         elif i == 0:
             # the beat's question ("ហេតុអ្វីគ្មានសំណាញ់?") reads as the hook; else the on-screen title's main part
@@ -233,10 +235,10 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
         elif role == "stakes" and text and len(text) <= 28:  # cut shorter it'd read "Its neighbours learn the"
             d = g(look["banner"], {"text": ed._fit(text, 28)}, "What's at stake, in a few words.")
         elif role == "escalation" and b["tension"] < HIGH:
-            d = g("PaperMarker", {"label": ed._fit(text or "watch this!", 28)}, "Points at the detail as the tension rises.")
+            d = g("PaperMarker", {"label": ed._fit(text or ("មើលនេះ!" if km else "watch this!"), 28)}, "Points at the detail as the tension rises.")
         elif role == "mini_payoff":
             clue_n = 1 + sum(x["clip"]["template"] == look["clue"] for x in decisions)
-            d = g(look["clue"], {"label": "Evidence" if hist else f"Clue {clue_n}", "text": ed._fit(text or _first_sentence(sc.narration, 60), 60)}, "Answers part of the question, small.")
+            d = g(look["clue"], {"label": ("ភស្តុតាង" if km else "Evidence") if hist else f"តម្រុយទី {clue_n}" if km else f"Clue {clue_n}", "text": ed._fit(text or _first_sentence(sc.narration, 60), 60)}, "Answers part of the question, small.")
         elif role == "final_payoff" and not (last and end_card and L < POSTER_SEC + 2.5):
             answer = {"answer": ed._fit(text.partition("|")[0].strip() or _first_sentence(sc.narration, 80), 80)}
             if not hist:
@@ -261,7 +263,8 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
                 row["gets"] = (row["gets"] + " + rip" if row["gets"] else "Rip across the cut")
         if last and end_card:
             sec = min(POSTER_SEC, L)
-            end = ({"headline": "Discover the Files History Forgot", "tagline": "follow for more", "handle": "", "drawing": drawing}
+            end = ({**({"headline": "ស្វែងយល់រឿងដែលប្រវត្តិសាស្ត្របំភ្លេច", "tagline": "តាមដានដើម្បីមើលបន្ថែម"} if km else
+                       {"headline": "Discover the Files History Forgot", "tagline": "follow for more"}), "handle": "", "drawing": drawing}
                    if hist else {**({"badge": "ជួយការពារ", "headline": "សត្វព្រៃ", "footer": "តាមដានដើម្បីមើលបន្ថែម"}
                                     if KHMER.search(script.title + sc.narration) else
                                     {"badge": "Protect our", "headline": "Wildlife", "footer": "Follow for more"}),

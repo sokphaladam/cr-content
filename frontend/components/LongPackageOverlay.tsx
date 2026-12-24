@@ -17,7 +17,7 @@ const roman = (n: number) =>
 
 function Label({ pkg, children, track = 0.26, size = 24, color, style }: { pkg: LongPackage; children: ReactNode; track?: number; size?: number; color?: string; style?: CSSProperties }) {
   return (
-    <span style={{ fontFamily: `"${pkg.body_font}"`, fontWeight: 700, fontSize: u(size), letterSpacing: `${track}em`, color: color ?? pkg.accent, whiteSpace: "nowrap", ...style }}>
+    <span style={{ fontFamily: `"${pkg.body_font}"`, fontWeight: 700, fontSize: u(size * pkg.label_scale), letterSpacing: pkg.lang === "km" ? 0 : `${track}em`, color: color ?? pkg.accent, whiteSpace: "nowrap", ...style }}>
       {children}
     </span>
   );
@@ -61,6 +61,9 @@ export function LongPackageOverlay({ pkg, segments, seg, offset, now, caption, g
   const chapter = segments.slice(0, seg.index + 1).reverse().find((s) => s.scene.chapter)?.scene.chapter ?? "";
   const kase = pkg.style === "case";
   const titleFont = `"${pkg.title_font}"`;
+  const tu = (px: number) => u(px * pkg.title_scale); // the render sizes a font by its height, CSS by its em
+  const km = pkg.lang === "km";
+  const heavy = km ? 400 : 700; // no fake bold on the Khmer title face
   const box: CSSProperties = { position: "absolute", inset: 0, pointerEvents: "none" };
   const scrim = <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: "48%", background: `linear-gradient(to top, ${pkg.ground}C8, ${pkg.ground}00)` }} />;
 
@@ -71,7 +74,7 @@ export function LongPackageOverlay({ pkg, segments, seg, offset, now, caption, g
         <Frame pkg={pkg} />
         <div style={{ ...box, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: u(36), padding: `0 ${u(240)}`, textAlign: "center" }}>
           <RuledLabel pkg={pkg}>{pkg.label}</RuledLabel>
-          <span style={{ fontFamily: titleFont, fontWeight: 700, fontSize: u(100), lineHeight: 1.12, color: pkg.headline }}>{pkg.video_title}</span>
+          <span style={{ fontFamily: titleFont, fontWeight: heavy, fontSize: tu(100), lineHeight: pkg.title_line, color: pkg.headline }}>{pkg.video_title}</span>
         </div>
       </div>
     ) : (
@@ -84,7 +87,7 @@ export function LongPackageOverlay({ pkg, segments, seg, offset, now, caption, g
         <Label pkg={pkg} size={22} track={0.28} color={pkg.text} style={{ position: "absolute", top: u(84), left: u(112) }}>{pkg.name.toUpperCase()}</Label>
         <div style={{ position: "absolute", left: u(112), bottom: u(112), width: "66%", display: "flex", flexDirection: "column", gap: u(24) }}>
           <Label pkg={pkg}>{pkg.label}</Label>
-          <span style={{ fontFamily: titleFont, fontSize: u(124), lineHeight: 1.02, textTransform: "uppercase", color: pkg.headline }}>{pkg.video_title}</span>
+          <span style={{ fontFamily: titleFont, fontSize: tu(124), lineHeight: pkg.title_line, textTransform: "uppercase", color: pkg.headline }}>{pkg.video_title}</span>
           <Rule pkg={pkg} />
         </div>
       </div>
@@ -95,22 +98,22 @@ export function LongPackageOverlay({ pkg, segments, seg, offset, now, caption, g
     layer = kase ? (
       <div style={{ ...box, background: "rgb(0 0 0 / 0.7)" }}>
         <Frame pkg={pkg} />
-        <span style={{ position: "absolute", right: u(140), top: "50%", transform: "translateY(-50%)", fontFamily: titleFont, fontSize: u(520), lineHeight: 1, color: `${pkg.accent}38` }}>{roman(n)}</span>
+        <span style={{ position: "absolute", right: u(140), top: "50%", transform: "translateY(-50%)", fontFamily: titleFont, fontSize: tu(520), lineHeight: 1, color: `${pkg.accent}38` }}>{roman(n)}</span>
         <div style={{ position: "absolute", left: u(144), top: 0, bottom: 0, width: u(1120), display: "flex", flexDirection: "column", justifyContent: "center", gap: u(32) }}>
           <div style={{ display: "flex", alignItems: "center", gap: u(28) }}>
             <Label pkg={pkg} track={0.36}>{pkg.chapter} {String(n).padStart(2, "0")}</Label>
             <Rule pkg={pkg} w={112} h={2} />
           </div>
-          <span style={{ fontFamily: titleFont, fontWeight: 700, fontSize: u(104), lineHeight: 1.1, color: pkg.headline }}>{titleCase(rank[2])}</span>
+          <span style={{ fontFamily: titleFont, fontWeight: heavy, fontSize: tu(104), lineHeight: pkg.title_line, color: pkg.headline }}>{titleCase(rank[2])}</span>
         </div>
       </div>
     ) : (
       <div style={{ ...box, background: `${pkg.ground}8C` }}>
         <div style={{ position: "absolute", left: u(112), top: 0, bottom: 0, display: "flex", alignItems: "center", gap: u(56) }}>
-          <span style={{ fontFamily: titleFont, fontSize: u(440), lineHeight: 1, color: "transparent", WebkitTextStroke: `${u(4)} ${pkg.accent}` }}>{String(n).padStart(2, "0")}</span>
+          <span style={{ fontFamily: titleFont, fontSize: tu(440), lineHeight: 1, color: "transparent", WebkitTextStroke: `${u(4)} ${pkg.accent}` }}>{String(n).padStart(2, "0")}</span>
           <div style={{ display: "flex", flexDirection: "column", gap: u(24), maxWidth: u(880) }}>
-            <Label pkg={pkg}>{pkg.chapter} {index} OF {ranks.length}</Label>
-            <span style={{ fontFamily: titleFont, fontSize: u(128), lineHeight: 0.98, textTransform: "uppercase", color: pkg.headline }}>{rank[2]}</span>
+            <Label pkg={pkg}>{pkg.chapter} {index} {pkg.of} {ranks.length}</Label>
+            <span style={{ fontFamily: titleFont, fontSize: tu(128), lineHeight: pkg.title_line, textTransform: "uppercase", color: pkg.headline }}>{rank[2]}</span>
             <Rule pkg={pkg} />
           </div>
         </div>
@@ -130,19 +133,19 @@ export function LongPackageOverlay({ pkg, segments, seg, offset, now, caption, g
             <Frame pkg={pkg} />
             <div style={{ position: "absolute", left: 0, right: 0, top: thanks ? "30%" : u(96), display: "flex", flexDirection: "column", alignItems: "center", gap: u(28) }}>
               <RuledLabel pkg={pkg}>{pkg.end_label}</RuledLabel>
-              <span style={{ fontFamily: titleFont, fontWeight: 700, fontSize: u(thanks ? 96 : 80), color: pkg.headline }}>{thanks ? pkg.thanks : pkg.end_title}</span>
+              <span style={{ fontFamily: titleFont, fontWeight: heavy, fontSize: tu(thanks ? 96 : 80), color: pkg.headline }}>{thanks ? pkg.thanks : pkg.end_title}</span>
             </div>
           </>
         ) : thanks ? (
           <div style={{ position: "absolute", left: 0, right: 0, top: "28%", display: "flex", flexDirection: "column", alignItems: "center", gap: u(24) }}>
             <Label pkg={pkg}>{pkg.name.toUpperCase()}</Label>
-            <span style={{ fontFamily: titleFont, fontSize: u(116), color: pkg.headline }}>{pkg.thanks}</span>
+            <span style={{ fontFamily: titleFont, fontSize: tu(116), color: pkg.headline }}>{pkg.thanks}</span>
             <Rule pkg={pkg} />
           </div>
         ) : (
           <div style={{ position: "absolute", left: u(112), top: u(112), display: "flex", flexDirection: "column", gap: u(20) }}>
             <Label pkg={pkg}>{pkg.end_label}</Label>
-            <span style={{ fontFamily: titleFont, fontSize: u(92), lineHeight: 1, color: pkg.headline }}>{pkg.end_title}</span>
+            <span style={{ fontFamily: titleFont, fontSize: tu(92), lineHeight: pkg.title_line, color: pkg.headline }}>{pkg.end_title}</span>
             <Rule pkg={pkg} />
           </div>
         )}
@@ -156,7 +159,7 @@ export function LongPackageOverlay({ pkg, segments, seg, offset, now, caption, g
     layer = (
       <div style={box}>
         {chapter && (
-          <span style={{ position: "absolute", top: u(64), [kase ? "right" : "left"]: u(80), fontFamily: `"${pkg.body_font}"`, fontWeight: 700, fontSize: u(22), letterSpacing: "0.24em", whiteSpace: "nowrap" }}>
+          <span style={{ position: "absolute", top: u(64), [kase ? "right" : "left"]: u(80), fontFamily: `"${pkg.body_font}"`, fontWeight: 700, fontSize: u(22 * pkg.label_scale), letterSpacing: km ? 0 : "0.24em", whiteSpace: "nowrap" }}>
             <span style={{ color: pkg.accent }}>{chapter.toUpperCase()}</span>
             <span style={{ color: pkg.text, opacity: 0.8 }}>{"   —   "}{pkg.name.toUpperCase()}</span>
           </span>
@@ -167,8 +170,8 @@ export function LongPackageOverlay({ pkg, segments, seg, offset, now, caption, g
             <div style={{ position: "absolute", left: u(112), bottom: u(pkg.captions ? 264 : 200), display: "flex", flexDirection: "column", gap: u(20) }}>
               {kase && <Rule pkg={pkg} w={80} h={2} />}
               <span style={kase
-                ? { fontFamily: titleFont, fontWeight: 700, fontSize: u(52), color: pkg.headline }
-                : { fontFamily: `"${pkg.body_font}"`, fontWeight: 700, fontSize: u(56), color: pkg.text }}>{text}</span>
+                ? { fontFamily: titleFont, fontWeight: heavy, fontSize: tu(52), color: pkg.headline }
+                : { fontFamily: `"${pkg.body_font}"`, fontWeight: 700, fontSize: u(56 * pkg.body_scale), color: pkg.text }}>{text}</span>
               {!kase && <Rule pkg={pkg} w={96} h={4} />}
             </div>
           </>
@@ -181,7 +184,7 @@ export function LongPackageOverlay({ pkg, segments, seg, offset, now, caption, g
     <>
       {layer}
       {caption && pkg.captions && (
-        <p style={{ position: "absolute", left: u(160), right: u(160), bottom: u(48), margin: 0, textAlign: "center", fontFamily: `"${pkg.body_font}"`, fontSize: u(44), color: pkg.headline,
+        <p style={{ position: "absolute", left: u(160), right: u(160), bottom: u(48), margin: 0, textAlign: "center", fontFamily: `"${pkg.body_font}"`, fontSize: u(44 * pkg.body_scale), color: pkg.headline,
           textShadow: "0 0.15cqw 0.4cqw rgb(0 0 0 / 0.8), 0 0 0.1cqw rgb(0 0 0 / 0.9)", pointerEvents: "none" }}>
           {caption}
         </p>

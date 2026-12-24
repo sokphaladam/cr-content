@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import shutil
+import threading
 from pathlib import Path
 
 from ..config import CACHE_DIR, ROOT
@@ -20,6 +21,7 @@ from .parse import Script
 from .timing import SILENT_SEC, Timeline
 
 EDITS = "edits.json"  # the editor's sound clips and lanes: {"clips": [...], "tracks": {...}}
+SAVING = threading.RLock()  # one writer of a job's voice.json and timeline.json at a time (a save, a new take)
 MEDIA_CACHE = CACHE_DIR / "longform-media"  # footage kept outside the data folder, linked in so the preview can load it
 
 
@@ -77,6 +79,12 @@ def _broll(chosen: dict, length: float) -> list[dict]:
     return out
 
 
+def _voice_view(audio: Path, text: str, v: dict) -> dict:
+    """A scene's voice.json entry as the editor plays it."""
+    return {"key": _voice(audio), "duration": round(float(v["seconds"]), 3),
+            "words": voiceover.word_spans(text, [Word(**w) for w in v.get("words", [])])}
+
+
 def draft(job: Path) -> dict:
     """The job as {script, lang, title, voices, pad, aspect}: script is a VideoScript the editor opens as a draft,
     voices[k] scene k's voiceover ({key, duration, words}, None when it has nothing to say)."""
@@ -119,10 +127,7 @@ def draft(job: Path) -> dict:
             **({"transition": _cut_in(ordered[k - 1])} if k else {}),  # the chapter label the preview shows
             "broll": _broll(chosen, length),
         })
-        out_voices.append({
-            "key": _voice(audio), "duration": round(float(v["seconds"]), 3),
-            "words": voiceover.word_spans(scene.voiceover, [Word(**w) for w in v.get("words", [])]),
-        } if spoken else None)
+        out_voices.append(_voice_view(audio, scene.voiceover, v) if spoken else None)
     edits = timeline_edits(job)
     raw = _edits_raw(job)
     post = raw.get("post") or {}  # the Post tab, as last saved
@@ -191,13 +196,14 @@ def _package_view(job: Path, cfg: dict, script: Script) -> dict | None:
     """The channel package as the editor's live preview draws it (package.py), or None for the general look."""
     from . import package as packages
 
-    pkg = packages.package(job) if script.lang != "km" else None
+    pkg = packages.package(job, script.lang)
     if pkg is None:
         return None
     keep = ("id", "style", "name", "accent", "text", "headline", "ground", "label", "chapter", "end_label", "end_title",
-            "thanks", "title_seconds", "card_seconds")
+            "thanks", "title_seconds", "card_seconds", "of", "lang")
     rc = cfg["render"]
-    return {**{k: pkg[k] for k in keep}, "title_font": pkg["title_font"][0], "body_font": pkg["body_font"][0],
+    sizes = packages.metrics(pkg)
+    return {**{k: pkg[k] for k in keep}, **{k: sizes[k] for k in ("title_scale", "body_scale", "label_scale", "title_line")}, "title_font": pkg["title_font"][0], "body_font": pkg["body_font"][0],
             "end_layout": packages.end_layout(cfg, pkg["id"]), "end_seconds": packages.END_SECONDS,
             "lower_third_seconds": float(rc["lower_third_seconds"]), "captions": bool(rc["captions"]),
             "video_title": script.title}
@@ -298,6 +304,47 @@ def revoice(job: Path, log=print) -> int:
     tl = timing.build(script, voices, cfg)
     (job / "timeline.json").write_text(json.dumps(tl.to_json(), ensure_ascii=False, indent=2), encoding="utf-8")
     return len(todo)
+
+
+def new_take(job: Path, n: int, narration: str, log=print):
+    """Scene `n` voiced again (the editor's Re-voice) with the job's own voice engine: the Voice, its audio in
+    voice/take/ until keep_take. ValueError when the job's scene doesn't say `narration` (an edit not saved yet)."""
+    from . import media_folder, settings
+    from .voice import make_voices, recording
+
+    job = Path(job)
+    cfg = settings.for_job(job)
+    script = Script.load(job / "scenes.json")
+    scene = next((s for s in script.scenes if s.n == n), None)
+    if scene is None or not narration.strip() or scene.voiceover.strip() != narration.strip():
+        raise ValueError("This scene's last edit isn't saved yet. Try Re-voice again in a moment.")
+    media = media_folder(script.slug, cfg)
+    if own := recording(media, n):
+        raise ValueError(f"This scene uses your own recording ({own.name}). Replace that file to change it.")
+    return make_voices(Script(script.title, script.slug, script.lang, [scene]), media, job / "voice" / "take", cfg,
+                       log=log, fresh=True)[0]
+
+
+def keep_take(job: Path, made) -> dict:
+    """Put a new_take in the video: its audio and words in place of the scene's old ones, and the video re-timed. It
+    needs approving again. Returns {pad, scenes: [the voice as the editor plays it]}, like /api/voiceover."""
+    from . import settings, storyboard, timing
+    from .voice import Voice
+
+    job = Path(job)
+    cfg = settings.for_job(job)
+    with SAVING:  # read now, not before the voicing: the editor may have saved meanwhile
+        script = Script.load(job / "scenes.json")
+        voices = json.loads((job / "voice.json").read_text(encoding="utf-8"))
+        audio = job / "voice" / made.audio
+        (job / "voice" / "take" / made.audio).replace(audio)
+        new = made.to_json()
+        voices = [new if v["scene"] == made.scene else v for v in voices]
+        (job / "voice.json").write_text(json.dumps(voices, ensure_ascii=False), encoding="utf-8")
+        tl = timing.build(script, [Voice.from_json(v) for v in voices], cfg)
+        (job / "timeline.json").write_text(json.dumps(tl.to_json(), ensure_ascii=False, indent=2), encoding="utf-8")
+        (job / storyboard.APPROVAL).unlink(missing_ok=True)
+    return {"pad": float(cfg["timing"]["pad_seconds"]), "scenes": [_voice_view(audio, made.text, new)]}
 
 
 def choose(job: Path, voice: str, rate: str, music: str) -> bool:

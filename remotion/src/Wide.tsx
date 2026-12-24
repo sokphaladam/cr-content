@@ -18,13 +18,15 @@ const SHADOW = "0 2px 14px rgba(0,0,0,0.55)";
 
 export type WideHouse = House & { ground?: string; headline?: string; accent?: string; font?: string };
 
-type Theme = { kase: boolean; title: string; body: string; accent: string; text: string; head: string; ground: string };
+// km: a Khmer video: no letter spacing (it tears stacked letters apart), no italics, lines at least 1.5 tall
+type Theme = { kase: boolean; km: boolean; title: string; body: string; accent: string; text: string; head: string; ground: string };
 
 /** The package's fonts and colours (graphics_house), else the general look in the graphic's accent. */
 function useTheme(font: string | undefined, house: WideHouse, accent: string): Theme {
   const { family, clean } = useHouse(font ?? "", house);
   return {
     kase: !!clean?.square,
+    km: !!clean?.km,
     title: clean?.title ?? family,
     body: clean?.body ?? family,
     accent: house.tag_color || accent || "#FFC857",
@@ -56,7 +58,7 @@ function Label({ t, children, size = 22, color, delay = 0 }: { t: Theme; childre
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 20, ...rise }}>
       {t.kase && <Rule t={t} w={56} delay={delay} />}
-      <span style={{ fontFamily: t.body, fontWeight: 700, fontSize: size, letterSpacing: "0.28em", color: color ?? t.accent, textTransform: "uppercase",
+      <span style={{ fontFamily: t.body, fontWeight: 700, fontSize: t.km ? size * 1.3 : size, lineHeight: t.km ? 1.5 : undefined, letterSpacing: t.km ? 0 : "0.28em", color: color ?? t.accent, textTransform: "uppercase",
         whiteSpace: "nowrap", textShadow: SHADOW }}>{children}</span>
     </div>
   );
@@ -64,8 +66,8 @@ function Label({ t, children, size = 22, color, delay = 0 }: { t: Theme; childre
 
 /** A title in the package's display face: capitals for the Field Guide, as set for the Case File. */
 const titleStyle = (t: Theme, px: number): CSSProperties => ({
-  fontFamily: t.title, fontWeight: t.kase ? 700 : 400, fontSize: px, lineHeight: t.kase ? 1.12 : 1.0, color: t.head,
-  textTransform: t.kase ? "none" : "uppercase", letterSpacing: t.kase ? 0.5 : 1, textShadow: SHADOW,
+  fontFamily: t.title, fontWeight: t.kase && !t.km ? 700 : 400, fontSize: px, lineHeight: t.km ? 1.5 : t.kase ? 1.12 : 1.0, color: t.head,
+  textTransform: t.kase ? "none" : "uppercase", letterSpacing: t.km ? 0 : t.kase ? 0.5 : 1, textShadow: SHADOW,
 });
 
 /** The package's scrim: its ground colour fading out to the right, so text reads on any picture. */
@@ -96,8 +98,8 @@ export const WideLowerThird = ({ title, subtitle, accent, font, ...house }: Lowe
       <Block y={y} gap={14}>
         {t.kase && <Rule t={t} />}
         <span style={{ ...titleStyle(t, t.kase ? 52 : 60), ...head }}>{title}</span>
-        {subtitle && <span style={{ fontFamily: t.body, fontStyle: t.kase ? "normal" : "italic", fontWeight: 500, fontSize: 30, color: t.text,
-          letterSpacing: t.kase ? "0.12em" : 0, textTransform: t.kase ? "uppercase" : "none", textShadow: SHADOW, ...under }}>{subtitle}</span>}
+        {subtitle && <span style={{ fontFamily: t.body, fontStyle: t.kase || t.km ? "normal" : "italic", fontWeight: 500, fontSize: 30, color: t.text,
+          letterSpacing: t.kase && !t.km ? "0.12em" : 0, textTransform: t.kase ? "uppercase" : "none", textShadow: SHADOW, ...under }}>{subtitle}</span>}
         {!t.kase && <Rule t={t} delay={5} />}
       </Block>
     </AbsoluteFill>
@@ -119,7 +121,7 @@ export const WideFact = ({ shown, value, unit, accent, font, ...house }: FactPro
     <AbsoluteFill>
       <Scrim t={t} top={y - 200} height={400} width={1100} />
       <Block y={y} gap={10}>
-        <span style={{ fontFamily: t.title, fontWeight: t.kase ? 700 : 400, fontSize: t.kase ? 190 : 230, lineHeight: 0.95, color: t.kase ? t.head : t.accent,
+        <span style={{ fontFamily: t.title, fontWeight: t.kase && !t.km ? 700 : 400, fontSize: t.kase ? 190 : 230, lineHeight: 0.95, color: t.kase ? t.head : t.accent,
           letterSpacing: t.kase ? 2 : 3, textShadow: SHADOW, fontVariantNumeric: "tabular-nums", ...useRise(0, 40) }}>{figure}</span>
         {unit && <Label t={t} size={34} color={t.kase ? t.accent : t.text} delay={6}>{unit}</Label>}
         <Rule t={t} w={t.kase ? 120 : 144} delay={10} style={{ marginTop: 10 }} />
@@ -188,9 +190,9 @@ function Step({ t, n, text, delay, last }: { t: Theme; n: number; text: string; 
   return (
     <div style={{ ...rise, display: "flex", flexDirection: "column" }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 30, padding: "16px 0" }}>
-        <span style={{ fontFamily: t.title, fontWeight: t.kase ? 700 : 400, fontSize: t.kase ? 44 : 56, color: t.accent, width: 86, flexShrink: 0,
+        <span style={{ fontFamily: t.title, fontWeight: t.kase && !t.km ? 700 : 400, fontSize: t.kase ? 44 : 56, color: t.accent, width: 86, flexShrink: 0,
           textShadow: SHADOW }}>{t.kase ? ROMAN[n] : String(n + 1).padStart(2, "0")}</span>
-        <span style={{ fontFamily: t.body, fontWeight: 600, fontSize: 42, lineHeight: 1.2, color: t.head, textShadow: SHADOW }}>{text}</span>
+        <span style={{ fontFamily: t.body, fontWeight: 600, fontSize: 42, lineHeight: t.km ? 1.5 : 1.2, color: t.head, textShadow: SHADOW }}>{text}</span>
       </div>
       {!last && <span style={{ height: t.kase ? 1 : 2, width: `${line * 100}%`, background: t.kase ? `${t.accent}66` : "rgba(255,255,255,0.22)" }} />}
     </div>
@@ -208,9 +210,9 @@ export const WideSplitCompare = ({ title, left_label, left_value, right_label, r
   const y = 470;
   const side = (label: string, value: string, k: number) => (
     <div style={{ width: 620, display: "flex", flexDirection: "column", alignItems: "center", gap: 10, ...rises[k] }}>
-      {value && <span style={{ fontFamily: t.title, fontWeight: t.kase ? 700 : 400, fontSize: t.kase ? 140 : 168, lineHeight: 1, color: t.kase ? t.head : t.accent,
+      {value && <span style={{ fontFamily: t.title, fontWeight: t.kase && !t.km ? 700 : 400, fontSize: t.kase ? 140 : 168, lineHeight: t.km ? 1.5 : 1, color: t.kase ? t.head : t.accent,
         textShadow: SHADOW }}>{value}</span>}
-      <span style={{ fontFamily: t.body, fontWeight: 700, fontSize: 32, letterSpacing: "0.22em", color: t.text, textTransform: "uppercase", textAlign: "center",
+      <span style={{ fontFamily: t.body, fontWeight: 700, fontSize: 32, lineHeight: t.km ? 1.5 : undefined, letterSpacing: t.km ? 0 : "0.22em", color: t.text, textTransform: "uppercase", textAlign: "center",
         textShadow: SHADOW }}>{label}</span>
     </div>
   );
@@ -259,7 +261,7 @@ export const WideTimeline = ({ title, events, source, accent, font, ...house }: 
         <Event key={k} t={t} x={M + 80 + (items.length > 1 ? k * step : span / 2)} y={y} date={date} what={what} delay={k * every}
           width={Math.min(items.length > 1 ? step - 40 : 600, 520)} />
       ))}
-      {source && <div style={{ position: "absolute", left: M, top: y + 200 }}><Label t={t} size={18} color={t.text} delay={10}>{`Source: ${source}`}</Label></div>}
+      {source && <div style={{ position: "absolute", left: M, top: y + 200 }}><Label t={t} size={18} color={t.text} delay={10}>{`${t.km ? "ប្រភព៖" : "Source:"} ${source}`}</Label></div>}
     </AbsoluteFill>
   );
 };
@@ -275,7 +277,7 @@ function Event({ t, x, y, date, what, delay, width }: { t: Theme; x: number; y: 
         <span style={{ ...titleStyle(t, t.kase ? 50 : 58), color: t.kase ? t.head : t.accent }}>{date}</span>
       </div>
       {what && <div style={{ position: "absolute", left: x - width / 2, width, top: y + 34, textAlign: "center", fontFamily: t.body, fontWeight: 600,
-        fontSize: 30, lineHeight: 1.25, color: t.text, textShadow: SHADOW, ...rise }}>{what}</div>}
+        fontSize: 30, lineHeight: t.km ? 1.5 : 1.25, color: t.text, textShadow: SHADOW, ...rise }}>{what}</div>}
     </>
   );
 }
@@ -291,7 +293,7 @@ export const WideSourceLabel = ({ kind, source, accent, font, ...house }: Source
   const side: CSSProperties = t.kase ? { left: 80 } : { right: 80 };
   return (
     <div style={{ position: "absolute", top: 120, ...side, display: "flex", alignItems: "center", gap: 14, flexDirection: t.kase ? "row" : "row-reverse", ...rise }}>
-      <span style={{ fontFamily: t.body, fontWeight: 700, fontSize: 20, letterSpacing: "0.26em", color: t.ground, background: t.accent, padding: "7px 14px 7px 18px",
+      <span style={{ fontFamily: t.body, fontWeight: 700, fontSize: t.km ? 24 : 20, letterSpacing: t.km ? 0 : "0.26em", color: t.ground, background: t.accent, padding: "7px 14px 7px 18px",
         textTransform: "uppercase", whiteSpace: "nowrap" }}>{kind}</span>
       {source && <span style={{ fontFamily: t.body, fontWeight: 500, fontSize: 22, color: t.text, background: `${t.ground}C0`, padding: "7px 16px", whiteSpace: "nowrap",
         maxWidth: 760, overflow: "hidden", textOverflow: "ellipsis" }}>{source}</span>}
@@ -307,7 +309,8 @@ export const WideDocumentExcerpt = ({ quote, source, date, accent, font, ...hous
   const frame = useCurrentFrame();
   const t = useTheme(font, house, accent);
   const card = useRise(0, 30);
-  const shown = Math.round(interpolate(frame, [8, 8 + quote.length * 0.5], [0, quote.length], clamp)); // typed out, as the Short's
+  // a Khmer quote shows whole: cut anywhere, its letters lose the vowels and subscripts stacked on them
+  const shown = t.km ? quote.length : Math.round(interpolate(frame, [8, 8 + quote.length * 0.5], [0, quote.length], clamp)); // typed out, as the Short's
   const y = 470;
   return (
     <AbsoluteFill>
@@ -315,12 +318,12 @@ export const WideDocumentExcerpt = ({ quote, source, date, accent, font, ...hous
         background: `${t.ground}E6`, padding: "64px 88px 56px", boxShadow: "0 18px 60px rgba(0,0,0,0.5)", display: "flex", flexDirection: "column", gap: 30 }}>
         <span style={{ position: "absolute", inset: 14, border: `1px solid ${t.accent}66`, pointerEvents: "none" }} />
         <span style={{ position: "absolute", left: 48, top: -6, fontFamily: "Georgia, 'Times New Roman', serif", fontSize: 220, lineHeight: 1, color: `${t.accent}55` }}>“</span>
-        <span style={{ position: "relative", fontFamily: "Georgia, 'Times New Roman', serif", fontStyle: "italic", fontSize: 48, lineHeight: 1.35, color: t.head }}>
+        <span style={{ position: "relative", fontFamily: t.km ? t.body : "Georgia, 'Times New Roman', serif", fontStyle: t.km ? "normal" : "italic", fontSize: 48, lineHeight: t.km ? 1.6 : 1.35, color: t.head }}>
           {quote.slice(0, shown)}<span style={{ opacity: 0 }}>{quote.slice(shown)}</span>
         </span>
         <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
           <Rule t={t} w={64} delay={10} />
-          <span style={{ fontFamily: t.body, fontWeight: 700, fontSize: 22, letterSpacing: "0.22em", color: t.accent, textTransform: "uppercase" }}>
+          <span style={{ fontFamily: t.body, fontWeight: 700, fontSize: t.km ? 28 : 22, letterSpacing: t.km ? 0 : "0.22em", color: t.accent, textTransform: "uppercase" }}>
             {source}{date ? `  ·  ${date}` : ""}
           </span>
         </div>

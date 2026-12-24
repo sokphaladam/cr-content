@@ -78,9 +78,9 @@ def punctuated(text: str, words: list[Word]) -> list[Word]:
     return out
 
 
-def _edge(text: str, lang: str, cfg: dict) -> tuple[Path, list[Word]]:
+def _edge(text: str, lang: str, cfg: dict, fresh: bool = False) -> tuple[Path, list[Word]]:
     edge = cfg["voice"]["edge"]
-    return voiceover.scene_voice(text, edge.get(lang) or LANGS[lang].voices[0], edge.get("rate", "+0%"))
+    return voiceover.scene_voice(text, edge.get(lang) or LANGS[lang].voices[0], edge.get("rate", "+0%"), fresh)
 
 
 def _words_from_chars(chars: list[str], starts: list[float], ends: list[float]) -> list[Word]:
@@ -100,14 +100,14 @@ def _words_from_chars(chars: list[str], starts: list[float], ends: list[float]) 
     return words
 
 
-def _elevenlabs(text: str, cfg: dict) -> tuple[Path, list[Word]]:
+def _elevenlabs(text: str, cfg: dict, fresh: bool = False) -> tuple[Path, list[Word]]:
     key = os.getenv("ELEVENLABS_API_KEY", "").strip()
     if not key:
         raise RuntimeError("The voice engine is elevenlabs but ELEVENLABS_API_KEY isn't set (add it in Settings).")
     el = cfg["voice"]["elevenlabs"]
     name = hashlib.sha1(f"{el['voice_id']}|{el['model']}|{text}".encode()).hexdigest()[:20]
     mp3, words_file = ELEVEN_CACHE / f"{name}.mp3", ELEVEN_CACHE / f"{name}.json"
-    if mp3.exists() and words_file.exists():
+    if not fresh and mp3.exists() and words_file.exists():
         return mp3, [Word(**w) for w in json.loads(words_file.read_text(encoding="utf-8"))]
     r = requests.post(ELEVENLABS_TTS.format(voice=el["voice_id"]), params={"output_format": "mp3_44100_128"},
                       headers={"xi-api-key": key}, json={"text": text, "model_id": el["model"], "voice_settings": el.get("voice_settings")}, timeout=120)
@@ -140,9 +140,10 @@ def _recorded(path: Path, text: str, lang: str, seconds: float, log) -> tuple[li
     return _weighted(tokens, min(0.15, seconds * 0.05), max(seconds - 0.15, 0.1)), "estimated"
 
 
-def make_voices(script: Script, media: Path, out: Path, cfg: dict, log=print, on_voice=None) -> list[Voice]:
+def make_voices(script: Script, media: Path, out: Path, cfg: dict, log=print, on_voice=None,
+                fresh: bool = False) -> list[Voice]:
     """One Voice per scene, its audio copied into `out` (the job's voice/ folder). `on_voice(voices so far)` after
-    each scene, so the editor can play the ones that are ready while the rest are made."""
+    each scene, so the editor can play the ones that are ready while the rest are made. fresh: new takes, not the cached ones."""
     engine = cfg["voice"]["engine"]
     if engine not in ("edge", "elevenlabs", "files"):
         raise ValueError(f"Unknown voice engine {engine!r} in longform.json (edge, elevenlabs or files).")
@@ -165,7 +166,7 @@ def make_voices(script: Script, media: Path, out: Path, cfg: dict, log=print, on
             seconds = duration(out / name)
             words, timing = _recorded(out / name, text, script.lang, seconds, log) if text else ([], "")
         else:
-            src, words = _elevenlabs(text, cfg) if engine == "elevenlabs" else _edge(text, script.lang, cfg)
+            src, words = _elevenlabs(text, cfg, fresh) if engine == "elevenlabs" else _edge(text, script.lang, cfg, fresh)
             name = f"scene-{scene.n:02d}.mp3"
             shutil.copy(src, out / name)
             seconds, timing = duration(out / name), "engine"

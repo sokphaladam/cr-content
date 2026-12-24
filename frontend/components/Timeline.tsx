@@ -2,7 +2,7 @@
 
 import { ArrowLeftToLine, ChevronDown, Maximize2, ChevronUp, Copy, Eye, EyeOff, Keyboard, Lock, LockOpen, Plus, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
-import { api, fileUrl, TRANSITIONS, type Clip, type TrackName, type TrackState } from "@/lib/api";
+import { api, fileUrl, takeOf, TRANSITIONS, type Clip, type TrackName, type TrackState } from "@/lib/api";
 import { captionBlocks, duplicateIn, makeClip, moveTo, nudge, pasteAt, replace, rippleDelete, snap, SNAP_PX, snapTargets, splitAt, trackOf, trimEnd, trimStart } from "@/lib/clips";
 import { houseProps, templateDefaults } from "@/lib/templates";
 import { soundLength, useCatalog } from "./ClipInspector";
@@ -163,7 +163,7 @@ export function Timeline({
   }, [open, activate]);
 
   const strips = useCache<Strip>([...new Set(shown.flatMap((s) => [s.footage, ...(s.scene.broll ?? []).map((b) => b.media)]).filter((p): p is string => !!p))], api.filmstrip);
-  const waves = useCache<Peaks>(shown.flatMap((s) => (s.voice ? [s.voice.key] : [])), api.voiceoverPeaks);
+  const waves = useCache<Peaks>(shown.flatMap((s) => (s.voice ? [takeOf(s.voice)] : [])), api.voiceoverPeaks);
   const cat = useCatalog();
   const clips = draft.clips ?? [];
   const tracks = draft.tracks ?? {};
@@ -239,10 +239,10 @@ export function Timeline({
       broll: s.broll?.filter((b) => b.at + b.duration > split).map((b) => ({ ...b, at: Math.max(0, b.at - split), duration: b.duration - Math.max(0, split - b.at) })),
     };
     timeline.adoptVoices({
-      [s.uid]: { key: v.key, duration: cut, narration: head, words: v.words.filter((w) => w.start < cut) },
+      [s.uid]: { key: v.key, take: v.take, duration: cut, narration: head, words: v.words.filter((w) => w.start < cut) },
       ...(tail && {
         [uid2]: {
-          key: v.key, duration: v.duration, narration: tail,
+          key: v.key, take: v.take, duration: v.duration, narration: tail,
           words: v.words.filter((w) => w.start >= cut).map((w) => ({ ...w, at: w.at && [w.at[0] - c, w.at[1] - c] })),
         },
       }),
@@ -825,7 +825,7 @@ export function Timeline({
               {/* voice */}
               <div className="relative mt-1 h-[30px] text-cobalt/70">
                 {shown.map((seg) => {
-                  const peaks = seg.voice ? waves[seg.voice.key] : null;
+                  const peaks = seg.voice ? waves[takeOf(seg.voice)] : null;
                   return (
                     <div
                       key={seg.scene.uid}

@@ -13,11 +13,10 @@ from pathlib import Path
 import numpy as np
 
 from ..config import HEIGHT, WIDTH
-from .settings import blend
+from .settings import SAFE, blend
 from .visual import colourfulness, contrast, eyes_open, faces, frames, sharpness
 
 PARTS = {"sharpness": 0.25, "faces": 0.20, "eyes": 0.10, "contrast": 0.15, "colour": 0.15, "thirds": 0.15}
-SAFE = {"left": 0.055, "right": 0.85, "top": 0.08, "bottom": 0.80}  # fractions of the frame the text stays inside
 KHMER = re.compile("[ក-៿᧠-᧿]")
 
 

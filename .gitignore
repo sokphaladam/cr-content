@@ -43,3 +43,8 @@ src-tauri/ffmpeg-dist/
 src-tauri/remotion-dist/
 build/
 /remotion/node_modules/
+
+# Avatar lip-sync: Rhubarb download, voices and clips
+/avatar-lipsync/tools/
+/avatar-lipsync/in/
+/avatar-lipsync/out/

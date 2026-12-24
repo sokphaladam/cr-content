@@ -91,7 +91,7 @@ function Studio() {
   // building: Create Video is still making it (waiting: scenes without a voiceover / footage yet); wait: their uids
   const [longVideo, setLongVideo] = useState<{
     name: string; title: string; voices: Record<string, Omit<Voiced, "sig">>; pad: number; pkg: LongPackage | null;
-    building: boolean; waiting: { voice: number; footage: number; total: number } | null; wait: string[]; jobId?: string;
+    building: boolean; waiting: { voice: number; footage: number; total: number } | null; wait: string[]; jobId?: string; stopped?: string;
   } | null>(null);
   // a Short of landscape uploads (a screen recording) renders 16:9, so its preview is wide too
   const uploadsWide = useUploadsLandscape(draft?.scenes.map((s) => s.media) ?? []);
@@ -522,9 +522,12 @@ function Studio() {
     );
     const waiting = d.waiting;
     return {
-      name, title: d.title, voices, pad: d.pad, pkg: d.package, building: d.building, jobId,
+      name, title: d.title, voices, pad: d.pad, pkg: d.package, building: d.building, jobId, stopped: d.stopped,
       waiting: waiting ? { voice: waiting.voice.length, footage: waiting.footage.length, total: d.script.scenes.length } : null,
-      wait: (waiting?.voice ?? []).flatMap((n) => uidOf.get(n) ?? []),
+      // stopped part way: its scenes are voiced by finishing the video, not one by one here
+      wait: d.stopped
+        ? d.script.scenes.flatMap((s, k) => (!d.voices[k] && s.source_n !== undefined && uidOf.get(s.source_n)) || [])
+        : (waiting?.voice ?? []).flatMap((n) => uidOf.get(n) ?? []),
     };
   }
 
@@ -542,6 +545,17 @@ function Studio() {
       setLongVideo(long);
       setPreviewView("scene");
       if (d.stopped) toast(d.stopped, "error");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  }
+
+  /** Carry on making a long video that stopped part way; the editor fills in as it goes. */
+  async function finishLongVideo(name: string) {
+    try {
+      await flush();
+      const { id } = await api.finishLong(name);
+      await openLongVideo(name, id);
     } catch (e) {
       toast((e as Error).message, "error");
     }
@@ -866,6 +880,8 @@ function Studio() {
                 onSelect: (item) => selectItem(item, false),
                 clips: draft.clips,
                 tracks: draft.tracks,
+                host: draft.host,
+                patchHost: (patch) => setDraft((d) => (d.host ? { ...d, host: { ...d.host, ...patch } } : d)),
                 selectedClip: activeClip,
                 onSelectClip: (id) => selectClip(id, false),
                 patchClip: (id, patch) =>
@@ -1211,6 +1227,8 @@ function Studio() {
                           ? `Making your video: ${longVideo.waiting.total - longVideo.waiting.voice} of ${longVideo.waiting.total} scenes voiced, ` +
                             `${longVideo.waiting.total - longVideo.waiting.footage} of ${longVideo.waiting.total} with footage. ` +
                             "Watch and edit now; edits save when it's done."
+                          : longVideo.stopped
+                          ? <>{longVideo.stopped} <Button size="sm" onClick={() => void finishLongVideo(longVideo.name)}>Finish making it</Button></>
                           : "Long video, 16:9: edits are saved into the video. Edited narration is voiced again when you render. New scenes aren't used. Render approves it and renders it 16:9."}
                       </p>
                       <div className="min-h-0 flex-1">{renderPreview("stage")}</div>
@@ -1271,8 +1289,17 @@ function Studio() {
                   toast(notice, "success");
                 }}
                 onDeleteDraft={() => void deleteDraft()}
+                revoiceLong={
+                  longVideo && !longVideo.building && !longVideo.stopped
+                    ? async (n, narration) => {
+                        await flush(); // the job voices what's saved
+                        return api.revoiceLong(longVideo.name, n, narration);
+                      }
+                    : undefined
+                }
                 onRender={async (script, settings) => {
                   if (longVideo) {
+                    if (longVideo.stopped) return "This video isn't finished yet. Press Finish making it above the preview first.";
                     if (longVideo.building) return "It's still getting the voiceover and footage. Render once it's ready.";
                     try {
                       await flush();

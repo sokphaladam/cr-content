@@ -603,6 +603,10 @@ def speak(req: SpeakRequest):
         text = text[:MAX_PREVIEW_CHARS]
     if not is_voice(req.voice):
         raise HTTPException(400, "Pick a voice first.")
+    # a scene already voiced plays the take the video uses: Gemini reads a line differently each time
+    take = voiceover.VOICE_CACHE / f"{voiceover.voice_key(text, req.voice, req.rate)}.mp3"
+    if take.exists():
+        return FileResponse(take, media_type="audio/mpeg")
     key = hashlib.sha1(f"{req.voice}|{req.rate}|{text}".encode("utf-8")).hexdigest()[:20]
     out = SPEAK_CACHE / f"{key}.mp3"
     if not out.exists():
@@ -622,6 +626,7 @@ class VoiceoverRequest(BaseModel):
     scenes: list[str]  # each scene's narration ("" = a silent scene)
     voice: str
     rate: str = "+5%"
+    fresh: bool = False  # voice them again even when cached (Re-voice)
 
 
 @app.post("/api/voiceover")
@@ -630,11 +635,11 @@ def make_voiceover(req: VoiceoverRequest):
     its word timings. Silent scenes come back as null."""
     if not is_voice(req.voice):
         raise HTTPException(400, "Pick a voice first.")
-    if len(req.scenes) > 60 or any(len(t) > 3000 for t in req.scenes):
+    if len(req.scenes) > 200 or any(len(t) > 3000 for t in req.scenes):
         raise HTTPException(400, "The script is too long for the transcript.")
 
     def one(text: str):
-        return voiceover.transcript(text, req.voice, req.rate) if text.strip() else None
+        return voiceover.transcript(text, req.voice, req.rate, req.fresh) if text.strip() else None
 
     def run(status):
         n, done = len(req.scenes), [0]
@@ -722,7 +727,7 @@ def graphic_live(req: LiveRequest):
         items.append({"errors": errors} if errors else {"props": props})
     from .longform import package as packages
 
-    pkg = packages.PACKAGES.get(req.package)
+    pkg = packages.look(req.package, req.lang)
     house = packages.graphics_house(pkg) if pkg else _graphics_house(req.captions, req.lang)
     return {"house": house, "items": items}
 
@@ -1726,7 +1731,7 @@ def longform_draft(name: str):
             # nothing is making it any more (the engine closed mid-way): finish it from its saved progress, else say so,
             # so the editor stops holding its edits for a video that will never be done
             if not longform.finish_interrupted(folder):
-                stopped = "Making this video stopped before every scene had its voiceover and footage. Make it again from its script."
+                stopped = "Making this video stopped before every scene had its voiceover and footage."
         return {**editor.draft(folder), **({"building": False, "waiting": None, "stopped": stopped} if stopped else {})}
     except (OSError, KeyError, ValueError) as e:
         raise HTTPException(500, f"Couldn't open it in the editor ({type(e).__name__}: {str(e)[:160]}).")
@@ -1776,12 +1781,36 @@ def longform_draft_save(name: str, req: LongDraftEdits):
     _longform_busy(name)
     try:
         split: dict = {}  # scenes split in the editor: their new numbers, which the editor takes on
-        notes = editor.apply(folder, req.scenes, req.clips, req.tracks, req.captions, req.facts, req.post, split)
-        if req.choice is not None and editor.choose(folder, *(str(req.choice.get(k) or "") for k in ("voice", "rate", "music"))):
-            notes.append("The narrator or speed changed: every scene is voiced again when you render.")
+        with editor.SAVING:
+            notes = editor.apply(folder, req.scenes, req.clips, req.tracks, req.captions, req.facts, req.post, split)
+            if req.choice is not None and editor.choose(folder, *(str(req.choice.get(k) or "") for k in ("voice", "rate", "music"))):
+                notes.append("The narrator or speed changed: every scene is voiced again when you render.")
         return {"notes": notes, "split": split}
     except ValueError as e:  # pydantic's ValidationError is one too: a clip or lane the render can't read
         raise HTTPException(400, str(e))
+
+
+class LongRevoice(BaseModel):
+    narration: str  # what the editor shows for the scene: voiced only when the job says the same
+
+
+@app.post("/api/longform/{name}/scenes/{n}/revoice")
+def longform_revoice(name: str, n: int, req: LongRevoice):
+    """A new take of one scene's voiceover in a long video (Re-voice); the old one stays if making it fails."""
+    from .longform import editor
+
+    folder = _longform_dir(name)
+    _longform_busy(name)
+
+    def run(status):
+        try:
+            made = editor.new_take(folder, n, req.narration)
+            _longform_busy(name)  # a render started while it was voicing
+            return editor.keep_take(folder, made)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    return _background("voiceover", "Voiceover", "Voicing the scene again…", run)
 
 
 @app.get("/api/longform/{name}/music")
@@ -1918,7 +1947,9 @@ def analytics_import(file: UploadFile = File(...)):
     return _analytics_view(saved)
 
 
-def _run_storyboard(job_id: str, script_md: Path, plan=None, choice: dict | None = None, research=None) -> None:
+def _run_storyboard(job_id: str, script_md: Path, plan=None, choice: dict | None = None, research=None,
+                    into: Path | None = None) -> None:
+    """into: the folder of a video that stopped part way, to finish there (its plan, voice and music are kept)."""
     from . import longform
 
     job = jobs[job_id]
@@ -1946,7 +1977,7 @@ def _run_storyboard(job_id: str, script_md: Path, plan=None, choice: dict | None
             with jobs_lock:
                 job["source"] = folder.name
 
-        folder = longform.make_storyboard(script_md, log=log, choice=choice, started=started)
+        folder = longform.make_storyboard(script_md, log=log, job=into, choice=choice, started=started)
         if plan is not None:
             if plan.project.channel_profile_id:
                 meta = profiles.stamp(_read_meta(folder), plan)
@@ -1983,6 +2014,29 @@ def longform_new(file: UploadFile = File(...)):
         jobs[job_id] = {"id": job_id, "kind": "long_video", "status": "queued", "step": 0, "log": [], "title": script.title}
     renderer.submit(_run_storyboard, job_id, dest)
     return {"id": job_id, "title": script.title, "scenes": len(script.scenes), "notes": script.notes}
+
+
+@app.post("/api/longform/{name}/finish")
+def longform_finish(name: str):
+    """Carry on making a long video that stopped before its storyboard; scenes already voiced come from the cache."""
+    folder = _longform_dir(name)
+    if (folder / "footage.json").exists():
+        raise HTTPException(400, "This video is already made.")
+    meta = _read_meta(folder)
+    # the original file, not the folder's copy: its name is where the script's own footage is looked up
+    script_md = Path(meta.get("script") or LONG_SCRIPTS / f"{name}.md")
+    if not script_md.exists():
+        script_md.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(folder / "script.md", script_md)
+    job_id = uuid.uuid4().hex[:10]
+    with jobs_lock:
+        if any(j.get("kind") == "long_video" and j.get("source") == name and j["status"] in ("queued", "running")
+               for j in jobs.values()):
+            raise HTTPException(409, "It's already being made.")
+        jobs[job_id] = {"id": job_id, "kind": "long_video", "status": "queued", "step": 0, "log": [],
+                        "title": meta.get("title", name), "source": name}
+    renderer.submit(_run_storyboard, job_id, script_md, None, None, None, folder)
+    return {"id": job_id}
 
 
 class ScriptVideoRequest(BaseModel):

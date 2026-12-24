@@ -8,6 +8,8 @@ import json
 
 from ..config import ROOT
 
+SAFE = {"left": 0.055, "right": 0.85, "top": 0.08, "bottom": 0.80}  # fractions of the frame the text stays inside
+
 PATH = ROOT / "highlights.json"
 
 DEFAULTS: dict = {

@@ -246,7 +246,8 @@ def draw_designed(job: Path, text: str, at: float, lang: str, out: Path, emphasi
 COVER_FRAME = "cover.png"  # a one-cover music video keeps its frame in work/ for the magazine thumbnail
 
 
-def _mag_sprite(text: str, px: int, file: str, cache: dict, family: str = "", track: float = 0.0) -> dict:
+def _mag_sprite(text: str, px: int, file: str, cache: dict, family: str = "", track: float = 0.0,
+                weight: int = 400) -> dict:
     """One line of `text` at `px` (a 1x font size) as white ink on black, drawn at 2x and cropped to the ink:
     {"img2": 2x PIL "L", "img1": the same at 1x, "w": 1x width, "asc"/"desc": 1x ink above / below the baseline}.
     `family` (Khmer): drawn by resvg, which shapes the script; Pillow here has no raqm, so its subscripts and vowels
@@ -258,13 +259,13 @@ def _mag_sprite(text: str, px: int, file: str, cache: dict, family: str = "", tr
 
     from .styles import font_path
 
-    key = (text, px, file, family, track)
+    key = (text, px, file, family, track, weight)
     if key in cache:
         return cache[key]
     p2 = px * 2
     img = None
     if family and px < 360:  # resvg is slow at big sizes: smaller ones are taken down from one big drawing
-        big = _mag_sprite(text, 360, file, cache, family)
+        big = _mag_sprite(text, 360, file, cache, family, weight=weight)
         k = px / 360
         img2 = big["img2"].resize((max(1, round(big["img2"].width * k)), max(1, round(big["img2"].height * k))),
                                   Image.LANCZOS)
@@ -280,7 +281,7 @@ def _mag_sprite(text: str, px: int, file: str, cache: dict, family: str = "", tr
         w, h = round(p2 * (len(text) * 0.75 + 1.5)), round(p2 * 2.6)  # Khmer: several code points per letter
         base = round(p2 * 1.6)
         svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><text x="{p2 // 2}" y="{base}" '
-               f'font-family="{family}" font-size="{p2}" fill="white">{html.escape(text)}</text></svg>')
+               f'font-family="{family}" font-weight="{weight}" font-size="{p2}" fill="white">{html.escape(text)}</text></svg>')
         try:
             png = bytes(resvg_py.svg_to_bytes(svg_string=svg, width=w, height=h, font_dirs=_font_dirs()))
             img = Image.open(io.BytesIO(png)).getchannel("A")
@@ -2250,6 +2251,7 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
 
     # 4. Captions (timings are offset by each scene's start in the joined video)
     log("[4/5] Captions")
+    hosted = script.host is not None and aspect == "9:16"
     from .captions import frame as caption_frame
     with caption_frame(size):
         caption_scenes, overlays, t = [], [], 0.0
@@ -2264,7 +2266,7 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
             overlays += overlay_lines(scene.texts, t, t + length, profile)
             t += length
         style = script.captions.clean(lang)
-        (work / "captions.ass").write_text(build_ass(caption_scenes, profile, style, overlays), encoding="utf-8")
+        (work / "captions.ass").write_text(build_ass(caption_scenes, profile, style, overlays, bottom_fade=not hosted), encoding="utf-8")
     _install_font(profile, work / "fonts")
     # every face the captions name (caption, headline, emphasis): one kept only in the app's fonts folder would
     # otherwise fall back to a plain font in the render
@@ -2290,6 +2292,21 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
                 f"{', '.join(c['clip'] for c in todo)}")
             left_out.update({c["clip"]: "Remotion couldn't draw it (see the render log)" for c in todo})
             todo = []
+    text = "captions.ass"
+    if hosted:  # over the graphics
+        try:
+            from . import host
+
+            log("      drawing the host")
+            picture = host.overlay(work, picture, script.host, timed[0][2], gt.card_windows(script), script.title, size, log,
+                                   faces=host.expressions([(sum(length for _, _, length in timed[:i]), words, scene.impacts)
+                                                           for i, (scene, (_, words, _)) in enumerate(zip(script.scenes, timed))]),
+                                   text=text if script.host.front else "")
+            if script.host.front:  # the text is in the picture now, under the host: the final render adds none
+                text = "no_captions.ass"
+                (work / text).write_text(build_ass([], profile, style), encoding="utf-8")
+        except Exception as e:  # the video is still worth having without it
+            log(f"      ! the host couldn't be drawn and is NOT in this video ({type(e).__name__}: {str(e)[:300]})")
 
     # 5. Final render + post metadata
     log("[5/5] Final render")
@@ -2299,7 +2316,7 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
     # the music drops out into each styled cut (flash, glitch, blur, dip), so it lands with the whoosh as a hit
     starts = [sum(length for _, _, length in timed[:i]) for i in range(len(timed))]
     drops = [at for i, (scene, at) in enumerate(zip(script.scenes, starts)) if i and scene.transition not in ("", "cut", "dissolve")]
-    enc = export(work, picture, "captions.ass", final, track if lanes["music_on"] else None, log,
+    enc = export(work, picture, text, final, track if lanes["music_on"] else None, log,
                  music_volume=lanes["music_volume"], voice_gain=lanes["voice_gain"], music_duck=lanes["music_duck"],
                  effects=sfx.impact_track(pacing.sound_times(hits)) + cut_sounds + timeline.sound_events(script, t, log, left_out),
                  music_drops=drops, animation=bool(art_style))  # on x264, drawn scenes get its tune for flat colour and line art
