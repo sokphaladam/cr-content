@@ -306,6 +306,12 @@ def transition(entry: dict | None, fade: float) -> tuple[str, float]:
     return (kind, fade * share) if share else ("fade", CUT)
 
 
+def _join_timeout(seconds: float) -> float:
+    """Before a join of `seconds` of video counts as stalled: ~0.2 s of work a second on a GPU, x264 a few times that.
+    FFmpeg can freeze after writing the whole file, which left a render stuck at "Joining" for good."""
+    return 120 + 3 * seconds
+
+
 def _dissolve(inputs: list[str], starts: list[float], fade: float, work: Path, out_name: str,
               ways: list[tuple[str, float]] | None = None) -> None:
     """`inputs` (names in work/) dissolved into each other; input k fades in at starts[k] - starts[0].
@@ -320,7 +326,8 @@ def _dissolve(inputs: list[str], starts: list[float], fade: float, work: Path, o
                      f":offset={starts[k] - starts[0]:.3f}[j{k}]")
         last = f"j{k}"
     run([*cmd, "-filter_complex", ";".join(parts) or "[0:v]null[j0]", "-map", f"[{last if parts else 'j0'}]", "-an",
-         *intermediate(), "-pix_fmt", "yuv420p", out_name], cwd=work)
+         *intermediate(), "-pix_fmt", "yuv420p", out_name], cwd=work,
+        timeout=_join_timeout(starts[-1] - starts[0]))
 
 
 def join(clips: list[Path], tl: Timeline, fade: float, work: Path, out_name: str,
@@ -459,7 +466,8 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
     log("      voice track")
     voice_track(tl, job / "voice", work / "voice.wav")
     run(["ffmpeg", "-y", "-hide_banner", "-i", "joined.mp4", "-i", "voice.wav", "-map", "0:v", "-map", "1:a",
-         "-c:v", "copy", "-c:a", "pcm_s16le", "picture.mkv"], cwd=work)
+         "-c:v", "copy", "-c:a", "pcm_s16le", "picture.mkv"], cwd=work,
+        timeout=_join_timeout(tl.total))
 
     picture = "picture.mkv"
     # the editor's graphics (editor.EDITS): Remotion's templates drawn on the 16:9 frame (props.wide)

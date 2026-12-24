@@ -114,3 +114,55 @@ def test_the_gpu_counts_as_full_with_under_a_gigabyte_free(monkeypatch):
     monkeypatch.setattr(media_engine, "metrics", lambda: {"memory_used_bytes": None, "memory_total_bytes": None})
     monkeypatch.setattr(media_engine, "_room", (0.0, False))
     assert media_engine.gpu_roomy() is True  # nvidia-smi can't say: try, and fall back if it fails
+
+
+def test_photos_are_decoded_once_and_still_fill_the_scene(tmp_path):
+    import subprocess
+
+    photo, clip = tmp_path / "a.jpg", tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x480", "-frames:v", "1", str(photo)], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x360:r=30:d=1", str(clip)], check=True)
+    assert "-loop" not in render._media_input(photo, 2.0, 0.0, (320, 180))
+    for k, kw in enumerate([{}, {"layout": "fit"}, {"layout": "split", "footage2": photo},
+                            {"layout": "split", "footage2": clip}, {"broll": [(photo, 0.5, 2.0), (clip, 1.0, 0.5)]}]):
+        out = tmp_path / f"{k}.mp4"
+        render.render_scene(photo, None, 2.0, out, size=(320, 180), **kw)
+        frames = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
+                                 "stream=nb_read_frames", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout
+        assert int(frames.strip().strip(",")) == 60, kw
+
+
+def test_a_stalled_gpu_run_is_tried_again_on_the_cpu(monkeypatch):
+    import subprocess
+
+    calls = []
+
+    def fake(cmd, **kw):
+        calls.append(cmd)
+        if "h264_nvenc" in cmd:
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(render.subprocess, "run", fake)
+    render.run(["ffmpeg", "-i", "a.mp4", *render.NVENC_INTERMEDIATE, "out.mp4"], timeout=1)
+    assert len(calls) == 2 and "libx264" in calls[1]
+
+
+def test_an_encode_that_goes_silent_is_killed(monkeypatch):
+    import sys
+
+    import pytest
+
+    real = render.subprocess.Popen
+    monkeypatch.setattr(render, "PROGRESS_TIMEOUT", 0.5)
+    monkeypatch.setattr(render.subprocess, "Popen",
+                        lambda cmd, **kw: real([sys.executable, "-c", "import time; time.sleep(30)"], **kw))
+    with pytest.raises(RuntimeError, match="stalled"):
+        render.run_progress(["ffmpeg", "out.mp4"], 5, lambda f: None)
+
+
+def test_a_join_has_a_time_limit(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(video, "run", lambda cmd, cwd=None, timeout=None: seen.update(timeout=timeout))
+    video._dissolve(["a.mp4", "b.mp4"], [0.0, 80.0], 0.4, tmp_path, "out.mp4")
+    assert seen["timeout"] and seen["timeout"] >= 120

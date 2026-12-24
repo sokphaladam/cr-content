@@ -4,6 +4,7 @@ import json
 import math
 import random
 import subprocess
+import threading
 from pathlib import Path
 
 from .config import FPS, HEIGHT, WIDTH
@@ -22,6 +23,9 @@ GRADIENT_PALETTES = [
 # so even a slow CPU-only machine is far inside it
 SCENE_TIMEOUT = 90.0
 SCENE_TIMEOUT_PER_SECOND = 10.0
+# an encode that reports progress is stalled after this long without a word (its silent last step, moving the index to
+# the front of a big file on a slow disk, takes a minute or two)
+PROGRESS_TIMEOUT = 300.0
 
 
 def run(cmd: list[str], cwd: Path | None = None, timeout: float | None = None) -> None:
@@ -37,6 +41,7 @@ def run(cmd: list[str], cwd: Path | None = None, timeout: float | None = None) -
         except subprocess.TimeoutExpired:  # subprocess.run has killed it
             print(f"  ! ffmpeg stalled for {timeout:.0f}s on {Path(cmd[-1]).name}"
                   + ("; trying again" if attempt == 1 else ""), flush=True)
+            cmd = _on_cpu(cmd) or cmd  # a GPU that hung once tends to hang again
     else:
         raise RuntimeError(f"ffmpeg stalled twice ({timeout:.0f}s each) making {Path(cmd[-1]).name}. "
                            "Try the render again.")
@@ -111,16 +116,36 @@ def run_progress(cmd: list[str], seconds: float, progress, cwd: Path | None = No
         proc = subprocess.Popen([cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]], cwd=cwd,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err, text=True,
                                 encoding="utf-8", errors="replace")
+        stalled = threading.Event()
+
+        def kill() -> None:
+            stalled.set()
+            proc.kill()
+
+        def watch() -> threading.Timer:
+            timer = threading.Timer(PROGRESS_TIMEOUT, kill)
+            timer.daemon = True
+            timer.start()
+            return timer
+
+        timer = watch()
         try:
             for line in proc.stdout:
+                timer.cancel()
+                timer = watch()
                 key, _, value = line.strip().partition("=")
                 if key in ("out_time_us", "out_time_ms") and value.isdigit() and seconds > 0:
                     progress(min(int(value) / 1e6 / seconds, 1.0))  # both are microseconds (FFmpeg's naming)
+            code = proc.wait()
         except BaseException:  # the job was stopped (or progress failed): don't leave FFmpeg encoding on its own
             proc.kill()
             proc.wait()
             raise
-        code = proc.wait()
+        finally:
+            timer.cancel()
+        if stalled.is_set():
+            raise RuntimeError(f"ffmpeg stalled ({PROGRESS_TIMEOUT:.0f}s without progress) making {Path(cmd[-1]).name}. "
+                               "Try the render again.")
         if code != 0:
             err.seek(0)
             raise RuntimeError(f"ffmpeg failed ({code}):\n{' '.join(cmd)}\n"
@@ -140,10 +165,9 @@ STILL_MAX = 4096
 
 
 def _real_still(photo: Path) -> Path:
-    """`photo`, or a copy of it ffmpeg can loop quickly: a PNG when its name lies about its format (an AVIF or HEIC
-    saved as .jpg: ffmpeg opens those as a video container, which has no -framerate / -loop), a smaller JPEG when it
-    is huge (-loop 1 decodes the still again for every frame: a 9000 px museum scan took minutes a scene and
-    counted as stalled)."""
+    """`photo`, or a copy of it ffmpeg can open quickly: a PNG when its name lies about its format (an AVIF or HEIC
+    saved as .jpg: ffmpeg opens those as a video container, which has no -framerate), a smaller JPEG when it is
+    huge."""
     probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                             "format=format_name:stream=width,height", "-of", "json", str(photo)],
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -162,12 +186,21 @@ def _real_still(photo: Path) -> Path:
     return copy
 
 
+# after a still is scaled: hold that one frame. (-loop 1 on the input decoded and scaled the photo again for every
+# frame: two 20 MP scans made a scene slow enough to count as stalled.)
+HOLD = f",loop=loop=-1:size=1:start=0,setpts=N/{FPS}/TB"
+
+
+def _hold(media: Path | None) -> str:
+    return HOLD if media and media.suffix.lower() in IMAGE_EXTS else ""
+
+
 def _media_input(media: Path | None, length: float, start: float, size: tuple[int, int]) -> list[str]:
-    """ffmpeg input args for a scene's clip (looped from `start`), photo (held for `length`) or, with no media,
-    a slowly moving gradient."""
+    """ffmpeg input args for a scene's clip (looped from `start`), photo (one frame: the filter chain
+    adds _hold) or, with no media, a slowly moving gradient."""
     W, H = size
     if media and media.suffix.lower() in IMAGE_EXTS:
-        return ["-framerate", str(FPS), "-loop", "1", "-t", f"{length:.3f}", "-i", str(_real_still(media))]
+        return ["-framerate", str(FPS), "-i", str(_real_still(media))]
     if media:
         return [*decode_args(media), "-stream_loop", "-1", *(["-ss", f"{start:.3f}"] if start > 0 else []), "-i", str(media)]
     c0, c1, c2 = random.choice(GRADIENT_PALETTES)
@@ -294,17 +327,17 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
     if layout == "split":
         inputs += _media_input(footage2, length, 0.0, size)
         half = H // 2 // 2 * 2
-        vf = f"[0:v]{_cover(W, half)}[top];[1:v]{_cover(W, H - half)}[bot];[top][bot]vstack,{grade}[base]"
+        vf = f"[0:v]{_cover(W, half)}{_hold(footage)}[top];[1:v]{_cover(W, H - half)}{_hold(footage2)}[bot];[top][bot]vstack,{grade}[base]"
     elif layout == "fit" and footage:
         vf = (f"[0:v]{retime}fps={FPS},split[a][b];[a]{_cover(W, H)},boxblur=24:2,eq=brightness=-0.18[bg];"
               f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease,setsar=1[fg];"
-              f"[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p,{grade}[base]")
+              f"[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p{_hold(footage)},{grade}[base]")
     elif photo:
         # still photo: slow, gentle "Ken Burns" push-in so the scene doesn't look frozen (8%: a camera move, not a
         # zoom effect). Lanczos up to 2x first, so zoompan's crop window always shrinks rather than magnifies
         frames = round(length * FPS)
         vf = (f"[0:v]scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase:flags=lanczos,"
-              f"crop={W * 2}:{H * 2},"
+              f"crop={W * 2}:{H * 2}{HOLD},"
               f"zoompan=z='min(1+{0.08 / max(frames, 1):.6f}*on,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
               # RGB to YUV with the BT.709 matrix (FFmpeg's default is BT.601; finalize tags the video BT.709)
               f":d=1:s={W}x{H}:fps={FPS},setsar=1,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,{grade}[base]")
@@ -329,7 +362,7 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
         dissolve = f",format=yuva420p,fade=t=in:st={at:.3f}:d={fade:.3f}:alpha=1" if fade > 0 else ""
         n_inputs = sum(1 for a in inputs if a == "-i")
         inputs += _media_input(clip, seconds, 0.0, size)
-        vf += (f";[{n_inputs}:v]{slow}{_cover(W, H)},trim=duration={seconds:.3f},setpts=PTS-STARTPTS+{at:.3f}/TB,{grade}{dissolve}[b{k}];"
+        vf += (f";[{n_inputs}:v]{slow}{_cover(W, H)}{_hold(clip)},trim=duration={seconds:.3f},setpts=PTS-STARTPTS+{at:.3f}/TB,{grade}{dissolve}[b{k}];"
                f"[{current}][b{k}]overlay=enable='between(t,{at:.3f},{at + seconds:.3f})':eof_action=pass[o{k}]")
         current = f"o{k}"
     aim = (0.5, 0.5)

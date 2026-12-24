@@ -30,7 +30,7 @@ class Asset(BaseModel):
     name: str = Field(max_length=200)
     type: Literal["footage", "image", "music", "sound", "voice", "font", "other"] = "other"
     source: str = Field("", max_length=300)
-    license: str = Field("", max_length=300)
+    license: str = Field("", max_length=500)  # holds a whole credit line, like attribution_text
     attribution_required: Perm = "unknown"
     attribution_text: str = Field("", max_length=500)
     commercial: Perm = "unknown"
@@ -60,7 +60,7 @@ def _media_asset(rel: str, n: int) -> Asset:
                      attribution_required="no", commercial="yes", derivatives="yes", auto=True)
     from . import commons
 
-    if line := commons.credit(ROOT / rel):
+    if line := commons.credit(ROOT / rel)[:500]:
         return Asset(id=aid, name=f"Scene {n} {kind}: {name}", type=kind, source=commons.site(ROOT / rel),
                      license=line, attribution_required="yes", attribution_text=line, auto=True)
     own = rel.startswith("uploads/")

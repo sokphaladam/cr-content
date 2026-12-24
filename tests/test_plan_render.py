@@ -150,7 +150,7 @@ def test_long_join_uses_each_transition(monkeypatch, tmp_path):
     from crcontent.longform import video
 
     cmds = []
-    monkeypatch.setattr(video, "run", lambda cmd, cwd=None: cmds.append(cmd))
+    monkeypatch.setattr(video, "run", lambda cmd, cwd=None, timeout=None: cmds.append(cmd))
     video._dissolve(["a.mp4", "b.mp4", "c.mp4"], [0, 5, 9], 0.6, tmp_path, "o.mp4",
                     [("fadeblack", 0.6), ("fade", video.CUT)])
     graph = cmds[0][cmds[0].index("-filter_complex") + 1]

@@ -161,3 +161,15 @@ def test_rights_rejects_bad_targets(video):
     for scope, name in (("video", "../../etc"), ("video", "nope"), ("other", "v1")):
         with pytest.raises(HTTPException):
             rights.get_rights(scope, name)
+
+
+def test_a_very_long_commons_credit_still_makes_an_asset(monkeypatch):
+    from crcontent import commons
+
+    line = "Photo: " + "a" * 350
+    monkeypatch.setattr(commons, "credit", lambda path: line)
+    monkeypatch.setattr(commons, "site", lambda path: "Wikimedia Commons")
+    a = rights._media_asset("cache/references/x.jpg", 1)
+    assert a.license == a.attribution_text == line  # whole: the credit is what the licence asks for
+    monkeypatch.setattr(commons, "credit", lambda path: "b" * 900)
+    assert len(rights._media_asset("cache/references/x.jpg", 1).license) == 500
