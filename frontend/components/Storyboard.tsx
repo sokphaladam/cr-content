@@ -42,7 +42,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { oneLanguage, pairDecisions, roomOf, separateWords, sharedWords, textKeysOf } from "@/lib/bilingual";
-import { api, DEFAULT_CAPTIONS, fileUrl, pinnedComment, type AltDraft, type ArtStyle, type CaptionStyle, type ChannelProfile, type Clip, type DraftData, type DraftSummary, type Host, type Lang, type Look, type Options, type PackPlan, type TrackName, type TrackState, type VideoScript, type VideoSummary } from "@/lib/api";
+import { api, DEFAULT_CAPTIONS, fileUrl, pinnedComment, type AltDraft, type ArtStyle, type CaptionStyle, type ChannelProfile, type Clip, type DraftData, type DraftSummary, type Host, type Lang, type Look, type MotionStyle, type Options, type PackPlan, type TrackName, type TrackState, type VideoScript, type VideoSummary } from "@/lib/api";
 import { usePaneWidth } from "@/lib/appearance";
 import { isImagePath, langCode } from "@/lib/format";
 import type { DraftTimeline, Segment } from "@/lib/useDraftTimeline";
@@ -93,7 +93,7 @@ export interface Draft {
   look: Look | ""; // footage colour grade; "" = the clean grade
   channel: string; // the channel profile whose style was applied; "" = General
   style_pack: string; // a pasted script's "Style:" pack, applied once the voiceover is ready, then ""
-  motion: "" | "measured"; // the channel's motion style; "" = the punchy edit
+  motion: MotionStyle; // the channel's motion style; "" = the punchy edit
   facts: string[];
   sources: string;
   pinned_comment: string;

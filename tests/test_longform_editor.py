@@ -49,7 +49,7 @@ def test_job_becomes_a_draft(tmp_path, monkeypatch):
     one, card, own = d["script"]["scenes"]
     assert one["media"] == "output/job/a.mp4" and one["speed"] == 0.5 and "seconds" not in one
     # the photo is the montage's second shot: the last quarter of the scene (weights 3:1 of 8 s)
-    assert one["broll"] == [{"media": "output/job/b.jpg", "at": 6.0, "duration": 2.0, "fade": 0, "speed": 1}]
+    assert one["broll"] == [{"media": "output/job/b.jpg", "at": 6.0, "duration": 2.0, "fade": 0, "speed": 1, "start": 0}]
     assert card["on_screen_text"] == "#3 SHARK" and card["media"] == "" and card["seconds"] == 3
     assert own["media"].startswith("cache/longform-media/") and (root / own["media"]).is_file()
 

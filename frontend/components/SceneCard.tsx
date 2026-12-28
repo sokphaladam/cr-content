@@ -573,6 +573,7 @@ export function SceneCard({
                 <span className="text-sm font-semibold">B-roll {k + 1}</span>
                 <SecondsInput label="at" value={b.at} onChange={(v) => setBroll(k, { at: v })} />
                 <SecondsInput label="for" value={b.duration} min={0.2} onChange={(v) => setBroll(k, { duration: v })} />
+                {!isImagePath(b.media) && <SecondsInput label="clip from" value={b.start ?? 0} onChange={(v) => setBroll(k, { start: v })} />}
                 <IconButton label="Remove this B-roll" tone="danger" onClick={() => onChange({ broll: broll.filter((_, j) => j !== k) })}>
                   <X className="size-3.5" />
                 </IconButton>

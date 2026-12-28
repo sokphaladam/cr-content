@@ -4,7 +4,7 @@ import { Crosshair, Pause, Play, RotateCcw, SquareDashed } from "lucide-react";
 import { useEyeTrack, useProxyMode, useProxySize, useSafeZone } from "@/lib/appearance";
 import { LiveGraphic, liveProps, useLiveGraphics } from "./LiveGraphic";
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { API_BASE, api, DEFAULT_CAPTIONS, TRANSITIONS, fileUrl, keyword, type CaptionStyle, type ChannelProfile, type Clip, type Host, type Lang, type Look, type Options, type Scene, type TextOverlay, type TrackName, type TrackState } from "@/lib/api";
+import { API_BASE, api, DEFAULT_CAPTIONS, TRANSITIONS, fileUrl, keyword, type CaptionStyle, type ChannelProfile, type Clip, type Host, type Lang, type Look, type MotionStyle, type Options, type Scene, type TextOverlay, type TrackName, type TrackState } from "@/lib/api";
 import { audible, trackOf } from "@/lib/clips";
 import type { GraphicStill, LongPackage } from "@/lib/api";
 import { loadCaptionFonts } from "@/lib/captionFonts";
@@ -191,8 +191,8 @@ function eyeAt(points: EyePoint[], t: number): EyePoint {
 }
 
 /** The scene's footage in its layout: fill (cropped), fit (whole clip over a blurred copy) or split (two clips). */
-function Footage({ seg, offset, playing, look = "", pace, measured = false, eye = false, landscape = false }: {
-  seg: Segment; offset: number; playing: boolean; look?: Look | ""; pace?: Pace; measured?: boolean; eye?: boolean; landscape?: boolean;
+function Footage({ seg, offset, playing, look = "", pace, measured = false, clean = false, eye = false, landscape = false }: {
+  seg: Segment; offset: number; playing: boolean; look?: Look | ""; pace?: Pace; measured?: boolean; clean?: boolean; eye?: boolean; landscape?: boolean;
 }) {
   const scene = seg.scene;
   const src = seg.footage;
@@ -205,7 +205,7 @@ function Footage({ seg, offset, playing, look = "", pace, measured = false, eye 
   // like crcontent/render.py: the opening scene is lifted (it's the frame people see in the feed), the rest darkened
   // a little so white captions stay readable
   // a project's colour grade (a channel look) replaces both, as render_scene's `look` does
-  const grade = look ? "" : seg.index === 0 ? "brightness-[1.03] contrast-[1.06] saturate-[1.25]" : "brightness-[0.94] saturate-[1.1]";
+  const grade = look ? "" : clean ? "contrast-[1.05] saturate-[1.1]" : seg.index === 0 ? "brightness-[1.03] contrast-[1.06] saturate-[1.25]" : "brightness-[0.94] saturate-[1.1]";
   if (scene.layout === "split") {
     return (
       <div className="absolute inset-0 grid grid-rows-2">
@@ -229,7 +229,7 @@ function Footage({ seg, offset, playing, look = "", pace, measured = false, eye 
   // flash); a video clip only gets the cuts and hits (render._pace_filter). B-roll scenes aren't re-framed.
   const cycle = measured ? MEASURED_CYCLE : MOTION_CYCLE;
   const move = isImagePath(src) ? scene.motion || cycle[seg.index % cycle.length] : "";
-  const shot = shotAt(offset, seg.length, move, pace?.impacts ?? [], pace?.cuts ?? [], scene.hit_style ?? "");
+  const shot = shotAt(offset, seg.length, move, pace?.impacts ?? [], pace?.cuts ?? [], scene.hit_style || (clean ? "soft" : ""), clean && !move);
   const photo = !!move; // the colour split and the ring are drawn on photos only, as in the render
   // the colour split: red and blue copies pushed apart, as cq so it scales with the frame like the render's px
   const split = photo && shot.split > 0.5 ? cq(shot.split) : "";
@@ -350,7 +350,7 @@ export interface FrameEdits {
   patchClip?: (id: string, patch: Partial<Clip>) => void; // the effect picker under the preview
   host?: Host | null; // the talking character, drawn as a still (it talks in the render)
   patchHost?: (patch: Partial<Host>) => void;
-  motion?: "" | "measured"; // the project's motion style (a measured edit: every scene calm unless switched off)
+  motion?: MotionStyle; // the project's motion style (a measured edit: every scene calm unless switched off)
   longPackage?: LongPackage | null; // a long video's channel package: its text drawn in place of the Shorts captions
   landscape?: boolean; // a long 16:9 video: its graphics are drawn on the wide frame
   building?: boolean; // a long video still being made: footage is on its way
@@ -446,7 +446,7 @@ export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimelin
       <div className="absolute inset-0" style={cutLook}>
       {seg.footage || scene.layout === "split" ? (
         <div className="absolute inset-0" style={edit?.look ? { filter: LOOK_CSS[edit.look] } : undefined}>
-          <Footage seg={seg} offset={offset} playing={playing} look={edit?.look} pace={pace[seg.index]} measured={edit?.motion === "measured"}
+          <Footage seg={seg} offset={offset} playing={playing} look={edit?.look} pace={pace[seg.index]} measured={edit?.motion === "measured"} clean={edit?.motion === "clean"}
             eye={!!edit && eye} landscape={!!edit?.landscape} />
         </div>
       ) : (
@@ -458,7 +458,7 @@ export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimelin
       )}
       {broll && (
         <div className="absolute inset-0 overflow-hidden">
-          <Media src={broll.media} time={offset - broll.at} playing={playing} className="object-cover brightness-[0.94] saturate-[1.1]" />
+          <Media src={broll.media} time={(offset - broll.at) * (broll.speed || 1) + (broll.start ?? 0)} rate={broll.speed || 1} playing={playing} className={`object-cover ${edit?.motion === "clean" ? "contrast-[1.05] saturate-[1.1]" : "brightness-[0.94] saturate-[1.1]"}`} />
           {sel?.list === "broll" && sel.k === brollK && (
             <span className="pointer-events-none absolute inset-0 border-4 border-cobalt">
               <span className="absolute top-2 left-2 rounded bg-cobalt px-1.5 text-[3cqw] font-semibold text-white">B-roll {brollK + 1}</span>
@@ -962,7 +962,7 @@ export function themeCaptions(profile: ChannelProfile, fonts: string[]): Partial
 export function CaptionPanel({ style, onChange, options, lang, channel = "", look = "", onLook, motion = "", onMotion, onApplyChannel }: {
   style: CaptionStyle; onChange: (patch: Partial<CaptionStyle>) => void; options: Options; lang: Lang; channel?: string;
   look?: Look | ""; onLook?: (look: Look | "") => void;
-  motion?: "" | "measured"; onMotion?: (motion: "" | "measured") => void;
+  motion?: MotionStyle; onMotion?: (motion: MotionStyle) => void;
   onApplyChannel?: (profile: ChannelProfile) => void;
 }) {
   const presets = options.captions?.presets ?? {};
@@ -1066,8 +1066,9 @@ export function CaptionPanel({ style, onChange, options, lang, channel = "", loo
         {onMotion && (
           <label className="grid gap-1">
             <span className="field-label">Motion</span>
-            <select className="field-input h-8 py-0 text-sm" value={motion} onChange={(e) => onMotion(e.target.value as "" | "measured")}>
+            <select className="field-input h-8 py-0 text-sm" value={motion} onChange={(e) => onMotion(e.target.value as MotionStyle)}>
               <option value="">Punchy: hits, flashes, 3D moves</option>
+              <option value="clean">Clean: matched colour, no flashes or whooshes</option>
               <option value="measured">Measured: calm, slow moves</option>
             </select>
           </label>

@@ -22,6 +22,7 @@ from .script import VideoScript
 router = APIRouter()
 
 SHORT_RULES = {
+    "target_max_sec": 30.0,  # the length aimed for; over it is a warning, not a fault
     "max_sec": 180,  # YouTube Shorts' limit; longer uploads become regular videos
     "long_scene_sec": 12,  # one shot held this long may feel static
     "headline_chars": 40,
@@ -270,7 +271,7 @@ def music_level_checks(checks: list, track: Path | None, full: bool) -> None:
 
 def _fix(item: dict, label: str, **change) -> dict:
     """A safe, one-click change for the editor: `captions` (fields of the caption style) or `text` (the scene's k-th
-    overlay) with `set` (its fields). The editor applies it as one undoable edit."""
+    overlay) with `set` (its fields), or `scene` (fields of the scene itself). The editor applies it as one undoable edit."""
     item["fix"] = {"label": label, **change}
     return item
 
@@ -361,6 +362,50 @@ def retention_checks(checks: list, scenes: list, lengths: list[float], starts: l
                           f"Scene {i + 1}: the headline only repeats the narration",
                           f"“{head[:40]}” is said word for word.", "info",
                           "A headline earns its place with what the voice doesn't say: a number, a twist, a question."), i)
+
+
+OPENING_WINDOW = 2.0  # seconds of the first shot that must move
+
+
+def opening_motion(checks: list, scene, length: float, full: bool, history: bool = False) -> None:
+    """Does the first shot move? A still frame, or a slow zoom over one, is what a feed is swiped past. Measured on
+    the clip (shorts/hook.scan_window), so only in the full check; a history Short may open on a real photo."""
+    from .visuals import IMAGE_EXTS
+
+    f = _library_file(scene.media) if scene.media else None
+    if not full or not f or not f.is_file():
+        _check(checks, "motion.opening", "storytelling", "not_checked", "Movement in the first shot",
+               "Run a Full check: it looks at the clip itself." if scene.media else "Scene 1 has no footage chosen yet.")
+        return
+    severity = "low" if history else "medium"
+    if f.suffix.lower() in IMAGE_EXTS:
+        _scene(_check(checks, "motion.opening", "storytelling", "warning", "The Short opens on a still picture",
+                      "Movement in the first second is what stops a thumb.", severity,
+                      "Open on a video clip of the action.", 0, length), 0)
+        return
+    from .shorts import hook
+
+    start = max(scene.media_start, 0.0)
+    try:
+        seen = hook.scan_window(f, start, min(OPENING_WINDOW, length or OPENING_WINDOW), scene.visual_query)
+    except Exception:  # OpenCV isn't installed
+        _check(checks, "motion.opening", "storytelling", "not_checked", "Movement in the first shot",
+               "Needs OpenCV (requirements-highlights.txt).")
+        return
+    better = hook.best_start(f, length or OPENING_WINDOW)
+    livelier = False
+    if better and abs(better - start) > 0.5:
+        there = hook.scan_window(f, better, OPENING_WINDOW, scene.visual_query)
+        livelier = there.own >= hook.ACTION_GAIN * max(seen.own, 0.05)
+    # a small animal can measure as "static" though it moves: a start the clip's own best moment agrees with is fine
+    if not seen.reject or (seen.own >= hook.ACTION_OWN and not livelier and seen.bright >= hook.DARK):
+        _check(checks, "motion.opening", "storytelling", "pass", "The first shot moves")
+        return
+    item = _scene(_check(checks, "motion.opening", "storytelling", "warning", "The first shot hardly moves" if
+                         seen.bright >= hook.DARK else "The first shot is very dark", f"In its first {OPENING_WINDOW:g} s: {seen.reject}.",
+                         severity, "Start the clip on the action, or open on another clip.", 0, length), 0)
+    if livelier:
+        _fix(item, f"Start it at {better:.1f} s", scene={"media_start": better})
 
 
 def plan_story_checks(checks: list, plan, scenes: list, starts: list[float], lengths: list[float]) -> None:
@@ -676,10 +721,15 @@ def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[floa
                f"Scenes {', '.join(str(i + 1) for i in unvoiced)} have no voiceover generated yet.")
     else:
         total = sum(lengths)
-        status = "fail" if total > rules["max_sec"] and not long else "pass"
+        over = 0.0 if long else total - rules["target_max_sec"]
+        status = "fail" if total > rules["max_sec"] and not long else "warning" if over > 0.05 else "pass"
         _check(checks, "timing.total", "technical", status, f"Length about {int(total // 60)}:{total % 60:04.1f}",
-               f"Over {rules['max_sec'] // 60} min it won't be a Short." if status == "fail" else "From the voiceover timeline.",
-               "high" if status == "fail" else "info", "Shorten the script." if status == "fail" else "")
+               f"Over {rules['max_sec'] // 60} min it won't be a Short." if status == "fail" else
+               f"{over:.1f} s over your {rules['target_max_sec']:g} s target." if status == "warning" else "From the voiceover timeline.",
+               {"fail": "high", "warning": "medium"}.get(status, "info"),
+               "Shorten the script." if status == "fail" else
+               f"Cut about {max(round(over * profile.words_per_second), 1)} words: a side fact, never the hook or the payoff."
+               if status == "warning" else "")
 
     # --- media references ---
     seen: dict[str, int] = {}
@@ -809,6 +859,8 @@ def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[floa
         music_level_checks(checks, ASSETS_DIR / "music" / Path(music).name if music else None, full)
 
     retention_checks(checks, scenes, lengths, starts, cs, rules)
+    if not long:
+        opening_motion(checks, scenes[0], lengths[0], full, history=script.channel == "hidden_history_files")
     timeline_checks(checks, script, sum(lengths) if not unvoiced else 0)
     host_checks(checks, script, aspect, host_preview)
     plan_story_checks(checks, plan, scenes, starts, lengths)

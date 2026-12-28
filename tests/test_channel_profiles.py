@@ -110,7 +110,7 @@ def test_preflight_report_names_the_profile():
 def test_new_projects_start_in_their_channel_look(client):  # noqa: F811
     """Visual intelligence Phase 1: each channel's grade, motion and captions are stored on the project; General keeps
     the look Shorts always had."""
-    for pid, look, motion, y in (("wildlife_facts", "natural", "", 0.71), ("hidden_history_files", "film", "measured", 0.71),
+    for pid, look, motion, y in (("wildlife_facts", "natural", "clean", 0.71), ("hidden_history_files", "film", "measured", 0.71),
                                  ("", "", "", 0.62)):
         r = client.post("/api/script-video", json={"text": PASTED, "format": "short", "channel_profile_id": pid})
         assert r.status_code == 200, r.text

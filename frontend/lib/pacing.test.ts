@@ -36,3 +36,11 @@ test("hit styles change only how a hit looks", () => {
   assert.ok(shotAt(0.65, 5, "", [0.6], [], "shockwave").ring > 0.12 && shotAt(0.65, 5, "", [0.6], [], "soft").ring === 0);
   assert.deepEqual(shotAt(0.6, 5, "", [0.6], [], "punch"), shotAt(0.6, 5, "", [0.6], [], "")); // "" = punch, as before
 });
+
+test("a clean edit re-frames a clip gently and never flashes", () => {
+  assert.equal(shotAt(3, 5, "", [], [2], "soft", true).zoom, 1.08);
+  assert.equal(shotAt(3, 5, "", [], [2]).zoom, 1.18);
+  const hit = shotAt(0.62, 5, "", [0.6], [], "soft", true);
+  assert.equal(hit.flash, 0);
+  assert.equal(hit.x, 0);
+});

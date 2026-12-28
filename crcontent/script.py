@@ -21,6 +21,7 @@ class BRoll(BaseModel):
     duration: float = 2
     fade: float = 0     # seconds it dissolves in over (0 = a hard cut)
     speed: float = 1    # playback speed of a video clip (0.5 = slow motion, from a Director Plan)
+    start: float = Field(default=0, ge=0)  # seconds into the clip it starts from
     sound: str = ""     # a sound effect on the cut (sfx.SOUNDS: whoosh, impact, thunder, or rain/wind/water/birds ambience)
     # >0: `at` and `duration` were planned for a scene this many seconds long (a Director Plan's estimate); the render
     # stretches them to the recorded voice's real length. Moving the cutaway by hand sets it back to 0.
@@ -196,7 +197,7 @@ class VideoScript(BaseModel):
     channel: str = ""  # the channel profile whose style was applied (profiles.PROFILES key); "" = General
     # a style pack (style_packs.PACKS key) the editor applies by itself once the voiceover is ready, then clears
     style_pack: str = ""
-    motion: Literal["", "measured"] = ""  # profiles.ChannelProfile.motion; "" = the punchy edit Shorts always had
+    motion: Literal["", "clean", "measured"] = ""  # profiles.ChannelProfile.motion; "" = the punchy edit Shorts always had
     look: str = ""  # the footage colour grade (styles.LOOKS), set by a channel profile; "" = the clean grade Shorts always had
     # from a content plan's Fact Check sheet: the notes, the works they cite (a "Sources:" line in the description)
     # and a comment to pin under the video

@@ -711,6 +711,7 @@ def find(plan: DirectorPlan, media: Path | None, cfg: dict, shot_ids: list[str] 
         for f in [shot.footage, *shot.candidates]:
             if f is not None:
                 provenance(f)  # alternatives not downloaded yet too: their source page and licence go with them
+        open_on_action(shot)
         shot.warnings = warnings_for(shot, fmt, history)
         if note := footage_library.reuse_note(shot.footage, project):
             shot.warnings.append(note)
@@ -727,6 +728,19 @@ def find(plan: DirectorPlan, media: Path | None, cfg: dict, shot_ids: list[str] 
         list(pool.map(one, todo))
     out.warnings = plan_warnings(out)
     return out
+
+
+def open_on_action(shot: Shot) -> None:
+    """A clip no check found the moment in (a script's own link, stock without Gemini) starts where the most happens
+    in it (shorts/hook.best_start: local, free, 0 when its opening is as lively as the rest). Your own files start
+    where you cut them."""
+    f = shot.footage
+    if not f or f.kind != "video" or f.source == "own" or f.action_start is not None or not f.file:
+        return
+    from .shorts.hook import best_start
+
+    if start := best_start(Path(f.file), shot.duration_seconds):
+        f.action_start = start
 
 
 def use_own(plan: DirectorPlan, shot_id: str, path: Path) -> DirectorPlan:
@@ -764,6 +778,7 @@ def pick(plan: DirectorPlan, shot_id: str, index: int) -> DirectorPlan:
     if shot.footage and shot.footage.source != "own":
         shot.candidates.insert(0, shot.footage)
     shot.footage, shot.locked = chosen, True
+    open_on_action(shot)
     from .ai_director import is_history
 
     shot.warnings = [w for w in warnings_for(shot, out.project.format, is_history(out))

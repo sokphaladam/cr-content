@@ -266,9 +266,11 @@ def scene_clip(chosen: dict, length: float, out: Path, size: tuple[int, int], lo
     that cropping would cut the head or the frame off, the whole of it over a blurred copy; a montage cuts through
     its parts."""
     footage = Path(chosen["file"])
-    start = 0.0
+    start, begins = 0.0, chosen.get("starts") or []  # begins: where a Director Plan starts each part's clip
     if "start" in chosen:  # set in the editor
         start = float(chosen["start"])
+    elif begins and begins[0]:
+        start = float(begins[0])
     elif footage.suffix.lower() not in IMAGE_EXTS:
         # stock clips often open on a fade from black: skip their first half second when there's room
         start = min(0.5, max(duration(footage) - length, 0.0))
@@ -279,7 +281,8 @@ def scene_clip(chosen: dict, length: float, out: Path, size: tuple[int, int], lo
         unit = length / sum(weights)
         starts = [unit * sum(weights[:k + 1]) for k in range(len(parts))]
         speeds = chosen.get("speeds") or [1.0] * (len(parts) + 1)  # a Director Plan's slow-motion shots
-        broll = [(p, at, (starts[k + 1] - at + 0.05) if k < len(parts) - 1 else length - at + 0.5, 0, speeds[k + 1])
+        broll = [(p, at, (starts[k + 1] - at + 0.05) if k < len(parts) - 1 else length - at + 0.5, 0, speeds[k + 1],
+                  float(begins[k + 1]) if k + 1 < len(begins) else 0.0)
                  for k, (p, at) in enumerate(zip(parts, starts))]
         render_scene(footage, None, length, out, start=start, size=size, look=look, broll=broll, speed=speeds[0])
         return
@@ -364,8 +367,8 @@ def clip_key(chosen: dict, length: float, size: tuple[int, int], look: str) -> s
     same name counts as new), length, frame and look. The same key means the kept clip can be used again."""
     files = [chosen["file"], *(chosen.get("parts") or [])]
     stats = [(f, Path(f).stat().st_size, Path(f).stat().st_mtime_ns) if Path(f).exists() else (f,) for f in files]
-    # what scene_clip reads ("start" only when the editor set it, so clips kept from before it existed stay kept)
-    read = [chosen.get(k) for k in ("source", "weights", "speeds")] + ([chosen["start"]] if "start" in chosen else [])
+    # what scene_clip reads ("start" and "starts" only when set, so clips kept from before it existed stay kept)
+    read = [chosen.get(k) for k in ("source", "weights", "speeds")] + [chosen[k] for k in ("start", "starts") if k in chosen]
     seen = json.dumps([stats, read,
                        round(length, 3), size, look, CLIP_VERSION], sort_keys=True, default=str)
     return hashlib.sha1(seen.encode()).hexdigest()[:12]

@@ -4,6 +4,8 @@
 
 /** fx.FRAMINGS / render.CUT_ZOOMS: (zoom, how far toward the subject) for each framing a cut steps to. */
 const FRAMINGS: [number, number][] = [[1.0, 0.0], [1.18, 1.0], [1.08, 0.6], [1.25, 1.0], [1.12, 0.8]];
+/** render.CLEAN_ZOOMS: a video clip's framings in a clean edit. */
+const CLEAN_FRAMINGS: [number, number][] = [[1.0, 0.0], [1.08, 1.0], [1.0, 0.0], [1.1, 1.0], [1.04, 0.8]];
 /** pipeline.MOTION_CYCLE / MEASURED_CYCLE: a photo's move when its scene doesn't pick one. */
 export const MOTION_CYCLE = ["dolly_3d", "pan_left", "push_in", "orbit_3d", "pull_out", "pan_right", "rise_3d", "tilt_up"];
 export const MEASURED_CYCLE = ["push_in", "pan_left", "pull_out", "pan_right"];
@@ -56,11 +58,12 @@ export interface Shot {
 
 /** The camera at `t` seconds into a scene of `length`. motion: a photo's move ("" for a video clip, which has its
  *  own); impacts / cuts: from the engine's pacing (seconds into the scene). */
-export function shotAt(t: number, length: number, motion: string, impacts: number[], cuts: number[], style = ""): Shot {
+export function shotAt(t: number, length: number, motion: string, impacts: number[], cuts: number[], style = "", clean = false): Shot {
   const hs = HIT_STYLES[style] ?? HIT_STYLES.punch;
   let [zoom, x, y] = motion ? camera(motion, t / Math.max(length, 0.1)) : [1, 0, 0];
   if (cuts.length) {
-    const [fz, pull] = FRAMINGS[cuts.filter((c) => t >= c).length % FRAMINGS.length];
+    const framings = clean ? CLEAN_FRAMINGS : FRAMINGS;
+    const [fz, pull] = framings[cuts.filter((c) => t >= c).length % framings.length];
     zoom *= fz;
     x += (FOCUS[0] - x) * pull;
     y += (FOCUS[1] - y) * pull;

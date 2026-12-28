@@ -50,14 +50,15 @@ class ChannelProfile(BaseModel):
     headline_font_preferences: list[str] = []
     emphasis_font_preferences: list[str] = []  # the keyword words in captions
     look: str = ""  # the footage colour grade a project starts with (styles.LOOKS); "" = the general clean grade
-    # how the edit moves (VideoScript.motion): "" = punchy (hits, flashes, 3D camera moves); "measured" = every scene
+    # how the edit moves (VideoScript.motion): "" = punchy (hits, flashes, 3D camera moves); "clean" = a documentary
+    # cut: clips matched in colour, silent cuts, soft pushes instead of flashes and shakes; "measured" = every scene
     # calm unless marked otherwise, slow 2D moves, longer dissolves, graphics that fade in
-    motion: Literal["", "measured"] = ""
+    motion: Literal["", "clean", "measured"] = ""
 
 
 PROFILES: dict[str, ChannelProfile] = {p.id: p for p in (
     ChannelProfile(
-        id="wildlife_facts", display_name="Wildlife Facts", version=4,  # 2: look, themed cards; 3: house graphics; 4: clean captions
+        id="wildlife_facts", display_name="Wildlife Facts", version=5,  # 2: look, themed cards; 3: house graphics; 4: clean captions; 5: clean motion
         description="Animal facts: the animal on screen, in motion, from the first frame.",
         visual_style="cinematic_wildlife",
         palette={"background": "#101722", "accent": "#FFC857", "text": "#F8FAFC", "keyword": "#42C7D9",
@@ -75,6 +76,7 @@ PROFILES: dict[str, ChannelProfile] = {p.id: p for p in (
         headline_font_preferences=["Anton", "Bebas Neue", "Montserrat", "Kantumruy Pro", "Koulen", "Khmer OS Bokor"],
         emphasis_font_preferences=["Bebas Neue", "Anton", "Kantumruy Pro", "Battambang", "Khmer OS Bokor"],
         look="natural",  # real animal colours, a little lift; never over-saturated
+        motion="clean",  # the footage carries it: no flashes, shakes or a whoosh on every cut
         sound_design_defaults=["crisp natural ambience", "subtle impacts on meaningful actions", "restrained whooshes"],
         voice_defaults="warm, curious, quick", voice="en-US-Puck-Gemini", voice_rate="+5%", voice_km="km-KH-Tari-Gemini",
         # the user's narrator brief (2026-12-19)

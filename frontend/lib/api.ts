@@ -79,7 +79,7 @@ export interface ChannelProfile {
   headline_font_preferences: string[];
   emphasis_font_preferences: string[]; // the keyword words in captions
   look: Look | ""; // the footage colour grade a project starts with; "" = the general clean grade
-  motion: "" | "measured"; // "" = punchy edit; measured = calm scenes, slow moves, longer dissolves, fading graphics
+  motion: MotionStyle; // "" = punchy edit; clean = matched colour, silent cuts, soft pushes; measured = calm scenes, slow moves, longer dissolves, fading graphics
 }
 
 /** The Director Plan of a Script-to-Video project (crcontent/director_plan.py). */
@@ -359,8 +359,12 @@ export interface AddonStatus {
 export type Layout = "fill" | "fit" | "split";
 
 /** A cutaway over the footage for a while (seconds from the scene's start). */
+/** VideoScript.motion: how the edit moves (crcontent/pacing.py scene_edit). */
+export type MotionStyle = "" | "clean" | "measured";
+
 export interface BRoll {
   media: string;
+  start?: number; // seconds into the clip it starts from
   at: number;
   duration: number;
   fade?: number; // seconds it dissolves in over (0 = hard cut)
@@ -533,7 +537,7 @@ export interface VideoScript {
   look?: Look | ""; // footage colour grade (set by a channel profile); "" = the clean grade
   channel?: string; // the channel profile whose style was applied; "" = General
   style_pack?: string; // a style pack the editor applies by itself once the voiceover is ready, then clears
-  motion?: "" | "measured"; // a channel's motion style; "" = the punchy edit
+  motion?: MotionStyle; // a channel's motion style; "" = the punchy edit
   facts?: string[]; // content plan's Fact Check notes
   sources?: string; // added to the description as "Sources: …"
   pinned_comment?: string; // to paste under the video and pin
@@ -1637,7 +1641,7 @@ export interface QualityCheck {
   shot?: string; // planned footage findings: the Director Plan shot it's about ("shot-003-1")
   // preview (Shorts): a safe one-click change, applied as one undoable edit: caption-style fields, or fields of the
   // scene's `text`-th non-empty overlay; or `licence`: a media file to record as public domain (saved at once, no undo)
-  fix?: { label: string; captions?: { y?: number; headline_y?: number }; text?: number; set?: { x?: number; y?: number; at?: number }; licence?: string; factcheck?: boolean };
+  fix?: { label: string; captions?: { y?: number; headline_y?: number }; text?: number; set?: { x?: number; y?: number; at?: number }; scene?: { media_start?: number }; licence?: string; factcheck?: boolean };
   disposition?: Disposition; // render: what you decided about it (kept across re-checks by id)
   reopened?: boolean; // marked fixed, but a later check still found it
 }

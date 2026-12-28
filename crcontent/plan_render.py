@@ -163,6 +163,7 @@ def short_scenes(plan: DirectorPlan, scenes: list[dict]) -> tuple[list[dict], li
             scene["broll"].append({"media": project_path(f.file), "at": round(at, 2), "duration": round(end - at, 2),
                                    "fade": dissolve if before.transition_out == "cross_dissolve" else 0,
                                    "sound": cut_sound(before, shot), "speed": speed(shot, f, notes),
+                                   "start": f.action_start or 0,
                                    "basis": basis})
         filled += 1
     if filled:
@@ -208,6 +209,8 @@ def long_entries(plan: DirectorPlan, entries: list[dict], narrations: list[str])
                  # the sound on the cut into each part (longform/video.py mixes them in)
                  "sounds": [_sound_into(plan.shots, c[0]) for c in cut],
                  "speeds": [speed(c[0], c[1], notes) for c in cut]}
+        if any(c[1].action_start for c in cut):  # where each part's clip starts (left out when they all start at 0)
+            parts["starts"] = [c[1].action_start or 0 for c in cut]
         if carded:  # stays a card scene (text overlay, storyboard): every footage shot gets a credit line
             entry["chosen"] = {**chosen, "file": f.file, **parts}
             entry["credits"] = [_credit(c[1]) for c in cut if c[1].source != "card"]

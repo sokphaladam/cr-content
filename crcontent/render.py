@@ -208,13 +208,16 @@ def _media_input(media: Path | None, length: float, start: float, size: tuple[in
 
 
 CUT_ZOOMS = [1.0, 1.18, 1.08, 1.25, 1.12]  # the framings a clip punches between at its cuts (like fx.FRAMINGS)
+CLEAN_ZOOMS = [1.0, 1.08, 1.0, 1.1, 1.04]   # ... in a clean edit: a second camera, not a punch (and it stays sharp)
+CRISP = "unsharp=5:5:0.45:5:5:0"            # a clean edit's enlarged clips (a 16:9 stock clip cropped to 9:16) get their edges back
+ENLARGED = 1.15                             # from this much enlargement
 # the scenes' grade without a look (like fx.CLEAN_GRADE): no darkening, a little contrast and colour (eq works in YUV:
 # no round trip to RGB for video clips)
 CLEAN_GRADE = "eq=contrast=1.04:saturation=1.08"
 
 
 def _pace_filter(W: int, H: int, impacts: list[float], cuts: list[float], hit_style: str = "",
-                 aim: tuple[float, float] = (0.5, 0.5)) -> str:
+                 aim: tuple[float, float] = (0.5, 0.5), zooms: list[float] = CUT_ZOOMS) -> str:
     """Filter for a scene's pacing (pacing.impacts / pacing.cuts): at each cut the shot punches in or out to the next
     framing; on each hit it zooms in hard, shakes and flashes white for a few frames, as `hit_style` sets
     (pacing.HIT_STYLES: a video clip gets its zoom, shake and flash; the colour split and ring are photos only).
@@ -235,8 +238,8 @@ def _pace_filter(W: int, H: int, impacts: list[float], cuts: list[float], hit_st
     strike = hits(T)
     n = "+".join(f"gte({T},{c:.3f})" for c in cuts) or "0"
     framing = "1"
-    for k in range(len(CUT_ZOOMS) - 1, 0, -1):
-        framing = f"if(eq(mod({n},{len(CUT_ZOOMS)}),{k}),{CUT_ZOOMS[k]},{framing})"
+    for k in range(len(zooms) - 1, 0, -1):
+        framing = f"if(eq(mod({n},{len(zooms)}),{k}),{zooms[k]},{framing})"
     z = f"({framing})*(1+{hs['zoom']}*({strike}))"  # firm, not wild (like fx.render_shot's impacts)
     x = f"iw*{aim[0]:.3f}-iw/zoom/2+iw/zoom*{0.015 * hs['shake']:.4f}*({strike})*sin({T}*91)"
     y = f"ih*{aim[1]:.3f}-ih/zoom/2+ih/zoom*{0.012 * hs['shake']:.4f}*({strike})*sin({T}*73)"
@@ -255,6 +258,15 @@ def _aim(src: tuple[int, int], size: tuple[int, int], focus: tuple[float, float]
     return out[0], out[1]
 
 
+def _enlarged(clip: Path, size: tuple[int, int]) -> float:
+    """How many times a clip is enlarged to cover the frame (1 when it can't be read)."""
+    try:
+        w, h = _size(clip)
+        return max(size[0] / w, size[1] / h)
+    except (subprocess.CalledProcessError, KeyError, IndexError, ZeroDivisionError):
+        return 1.0
+
+
 def _cover(W: int, H: int, focus: tuple[float, float] | None = None) -> str:
     """Scale to cover W x H and crop to it: centred, or around `focus` (x, y as fractions of the picture) and kept
     inside it."""
@@ -266,7 +278,7 @@ def _cover(W: int, H: int, focus: tuple[float, float] | None = None) -> str:
         x, y = (f"{v:.3f}" if isinstance(v, float) else f"({v})" for v in focus)
         crop += (f":x='min(max(iw*{x}-ow/2,0),iw-ow)'"
                  f":y='min(max(ih*{y}-oh/2,0),ih-oh)'")
-    return f"scale={W}:{H}:force_original_aspect_ratio=increase,{crop},setsar=1,fps={FPS},format=yuv420p"
+    return f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,{crop},setsar=1,fps={FPS},format=yuv420p"
 
 
 def render_scene(footage: Path | None, voice: Path | None, length: float, out: Path, start: float = 0.0,
@@ -274,7 +286,7 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
                  footage2: Path | None = None, broll: list[tuple[Path, float, float]] = (),
                  bright: bool = False, impacts: list[float] = (), cuts: list[float] = (),
                  focus: tuple[float, float] | None = None, push: bool = False, speed: float = 1.0,
-                 hit_style: str = "", enter: tuple[float, float] | None = None,
+                 hit_style: str = "", enter: tuple[float, float] | None = None, match: str = "", clean: bool = False,
                  track: bool = True) -> tuple[float, float] | None:
     """One scene: background cropped to `size` (9:16 by default) and looped/trimmed to the narration length.
 
@@ -291,6 +303,8 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
     opens with its subject there (eye trace). Returns where a tracked clip's subject ends on screen, else None.
     `speed`: a video clip plays this many times faster (2 = twice as fast, 0.5 = slow motion): a beat that shows a
     stretch of the clip longer or shorter than the voice (trimmed with a start and an end) fits its length.
+    `match`: a filter that brings the clip's colour toward the video's other clips (shot_match), before the look.
+    `clean`: a clean edit (VideoScript.motion): gentle re-framing, enlarged clips sharpened, no pumped-up opening.
     """
     W, H = size
     photo = bool(footage and footage.suffix.lower() in IMAGE_EXTS)
@@ -311,7 +325,11 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
         x = f"(iw-ow)*n/{frames}" if drift > 0 else f"(iw-ow)*(1-n/{frames})"
         fit = (f"scale={round(W * 1.06) // 2 * 2}:{round(H * 1.06) // 2 * 2}:force_original_aspect_ratio=increase,"
                f"fps={FPS},crop={W}:{H}:x='{x}':y='(ih-oh)/2',setsar=1,format=yuv420p")
-    if look and not (bright and look == "natural"):  # Natural keeps the opening shot's lift below
+    if clean:
+        from .styles import look_filter
+        # the opening shot looks like the rest of the video, a touch brighter: a feed is watched on a phone
+        grade = (look_filter(look) if look else CLEAN_GRADE) + (",eq=brightness=0.02" if bright else "")
+    elif look and not (bright and look == "natural"):  # Natural keeps the opening shot's lift below
         from .styles import look_filter
         grade = look_filter(look)
     elif bright:
@@ -322,6 +340,14 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
         # clean: no darkening (it lifted nothing but haze and crushed nothing either); captions carry their own
         # outline and box, so they read on bright frames anyway
         grade = CLEAN_GRADE
+    def finish(clip: Path | None, matched: str) -> str:
+        """A clip's own grade: matched to the others, the look, then crisp when it had to be enlarged."""
+        steps = [matched, grade]
+        if clean and clip and clip.suffix.lower() not in IMAGE_EXTS and _enlarged(clip, size) >= ENLARGED:
+            steps.append(CRISP)
+        return ",".join(s for s in steps if s)
+
+    base_grade = finish(footage, match) if layout != "split" else grade
     retime = f"setpts=PTS/{speed:.4f}," if footage and not photo and abs(speed - 1.0) > 0.01 else ""
     inputs = _media_input(footage, length, start, size)
     if layout == "split":
@@ -331,7 +357,7 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
     elif layout == "fit" and footage:
         vf = (f"[0:v]{retime}fps={FPS},split[a][b];[a]{_cover(W, H)},boxblur=24:2,eq=brightness=-0.18[bg];"
               f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease,setsar=1[fg];"
-              f"[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p{_hold(footage)},{grade}[base]")
+              f"[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p{_hold(footage)},{base_grade}[base]")
     elif photo:
         # still photo: slow, gentle "Ken Burns" push-in so the scene doesn't look frozen (8%: a camera move, not a
         # zoom effect). Lanczos up to 2x first, so zoompan's crop window always shrinks rather than magnifies
@@ -340,29 +366,30 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
               f"crop={W * 2}:{H * 2}{HOLD},"
               f"zoompan=z='min(1+{0.08 / max(frames, 1):.6f}*on,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
               # RGB to YUV with the BT.709 matrix (FFmpeg's default is BT.601; finalize tags the video BT.709)
-              f":d=1:s={W}x{H}:fps={FPS},setsar=1,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,{grade}[base]")
+              f":d=1:s={W}x{H}:fps={FPS},setsar=1,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,{base_grade}[base]")
     elif footage and push:
         # a clip whose camera never moves: the same slow push-in a photo gets, from a 2x cover so it stays sharp
         frames = round(length * FPS)
         vf = (f"[0:v]{retime}{_cover(W * 2, H * 2, focus)},"
               f"zoompan=z='min(1+{0.06 / max(frames, 1):.6f}*on,1.06)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-              f":d=1:s={W}x{H}:fps={FPS},setsar=1,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,{grade}[base]")
+              f":d=1:s={W}x{H}:fps={FPS},setsar=1,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,{base_grade}[base]")
     elif footage:
-        vf = f"[0:v]{retime}{fit},{grade}[base]"
+        vf = f"[0:v]{retime}{fit},{base_grade}[base]"
     else:
         vf = f"[0:v]{fit}[base]"
 
     # cutaways: each one timed to start `at` seconds in and laid over the frame while it lasts
     current = "base"
     for k, (clip, at, seconds, *more) in enumerate(broll):
-        # (clip, at, seconds[, dissolve seconds[, speed]])
+        # (clip, at, seconds[, dissolve seconds[, speed[, start second in the clip[, its shot_match filter]]]])
         fade = min(float(more[0]), seconds / 2) if more and more[0] else 0.0
         pace = float(more[1]) if len(more) > 1 and more[1] else 1.0
         slow = f"setpts=PTS/{pace:.4f}," if abs(pace - 1.0) > 0.01 and clip.suffix.lower() not in IMAGE_EXTS else ""
         dissolve = f",format=yuva420p,fade=t=in:st={at:.3f}:d={fade:.3f}:alpha=1" if fade > 0 else ""
         n_inputs = sum(1 for a in inputs if a == "-i")
-        inputs += _media_input(clip, seconds, 0.0, size)
-        vf += (f";[{n_inputs}:v]{slow}{_cover(W, H)}{_hold(clip)},trim=duration={seconds:.3f},setpts=PTS-STARTPTS+{at:.3f}/TB,{grade}{dissolve}[b{k}];"
+        inputs += _media_input(clip, seconds, float(more[2]) if len(more) > 2 else 0.0, size)
+        own_grade = finish(clip, more[3] if len(more) > 3 else "")
+        vf += (f";[{n_inputs}:v]{slow}{_cover(W, H)}{_hold(clip)},trim=duration={seconds:.3f},setpts=PTS-STARTPTS+{at:.3f}/TB,{own_grade}{dissolve}[b{k}];"
                f"[{current}][b{k}]overlay=enable='between(t,{at:.3f},{at + seconds:.3f})':eof_action=pass[o{k}]")
         current = f"o{k}"
     aim = (0.5, 0.5)
@@ -370,7 +397,7 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
         aim = exit_at  # the tracked crop keeps the subject about here
     elif focus and footage and layout == "fill" and not drift and not push and (impacts or cuts):
         aim = _aim(_size(footage), (W, H), focus)
-    vf += f";[{current}]{_pace_filter(W, H, impacts, cuts, hit_style, aim)}[v]"
+    vf += f";[{current}]{_pace_filter(W, H, impacts, cuts, hit_style, aim, CLEAN_ZOOMS if clean else CUT_ZOOMS)}[v]"
 
     audio_index = sum(1 for a in inputs if a == "-i")
     audio_in = ["-i", str(voice)] if voice else ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]

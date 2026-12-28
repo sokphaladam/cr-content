@@ -67,6 +67,7 @@ def _broll(chosen: dict, length: float) -> list[dict]:
         return []
     weights = chosen.get("weights") or [1] * (len(parts) + 1)
     speeds = chosen.get("speeds") or [1.0] * (len(parts) + 1)
+    begins = chosen.get("starts") or []
     unit = length / (sum(weights) or 1)
     starts = [unit * sum(weights[:k + 1]) for k in range(len(parts))]
     out = []
@@ -75,8 +76,14 @@ def _broll(chosen: dict, length: float) -> list[dict]:
             continue
         end = starts[k + 1] if k + 1 < len(starts) else length
         out.append({"media": _servable(p), "at": round(at, 2), "duration": round(end - at, 2), "fade": 0,
-                    "speed": speeds[k + 1] if k + 1 < len(speeds) else 1.0})
+                    "speed": speeds[k + 1] if k + 1 < len(speeds) else 1.0,
+                    "start": begins[k + 1] if k + 1 < len(begins) else 0})
     return out
+
+
+def _start(chosen: dict) -> float:
+    """Where a scene's first clip starts: set in the editor, else by the Director Plan."""
+    return chosen.get("start", (chosen.get("starts") or [0])[0])
 
 
 def _voice_view(audio: Path, text: str, v: dict) -> dict:
@@ -121,7 +128,7 @@ def draft(job: Path) -> dict:
             "media": _servable(file) if file and Path(file).is_file() else "",
             **({} if spoken or stale else {"seconds": round(length, 2)}),
             "speed": (chosen.get("speeds") or [1.0])[0],
-            "media_start": chosen.get("start", 0),
+            "media_start": _start(chosen),
             "source_n": scene.n,  # which job scene it is (apply() matches edits back by it)
             **({"chapter": starts[scene.n]} if scene.n in starts else {}),
             **({"transition": _cut_in(ordered[k - 1])} if k else {}),  # the chapter label the preview shows
@@ -237,10 +244,11 @@ def _footage(chosen: dict, scene: dict, length: float) -> dict:
     if media != chosen.get("file"):
         kind = "photo" if Path(media).suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") else "video"
         chosen = {"source": "editor", "kind": kind, "file": media}  # credits.txt asks you to check its licence
-    old_broll = [(b["media"], b["at"], b["duration"]) for b in _broll(chosen, length)]
+    old_broll = [(b["media"], b["at"], b["duration"], b["start"]) for b in _broll(chosen, length)]
     new_broll = sorted(scene.get("broll") or [], key=lambda b: b["at"])
     speed = float(scene.get("speed") or 1)
-    if old_broll != [(b["media"], b["at"], b["duration"]) for b in new_broll]:
+    first = _start(chosen)
+    if old_broll != [(b["media"], b["at"], b["duration"], b.get("start") or 0) for b in new_broll]:
         # shortcut: the render cuts the shots back to back, so a cutaway lasts until the next one (or the scene's
         # end) whatever its own length; upgrade when scene_clip can return to the main clip between cutaways
         starts = [min(max(float(b["at"]), 0.0), length) for b in new_broll]
@@ -249,8 +257,13 @@ def _footage(chosen: dict, scene: dict, length: float) -> dict:
             chosen["weights"] = [round(w, 3) for w in
                                  [starts[0], *(b - a for a, b in zip(starts, starts[1:])), length - starts[-1]]]
             chosen["speeds"] = [speed, *(float(b.get("speed") or 1) for b in new_broll)]
+            begins = [first, *(float(b.get("start") or 0) for b in new_broll)]
+            if any(begins):
+                chosen["starts"] = begins
+            else:
+                chosen.pop("starts", None)
         else:
-            for k in ("parts", "weights", "speeds"):
+            for k in ("parts", "weights", "speeds", "starts"):
                 chosen.pop(k, None)
     speeds = [speed, *(chosen.get("speeds") or [1.0] * len(chosen.get("parts") or [media]))[1:]]
     if any(v != 1 for v in speeds):
@@ -258,7 +271,7 @@ def _footage(chosen: dict, scene: dict, length: float) -> dict:
     else:  # all normal speed: left out, as scene_clip's default (so the kept scene clip's key doesn't change)
         chosen.pop("speeds", None)
     start = float(scene.get("media_start") or 0)
-    if start != chosen.get("start", 0):
+    if start != first:
         chosen["start"] = round(start, 2)
     return chosen
 

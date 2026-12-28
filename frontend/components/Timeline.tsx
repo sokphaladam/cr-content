@@ -280,7 +280,7 @@ export function Timeline({
         ? { cuts: [[0, cut], ...(valid ? seg.cuts.filter(([, b]) => b > cut).map(([a, b]): [number, number] => [Math.max(a, cut), b]) : [])], cuts_key: v.key }
         : { cuts: undefined, cuts_key: undefined, seconds: Math.round((v.duration - cut + timeline.pad) * 1000) / 1000 }), // + the pause after, as rendered; the long save cuts the file by it
       media_start: (s.media_start ?? 0) + split * (s.speed || 1),
-      broll: s.broll?.filter((b) => b.at + b.duration > split).map((b) => ({ ...b, at: Math.max(0, b.at - split), duration: b.duration - Math.max(0, split - b.at) })),
+      broll: s.broll?.filter((b) => b.at + b.duration > split).map((b) => ({ ...b, at: Math.max(0, b.at - split), duration: b.duration - Math.max(0, split - b.at), start: (b.start ?? 0) + Math.max(0, split - b.at) * (b.speed || 1) })),
     };
     timeline.adoptVoices({
       [s.uid]: { key: v.key, take: v.take, duration: cut, narration: head, words: v.words.filter((w) => w.start < cut) },

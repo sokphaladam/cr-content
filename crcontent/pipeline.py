@@ -62,6 +62,23 @@ def _transitions(work: Path, scenes: list, lengths: list[float], log=print) -> N
     log(f"      {len(cuts)} styled cut{'s' if len(cuts) != 1 else ''}: {', '.join(kinds)}")
 
 
+def _matched(script: VideoScript, picked: list[Path | None], size: tuple[int, int], log=print) -> dict:
+    """Each clip's shot_match filter, by scene index or (scene, cutaway) index: every picture of the video together."""
+    from . import shot_match
+
+    keys, shots = [], []
+    for i, (scene, footage) in enumerate(zip(script.scenes, picked)):
+        pictures = [(i, footage, scene.media_start)]
+        pictures += [((i, k), _existing(b.media), b.start) for k, b in enumerate(scene.broll)]
+        for key, path, start in pictures:
+            keys.append(key)
+            shots.append((path, max(start, 0.0), bool(path) and path.suffix.lower() in IMAGE_EXTS))
+    out = {k: f for k, f in zip(keys, shot_match.match(shots, size[0] / size[1])) if f}
+    if out:
+        log(f"      colour matched on {len(out)} of {len(shots)} shots")
+    return out
+
+
 def pick_music(music: str | None, mood: str = "") -> Path | None:
     """`music`: "none", a file, or None for a random track, preferring those whose file name shares the most words
     with `mood`."""
@@ -2236,17 +2253,22 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
     second = {i: _existing(scene.media2) or picker.pick(scene.visual_query)
               for i, scene in enumerate(script.scenes) if scene.layout == "split"}
     base_fx = fx.default_effects(art_style, music=False) if art_style else ["vignette"]
+    clean = script.motion == "clean"
+    matched = _matched(script, picked, size, log) if clean else {}
     clips, hits, scene_at, cut_sounds = [], [], 0.0, []
     for i, (scene, (mp3, words, length)) in enumerate(zip(script.scenes, timed)):
         stretch = [length / b.basis if b.basis > 0 else 1.0 for b in scene.broll]  # planned on an estimate
-        broll = [(path, b.at * f, b.duration * f, b.fade, b.speed) for b, f in zip(scene.broll, stretch)
+        broll = [(path, b.at * f, b.duration * f, b.fade, b.speed, b.start, matched.get((i, k), ""))
+                 for k, (b, f) in enumerate(zip(scene.broll, stretch))
                  if (path := _existing(b.media)) and b.duration > 0 and b.at * f < length]
         cut_sounds += [(sfx.sound(b.sound), scene_at + b.at * f, 0.5) for b, f in zip(scene.broll, stretch)
                        if b.sound in sfx.SOUNDS and _existing(b.media) and b.at * f < length]
         name, lead, vol = sfx.cut_sound(scene.transition)
         if scene.sound in sfx.SOUNDS:  # the plan's sound on the cut into the scene
             cut_sounds.append((sfx.sound(scene.sound), scene_at, 0.5))
-        if i > 0 and scene_at >= lead and (name != "whoosh" or scene.sound not in sfx.SOUNDS):
+        # a clean edit cuts silently: a plain cut is only heard when the script or a cut style asks for a sound
+        if i > 0 and scene_at >= lead and (name != "whoosh" or (scene.sound not in sfx.SOUNDS
+                                                                 and not (clean and scene.transition in ("", "cut")))):
             # the cut style's own sound (rip, shutter); else, with no planned sound, a soft whoosh that lands on it
             cut_sounds.append((sfx.sound(name), scene_at - lead, vol))
         clip = work / f"scene_{i:02d}.mp4"
@@ -2257,10 +2279,8 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
         # an explanation or a held reveal: only marked hits, slower re-framing. A measured edit (a channel's motion
         # style) treats every scene so unless the editor switched its calm off
         calm = scene.calm in ("auto", "on") or (script.motion == "measured" and scene.calm != "off")
-        impacts = pacing.impacts(words, scene.impacts, length, hook=i == 0, auto=not calm)
-        cuts = pacing.cuts(length, impacts, (pacing.CUT_EVERY if still else 2.6) * (1.8 if calm else 1)) if not broll else []
-        if scene.hit_style != "none":  # "no hit": no hit sound either
-            hits += [scene_at + t for t in impacts]
+        impacts, cuts, heard, hit_style = pacing.scene_edit(words, scene, length, script.motion, i == 0, still, bool(broll))
+        hits += [scene_at + t for t in heard]
         scene_at += length
         if still and scene.layout == "fill" and not broll and fx.available():
             # pictures get a real camera move (3D parallax where planned) and effects instead of a flat zoom
@@ -2277,12 +2297,12 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
                            voice=mp3, seed=i, impacts=impacts, cuts=cuts, focus=subject_focus(picked[i]),
                            # flash = a hard cut into the scene; never on the opening frame (it's what the feed shows)
                            beats=[0.0] if "flash" in scene.effects and i > 0 and not calm else [], look=script.look,
-                           hit_style=scene.hit_style)
+                           hit_style=hit_style)
             eye = None
         else:
             eye = render_scene(picked[i], mp3, length, clip, size=size, start=max(scene.media_start, 0.0), layout=scene.layout,
                          footage2=second.get(i), broll=broll, bright=i == 0, impacts=impacts, cuts=cuts,
-                         speed=scene.speed, look=script.look, hit_style=scene.hit_style,
+                         speed=scene.speed, look=script.look, hit_style=hit_style, match=matched.get(i, ""), clean=clean,
                          focus=((g[0] + 1) / 2, (g[1] + 1) / 2) if (g := subject_focus(picked[i])) else None,
                          enter=eye)
         clips.append(clip)

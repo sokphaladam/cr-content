@@ -143,12 +143,12 @@ def has_camera_move(path: Path, start: float, seconds: float) -> bool:
     return float(np.mean(moves)) > CAMERA_MOVE
 
 
-def scan(path: Path, beat: float, shot: str = "") -> Scan:
-    """The clip's best window of `beat` seconds, or why none will do (`shot`: the planned shot, for CAMERA_SHOT)."""
-    total = duration(path)
-    frames = _samples(path, min(total, SCAN_SECONDS))
+def windows(path: Path, beat: float, total: float, most: float = SCAN_SECONDS) -> list[Scan] | None:
+    """Every window of `beat` seconds in the clip's first `most` seconds, scored, in order (none across a cut or in
+    the first fade-in). None when the clip can't be read."""
+    frames = _samples(path, min(total, most))
     if len(frames) < 3:
-        return Scan(str(path), total, reject="couldn't read the clip")
+        return None
     samples = []
     for k, (t, gray) in enumerate(frames):
         s = Sample(t, float(gray.mean() / 255), focus_sharpness(gray))
@@ -157,7 +157,7 @@ def scan(path: Path, beat: float, shot: str = "") -> Scan:
         samples.append(s)
     per = SAMPLE_FPS
     span = max(2, round(beat * per))
-    best: Scan | None = None
+    out = []
     for i in range(1, max(2, len(samples) - span + 1)):
         win = samples[i:i + span]
         if not win or win[0].t < SKIP_START and total > beat + SKIP_START or any(s.cut for s in win[1:]):
@@ -168,11 +168,19 @@ def scan(path: Path, beat: float, shot: str = "") -> Scan:
         bright = float(np.mean([s.bright for s in win]))
         exposure = max(0.0, 1 - abs(bright - 0.5) / 0.45)
         score = 0.5 * min(own / OWN_MOTION_FULL, 1) + 0.3 * sharp + 0.2 * exposure
-        cand = Scan(str(path), total, round(max(win[0].t - 0.5 / per, 0), 3), own, camera, sharp, bright, score)
-        if best is None or cand.score > best.score:
-            best = cand
-    if best is None:
+        out.append(Scan(str(path), total, round(max(win[0].t - 0.5 / per, 0), 3), own, camera, sharp, bright, score))
+    return out
+
+
+def scan(path: Path, beat: float, shot: str = "") -> Scan:
+    """The clip's best window of `beat` seconds, or why none will do (`shot`: the planned shot, for CAMERA_SHOT)."""
+    total = duration(path)
+    found = windows(path, beat, total)
+    if found is None:
+        return Scan(str(path), total, reject="couldn't read the clip")
+    if not found:
         return Scan(str(path), total, reject="no stretch without a cut")
+    best = max(found, key=lambda s: s.score)
     best.camera_shot = bool(CAMERA_SHOT.search(shot))
     best.reject = _reject(best)
     return best
@@ -207,6 +215,54 @@ def scan_window(path: Path, start: float, beat: float, shot: str = "") -> Scan:
                camera_shot=bool(CAMERA_SHOT.search(shot)))
     out.reject = "a cut inside this stretch" if any(s.cut for s in win) else _reject(out)
     return out
+
+
+ACTION_VERSION = 4       # bump when best_start decides differently, so kept answers are worked out again
+ACTION_SECONDS = 60.0    # how much of a clip best_start looks through
+ACTION_WINDOW = 1.0      # the windows it compares: a longer one would open on a second of nothing before the action
+ACTION_BEGUN = 0.5       # the action has begun in the first window with this share of the liveliest one's motion
+ACTION_OWN = 0.4         # that window's own motion must reach this...
+ACTION_GAIN = 1.5        # ... and beat the clip's opening by this much, or the clip starts at 0 as it always did
+ACTION_SHARP = 0.7       # ... and keep at least this share of the opening's sharpness: a blurred lens in motion isn't action
+LIVELY_GAIN = 2.0        # ... by this much when the opening already moves: a good start isn't traded for a little more
+
+
+def best_start(path: Path, seconds: float) -> float:
+    """Where a clip should start so a cut of `seconds` opens on its action: as the liveliest stretch begins (its peak
+    is often a blur, or an animal already out of frame), when that is clearly livelier than the clip's opening; else 0. The answer is kept beside the clip.
+    It finds movement, not meaning: the editor's start handle still decides. Never raises (no OpenCV, a clip that
+    can't be read: 0)."""
+    path = Path(path)
+    window = ACTION_WINDOW
+    try:
+        st = path.stat()
+        note = path.with_suffix(".action.json")
+        key = f"{st.st_size}-{st.st_mtime_ns}-{seconds:.1f}-v{ACTION_VERSION}"
+        try:
+            kept = json.loads(note.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            kept = {}
+        if isinstance(kept.get(key), (int, float)):
+            return float(kept[key])
+        start, total = 0.0, duration(path)
+        if total > window + 1:
+            opening = scan_window(path, 0.0, window)
+            clear = [s for s in windows(path, window, total, ACTION_SECONDS) or []
+                     if s.bright >= DARK and s.sharp >= ACTION_SHARP * opening.sharp]
+            peak = max((s.own for s in clear), default=0.0)
+            begun = next((s for s in clear if s.own >= ACTION_BEGUN * peak), None)
+            # a small animal moves few pixels, so _reject's "static" verdict doesn't count here: only the comparison does
+            gain = LIVELY_GAIN if opening.own >= ACTION_OWN else ACTION_GAIN
+            if begun and begun.own >= ACTION_OWN and begun.own >= gain * opening.own:
+                start = min(begun.start, max(total - seconds, 0.0))
+        start = round(start, 2)
+        try:
+            note.write_text(json.dumps({**kept, key: start}), encoding="utf-8")
+        except OSError:
+            pass  # a read-only folder: worked out again next time
+        return start
+    except Exception:  # OpenCV isn't installed, or the clip can't be read
+        return 0.0
 
 
 def judged(s: Scan, check: dict) -> Scan:

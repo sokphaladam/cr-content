@@ -12,10 +12,12 @@ export function applyFix<D extends Fixable>(draft: D, check: QualityCheck, kept:
   const { fix, scene } = check;
   if (!fix) return draft;
   const uid = scene !== undefined ? kept[scene]?.uid : undefined;
+  const own = fix.scene;
   return {
     ...draft,
     captions: fix.captions ? { ...draft.captions, ...fix.captions } : draft.captions,
     scenes: draft.scenes.map((s) => {
+      if (own) return s.uid === uid ? { ...s, ...own } : s;
       if (fix.text === undefined || !fix.set || s.uid !== uid || !s.texts) return s;
       let k = -1;
       return { ...s, texts: s.texts.map((t) => (t.text.trim() && ++k === fix.text ? { ...t, ...fix.set } : t)) };

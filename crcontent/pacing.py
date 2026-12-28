@@ -155,6 +155,25 @@ def cuts(length: float, hits: list[float], every: float = CUT_EVERY) -> list[flo
     return out
 
 
+CLEAN_CUT_EVERY = 1.5  # a clean edit re-frames this many times less often
+
+
+def scene_edit(words: list, scene, length: float, motion: str, first: bool, still: bool, cutaways: bool
+               ) -> tuple[list[float], list[float], list[float], str]:
+    """(hits, re-framing cuts, hits that get a sound, hit look) of a scene, for the render and its previews.
+    `motion` (VideoScript.motion): "" = punchy; "clean" = punchy words get a soft push only (no flash, shake or
+    forced hook hit), and only the words the script marks are heard; "measured" = every scene calm."""
+    clean = motion == "clean"
+    calm = scene.calm in ("auto", "on") or (motion == "measured" and scene.calm != "off")
+    hits = impacts(words, scene.impacts, length, hook=first and not clean, auto=not calm)
+    heard = impacts(words, scene.impacts, length, auto=False) if clean else hits
+    if scene.hit_style == "none":  # "no hit": no hit sound either
+        heard = []
+    slower = 1.8 if calm else CLEAN_CUT_EVERY if clean else 1
+    reframes = [] if cutaways else cuts(length, hits, (CUT_EVERY if still else 2.6) * slower)
+    return hits, reframes, heard, scene.hit_style or ("soft" if clean else "")
+
+
 def sound_times(hits: list[float]) -> list[float]:
     """Of all the video's hits (seconds from its start), the ones that also get a sound effect: the hook's, then
     others SOUND_GAP apart, MAX_SOUNDS in all (a boom on every word would be noise)."""

@@ -110,16 +110,14 @@ def make(script, lang: str, voice: str, rate: str, start: float, seconds: float,
             footage = _own(scene.media)
             if not footage:
                 notes.append(f"Scene {i + 1} has no footage yet, so it's on a plain background.")
-            calm = scene.calm in ("auto", "on") or (script.motion == "measured" and scene.calm != "off")
-            hits = pacing.impacts(words, scene.impacts, length, hook=i == 0, auto=not calm)
-            broll = [(small(path), b.at * f, b.duration * f, b.fade, b.speed) for b in scene.broll
+            broll = [(small(path), b.at * f, b.duration * f, b.fade, b.speed, b.start) for b in scene.broll
                      for f in [length / b.basis if b.basis > 0 else 1.0]
                      if (path := _own(b.media)) and b.duration > 0 and b.at * f < length]
             still = footage is not None and footage.suffix.lower() in IMAGE_EXTS
-            cuts = [] if broll else pacing.cuts(length, hits, (pacing.CUT_EVERY if still else 2.6) * (1.8 if calm else 1))
+            hits, cuts, _, hit_style = pacing.scene_edit(words, scene, length, script.motion, i == 0, still, bool(broll))
             render_scene(small(footage), mp3, length, out, size=SIZE, start=max(scene.media_start, 0.0), layout=scene.layout,
                          footage2=small(_own(scene.media2) or footage), broll=broll, bright=i == 0, impacts=hits, cuts=cuts,
-                         speed=scene.speed, look=script.look, hit_style=scene.hit_style)
+                         speed=scene.speed, look=script.look, hit_style=hit_style, clean=script.motion == "clean")
             return out
 
         starts = [sum(length for _, _, length in timed[:i]) for i in range(len(timed))]

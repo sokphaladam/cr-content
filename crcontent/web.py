@@ -3886,7 +3886,7 @@ class PacingScene(BaseModel):
 
 class PacingRequest(BaseModel):
     scenes: list[PacingScene] = Field(default_factory=list, max_length=200)
-    motion: str = ""  # the project's motion style ("measured": every scene calm unless switched off)
+    motion: str = ""  # the project's motion style (pacing.scene_edit)
 
 
 @app.post("/api/pacing")
@@ -3900,9 +3900,8 @@ def scene_pacing(req: PacingRequest):
     out = []
     for i, s in enumerate(req.scenes):
         words = [SimpleNamespace(text=str(w.get("text", "")), start=float(w.get("start") or 0)) for w in s.words]
-        calm = s.calm in ("auto", "on") or (req.motion == "measured" and s.calm != "off")
-        impacts = pacing.impacts(words, s.impacts, s.length, hook=i == 0, auto=not calm)
-        cuts = [] if s.broll else pacing.cuts(s.length, impacts, (pacing.CUT_EVERY if s.still else 2.6) * (1.8 if calm else 1))
+        scene = SimpleNamespace(calm=s.calm, impacts=s.impacts, hit_style="")
+        impacts, cuts, _, _ = pacing.scene_edit(words, scene, s.length, req.motion, i == 0, s.still, s.broll)
         out.append({"impacts": impacts, "cuts": cuts})
     return {"scenes": out}
 

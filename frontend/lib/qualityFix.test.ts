@@ -45,3 +45,9 @@ test("an applied fix is one undo step", () => {
   const after = applyFix(before, check({ fix: { label: "Move", captions: { y: 0.62 } } }), kept);
   assert.equal(history.undo(after), before);
 });
+
+test("a scene fix changes that scene only", () => {
+  const out = applyFix(draft(), check({ scene: 1, fix: { label: "Start it at 5.2 s", scene: { media_start: 5.2 } } }), kept);
+  assert.equal((out.scenes[2] as { media_start?: number }).media_start, 5.2);
+  assert.equal("media_start" in out.scenes[0], false);
+});

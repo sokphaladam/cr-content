@@ -41,7 +41,7 @@ def test_short_scenes_cut_main_and_cutaways(plan, monkeypatch, tmp_path):
     assert first["media"] == "a.mp4" and first["motion"] == ""  # a project path; a video needs no camera move
     # after shot 1 + shot 2 it replaces; timed on the plan's 4.5 s estimate (the render stretches it to the voice)
     assert first["broll"] == [{"media": "b.jpg", "at": 2.5, "duration": 2.5, "fade": 0, "sound": "", "speed": 1.0,
-                              "basis": 4.5}]
+                              "start": 0, "basis": 4.5}]
     assert second["media"] == "c.jpg" and second["motion"] == "pan_left" and second["broll"] == []
     assert notes[0] == "Put the plan's footage in 2 scenes."
     again, _ = plan_render.short_scenes(plan, out)  # applying twice is the same (the plan's files are its own)
@@ -78,7 +78,7 @@ def test_long_scene_clip_cuts_by_weight(monkeypatch, tmp_path):
     chosen = {"source": "pexels", "file": str(tmp_path / "a.mp4"),
               "parts": [str(tmp_path / n) for n in ("a.mp4", "b.mp4", "c.mp4")], "weights": [1, 1, 2]}
     video.scene_clip(chosen, 8.0, tmp_path / "o.mp4", (1920, 1080))
-    (_, at1, d1, _, _), (_, at2, d2, _, _) = calls[0]["broll"]
+    (_, at1, d1, *_), (_, at2, d2, *_) = calls[0]["broll"]
     assert (at1, at2) == (2.0, 4.0) and round(d1, 2) == 2.05 and d2 == 4.5
     video.scene_clip({**chosen, "weights": None}, 9.0, tmp_path / "o.mp4", (1920, 1080))  # a montage: even cuts
     assert [b[1] for b in calls[1]["broll"]] == [3.0, 6.0]
