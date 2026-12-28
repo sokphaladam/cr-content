@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Clip } from "./api.ts";
-import { audible, captionBlocks, duplicate, duplicateIn, makeClip, moveTo, newId, nudge, pasteAt, replace, rippleDelete, snap, snapTargets, split, splitAt, trimEnd, trimStart } from "./clips.ts";
+import { audible, captionBlocks, clampStart, duplicate, duplicateIn, makeClip, moveTo, newId, nudge, pasteAt, replace, rippleDelete, snap, snapTargets, speedToEnd, split, splitAt, trimEnd, trimStart } from "./clips.ts";
 
 const sound = (over: Partial<Clip> = {}) => makeClip([], "sfx", 2, { sound: "impact", duration: 1, ...over });
 
@@ -120,4 +120,14 @@ test("captions on the timeline: grouped like the preview, cut words dropped, shi
   assert.ok(Math.abs(blocks[0].end - 11.1) < 1e-9); // "c" at 2.1 s, less the 1 s cut
   assert.ok(Math.abs(blocks[1].end - 12.05) < 1e-9); // 0.15 s past "d"
   assert.deepEqual(captionBlocks({ start: 0, cuts: [], voice: null }, 3), []);
+});
+
+test("a scene's footage start and end stay inside the clip and the speed range", () => {
+  assert.equal(clampStart(11, 3, 47), 11);
+  assert.equal(clampStart(46, 3, 47), 44); // else it would loop back to the clip's first frames
+  assert.equal(clampStart(1, 3, 2), 0); // a clip shorter than the scene
+  assert.equal(speedToEnd(11, 14, 3), 1);
+  assert.equal(speedToEnd(11, 17, 3), 2);
+  assert.equal(speedToEnd(11, 40, 3), 3);
+  assert.equal(speedToEnd(11, 5, 3), 0.25); // an end before the start
 });

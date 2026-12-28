@@ -314,8 +314,22 @@ def _scheduler(pipe, name: str):
                                                    algorithm_type="dpmsolver++")
 
 
+def _release_whisper() -> None:
+    """Take the word-timing model a voiceover left on the GPU off it: next to SDXL and IP-Adapter it doesn't fit in
+    12 GB, and Windows then swaps video memory to system memory, which makes each step many times slower."""
+    from . import align
+
+    if align._model is not None:
+        import gc
+
+        align.release()
+        gc.collect()
+        _empty_cache()
+
+
 def _load(style: str, log=print):
     global _pipe, _pipe_style, _parked, _parked_style
+    _release_whisper()
     if _pipe is not None and _pipe_style == style:
         return _pipe
     import torch

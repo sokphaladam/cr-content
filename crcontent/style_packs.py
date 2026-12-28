@@ -12,6 +12,7 @@ Graphic: line wins (redrawn in the pack's look). Nothing is applied here: the ed
 the ticked ones as clips with origin "pack", replaced when the pack is applied again.
 """
 import re
+import time
 from pathlib import Path
 
 from . import edit_director as ed
@@ -127,6 +128,32 @@ def subject_photo(script, name: str):
     return (named or [p for _, p in pics] or [None])[0]
 
 
+DRAWING_PART = 0.9  # how much of the progress bar the line drawing takes: the scenes after it are instant
+
+
+def drawing_status(status, clock=time.monotonic):
+    """(log, step) for drawings.make that tell `status` what the generator is doing: loading, then each step with
+    the time left (measured from the first step on, so the model's loading time doesn't count)."""
+    first: list[float] = []
+
+    def log(line: str) -> None:
+        print(line)
+        text = line.strip().rstrip(".…")
+        if text.startswith(("loading", "moving", "downloading")):
+            status(f"Line drawing: {text}…")
+
+    def step(phase: str, done: int, total: int) -> None:
+        if not first:
+            first.append(clock())
+        left = ""
+        if 1 < done < total:
+            sec = (clock() - first[0]) / (done - 1) * (total - done)
+            left = f" · about {round(sec / 60)} min left" if sec >= 90 else f" · about {max(round(sec), 1)} s left"
+        status(f"Line drawing: step {done} of {total}{left}", done / total * DRAWING_PART)
+
+    return log, step
+
+
 def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", end_card: bool = True,
             wide: bool = False, status=lambda text, frac=None: None) -> dict:
     """{beats: [{scene, phase, role, tension, source, gets, skipped}], decisions (EditPlan's shape), gaps, notes}.
@@ -154,8 +181,9 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
     drawing = ""
     if hist:  # one line drawing of the topic for the hook page and the end card (local generator, free)
         from . import drawings
-        status("Drawing the topic's line drawing (local generator)…")
-        drawing = drawings.make(subject_full or place_name or script.title, subject_photo(script, name))
+        status("Line drawing: waiting for the GPU…")
+        log, step = drawing_status(status)
+        drawing = drawings.make(subject_full or place_name or script.title, subject_photo(script, name), log=log, step=step)
     mine = [c for c in script.clips if c.track == "graphics" and c.origin != "pack"]
     taken = [(c.start, c.start + c.duration, c.template) for c in mine]
     if wide:  # a chapter's title card ("#3 SHARK") fills its scene's first seconds
@@ -179,7 +207,8 @@ def propose(script, plan, lengths: list[float], pack: str = "wildlife_poster", e
             decisions.append(d)
 
     for i, sc in enumerate(script.scenes):
-        status(f"Picking scene {i + 1} of {n}'s graphic", i / n)
+        base = DRAWING_PART if hist else 0
+        status(f"Picking scene {i + 1} of {n}'s graphic", base + (1 - base) * i / n)
         L, s0, b = lengths[i], starts[i], bs[i]
         row = {"scene": i, "phase": b["phase"], "role": b["role"], "tension": b["tension"], "source": b["source"],
                "gets": "", "skipped": ""}

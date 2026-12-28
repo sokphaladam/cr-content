@@ -198,3 +198,9 @@ export function rippleDelete(clips: Clip[], ids: string[]): Clip[] {
       return shift ? touched({ ...c, start: r(Math.max(0, c.start - shift)) }) : c;
     });
 }
+
+/** The latest a scene's footage can start and still fill the scene before its clip runs out (and loops). */
+export const clampStart = (at: number, window: number, clip: number): number => r(Math.max(0, Math.min(at, clip - window)));
+
+/** The speed that makes a scene `length` seconds long end at `end` in its clip, within the Speed menu's range. */
+export const speedToEnd = (start: number, end: number, length: number): number => r(Math.min(3, Math.max(0.25, (end - start) / length)));
