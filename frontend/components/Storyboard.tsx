@@ -1157,6 +1157,7 @@ export function Storyboard({
           scene={activeScene}
           index={activeIndex}
           total={draft.scenes.length}
+          length={lengths[activeScene.uid] ?? 0}
           lang={draft.lang}
           active={false}
           listenState={listenState(activeScene.uid)}

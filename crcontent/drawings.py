@@ -39,10 +39,10 @@ def ink(image):
     return out
 
 
-def make(subject: str, reference: Path | None = None, log=print) -> str:
+def make(subject: str, reference: Path | None = None, log=print, step=None) -> str:
     """The drawing's name ("" when the local generator or its flat look isn't set up, or the drawing fails).
     `reference`: a real photo of the subject (the video's own) for the drawing to copy its look from, so a named
-    person or object is drawn as itself, not as a generic one."""
+    person or object is drawn as itself, not as a generic one. `step`: told each drawing step (imagegen.step_hook)."""
     subject = subject.strip()
     if not subject:
         return ""
@@ -58,8 +58,13 @@ def make(subject: str, reference: Path | None = None, log=print) -> str:
     try:
         from PIL import Image
 
-        drawn = imagegen.generate(PROMPT.format(subject=subject), "flat", (1024, 1024), hires=False,
-                                reference=reference, log=log)
+        with imagegen._lock:  # the hook is shared: set it only once the GPU is ours
+            before, imagegen.step_hook = imagegen.step_hook, step
+            try:
+                drawn = imagegen.generate(PROMPT.format(subject=subject), "flat", (1024, 1024), hires=False,
+                                          reference=reference, log=log)
+            finally:
+                imagegen.step_hook = before
         DIR.mkdir(parents=True, exist_ok=True)
         ink(Image.open(drawn)).save(DIR / name)
         imagegen.unload_later()

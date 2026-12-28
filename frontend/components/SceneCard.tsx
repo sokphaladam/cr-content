@@ -3,6 +3,7 @@
 import { ArrowDown, ArrowUp, Clapperboard, Film, ImageIcon, Palette, Pause, Play, RefreshCw, Search, Sparkles, Trash2, Type, Upload, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, fileUrl, type ArtStatus, type ArtStyle, type ArtSubject, type BRoll, type Lang, type Scene, type StockResult, type TextOverlay } from "@/lib/api";
+import { clampStart, speedToEnd } from "@/lib/clips";
 import { isImagePath } from "@/lib/format";
 import { ScenePicture } from "./ArtControls";
 import { Button, Chip, DropZone, IconButton, Segmented, Spinner } from "./ui";
@@ -280,6 +281,36 @@ export function SecondsInput({ label, value, onChange, min = 0 }: { label: strin
   );
 }
 
+/** Play the scene's clip and mark where the scene starts and ends in it. The voice sets the scene's length, so the end
+ *  is kept as the clip's speed (as in the Shorts pre-flight trim). */
+function ClipRange({ scene, length, onChange }: { scene: DraftScene; length: number; onChange: (patch: Partial<Scene>) => void }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [clip, setClip] = useState(0);
+  const split = scene.layout === "split"; // a split always plays at normal speed
+  const speed = split ? 1 : scene.speed || 1;
+  const start = scene.media_start ?? 0;
+  return (
+    <div className="grid gap-2">
+      <video ref={video} src={fileUrl(scene.media)} controls muted playsInline preload="metadata" aria-label="The scene's clip"
+        onLoadedMetadata={(e) => { setClip(e.currentTarget.duration); e.currentTarget.currentTime = start; }} className="max-h-56 w-full rounded-lg bg-media" />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" disabled={!clip} onClick={() => onChange({ media_start: clampStart(video.current!.currentTime, Math.max(length * speed, 0.5), clip) })}>
+          Start here
+        </Button>
+        {!split && (
+          <Button size="sm" disabled={!clip || !length} onClick={() => onChange({ speed: speedToEnd(start, video.current!.currentTime, length) })}>
+            End here
+          </Button>
+        )}
+        <span role="status" className="text-sm text-ink-soft tabular-nums">
+          {length ? `Plays ${start.toFixed(1)}s to ${(start + length * speed).toFixed(1)}s at ${speed}x` : `Starts at ${start.toFixed(1)}s. The end can be set once the voice is ready`}
+        </span>
+      </div>
+      <p className="m-0 text-xs text-ink-soft">Pause where you want, then set the start first. The scene lasts as long as its voice, so a later or earlier end plays the clip faster or slower (0.25x to 3x).</p>
+    </div>
+  );
+}
+
 export function SceneCard({
   scene,
   index,
@@ -299,6 +330,7 @@ export function SceneCard({
   artSubject,
   usedMedia,
   activeItem = null,
+  length = 0,
 }: {
   scene: DraftScene;
   index: number;
@@ -318,7 +350,9 @@ export function SceneCard({
   usedMedia?: string[]; // what the other scenes show
   activeItem?: { list: "broll" | "texts"; k: number } | null; // the clip selected in the timeline or preview
   artStatus?: ArtStatus | null;
+  length?: number; // the scene's seconds on the timeline (0 = not voiced yet)
 }) {
+  const [ranging, setRanging] = useState(false);
   const [pickFor, setPickFor] = useState<PickTarget | null>(null);
   const [status, setStatusState] = useState<{ text: string; error?: boolean }>({ text: "" });
   const setStatus = (text: string, error = false) => setStatusState({ text, error });
@@ -494,11 +528,16 @@ export function SceneCard({
             <label className="flex items-center gap-1.5 text-sm">
               <span className="field-label">Speed</span>
               <select value={scene.speed || 1} onChange={(e) => onChange({ speed: Number(e.target.value) })} className="rounded border border-line bg-panel px-1 py-0.5 text-sm">
-                {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((v) => (
+                {[...new Set([0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, scene.speed || 1])].sort((a, b) => a - b).map((v) => (
                   <option key={v} value={v}>{v}x</option>
                 ))}
               </select>
             </label>
+          )}
+          {scene.media && !isImagePath(scene.media) && (
+            <Button size="sm" variant="ghost" aria-expanded={ranging} onClick={() => setRanging(!ranging)}>
+              Start / End
+            </Button>
           )}
           {(scene.media_start ?? 0) > 0 && (
             <button type="button" className="cursor-pointer bg-transparent p-0 text-sm text-ink-soft underline" onClick={() => onChange({ media_start: 0 })}>
@@ -506,6 +545,7 @@ export function SceneCard({
             </button>
           )}
         </div>
+        {ranging && scene.media && !isImagePath(scene.media) && <ClipRange key={scene.media} scene={scene} length={length} onChange={onChange} />}
 
         <div className="-ml-2.5 flex flex-wrap items-center gap-1">
           <Button size="sm" variant="ghost" onClick={onListen} aria-label={`Listen to scene ${index + 1}`} icon={<ListenIcon className={listenState === "loading" ? "size-3.5" : "size-3.5 fill-current"} />}>

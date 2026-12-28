@@ -45,7 +45,7 @@ def test_your_graphics_stay_and_block_the_spot():
 
 def test_history_pack_draws_figures_only_with_a_source_and_never_says_solved(monkeypatch):
     from crcontent import drawings
-    monkeypatch.setattr(drawings, "make", lambda subject, reference=None, log=print: "")  # no GPU in tests
+    monkeypatch.setattr(drawings, "make", lambda subject, reference=None, **_: "")  # no GPU in tests
     six = (*SIX[:5], "No one knows what happened to them.")
     out = sp.propose(script(*six, texts=["THE LIGHTHOUSE WENT DARK", "", "", "", "", ""]), None, [4, 5, 5, 5, 5, 8],
                      pack="history_paper")
@@ -57,6 +57,29 @@ def test_history_pack_draws_figures_only_with_a_source_and_never_says_solved(mon
     assert any("line drawing" in n for n in out["notes"])
     for d in out["decisions"]:
         assert gt.validate(d["clip"]["template"], d["clip"]["props"])[1] == [], d["clip"]["template"]
+
+
+def test_the_drawing_reports_loading_then_each_step_with_the_time_left():
+    said, now = [], iter([10.0, 12.0, 100.0]).__next__
+    log, step = sp.drawing_status(lambda text, frac=None: said.append((text, frac)), clock=now)
+    log("      loading IP-Adapter")
+    log("      ! something else")
+    step("drawing", 1, 20)
+    step("drawing", 2, 20)
+    step("drawing", 10, 20)
+    step("drawing", 20, 20)
+    assert [t for t, _ in said] == ["Line drawing: loading IP-Adapter…", "Line drawing: step 1 of 20",
+                                    "Line drawing: step 2 of 20 · about 36 s left",
+                                    "Line drawing: step 10 of 20 · about 2 min left", "Line drawing: step 20 of 20"]
+    assert said[0][1] is None and said[-1][1] == sp.DRAWING_PART
+
+
+def test_drawing_takes_the_word_timing_model_off_the_gpu(monkeypatch):
+    from crcontent import align, imagegen
+    monkeypatch.setattr(align, "_model", object())
+    monkeypatch.setattr(imagegen, "_empty_cache", lambda: None)
+    imagegen._release_whisper()
+    assert align._model is None
 
 
 def test_the_drawing_copies_the_videos_own_photo_of_the_subject(tmp_path):
