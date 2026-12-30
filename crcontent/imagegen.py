@@ -314,22 +314,14 @@ def _scheduler(pipe, name: str):
                                                    algorithm_type="dpmsolver++")
 
 
-def _release_whisper() -> None:
-    """Take the word-timing model a voiceover left on the GPU off it: next to SDXL and IP-Adapter it doesn't fit in
-    12 GB, and Windows then swaps video memory to system memory, which makes each step many times slower."""
-    from . import align
-
-    if align._model is not None:
-        import gc
-
-        align.release()
-        gc.collect()
-        _empty_cache()
-
-
 def _load(style: str, log=print):
     global _pipe, _pipe_style, _parked, _parked_style
-    _release_whisper()
+    if device() == "cuda":  # elsewhere the word-timing model runs on the CPU
+        # a voiceover leaves that model on the GPU: next to SDXL and IP-Adapter it doesn't fit in 12 GB, and Windows
+        # then swaps video memory to system memory, which makes each step many times slower
+        from . import align
+
+        align.release()
     if _pipe is not None and _pipe_style == style:
         return _pipe
     import torch
@@ -620,25 +612,17 @@ def drawn(prompt: str, style: str, size: tuple[int, int], seed: int) -> Path | N
 _CFG_INPUTS = ["prompt_embeds", "add_text_embeds", "add_time_ids"]
 
 
-step_hook = None   # a caller that shows progress sets this: step_hook(phase, done, total), once per drawing step
-_phase = "drawing"
-
-
-def _report(done: int, total: int) -> None:
-    hook = step_hook
-    if hook:
-        try:
-            hook(_phase, done, total)
-        except Exception:   # progress is only for show: it must never stop a picture
-            pass
-
-
-def _guidance_until(fraction: float, image_embeds: list):
+def _guidance_until(fraction: float, image_embeds: list, phase: str, step):
     """A step callback that stops classifier-free guidance after `fraction` of the steps: from then on the UNet sees
     only the prompt half of the batch (diffusers' documented way to change guidance mid-run). `image_embeds`: the
-    IP-Adapter inputs the pipeline uses (see _run), halved too since they aren't among the callback's tensors."""
+    IP-Adapter inputs the pipeline uses (see _run), halved too since they aren't among the callback's tensors.
+    `step`: told step(phase, done, total) after each step."""
     def callback(pipe, i, t, kw):
-        _report(i + 1, pipe.num_timesteps)
+        if step:
+            try:
+                step(phase, i + 1, pipe.num_timesteps)
+            except Exception:   # progress is only for show: it must never stop a picture
+                pass
         if i == int(pipe.num_timesteps * fraction):
             pipe._guidance_scale = 0.0
             for k in _CFG_INPUTS:
@@ -650,26 +634,27 @@ def _guidance_until(fraction: float, image_embeds: list):
     return callback
 
 
-def _run(pipe, guided: float, **kwargs):
+def _run(pipe, guided: float, phase: str = "", step=None, **kwargs):
     """pipe(**kwargs) with guidance switched off after `guided` of the steps; returns the picture."""
     image_embeds: list = []
     if kwargs.get("ip_adapter_image") is not None:  # keep hold of the list the pipeline loops over
         prepare = pipe.prepare_ip_adapter_image_embeds
         pipe.prepare_ip_adapter_image_embeds = lambda *a, **k: image_embeds.append(prepare(*a, **k)) or image_embeds[-1]
     try:
-        return pipe(**kwargs, callback_on_step_end=_guidance_until(guided, image_embeds),
+        return pipe(**kwargs, callback_on_step_end=_guidance_until(guided, image_embeds, phase, step),
                     callback_on_step_end_tensor_inputs=_CFG_INPUTS).images[0]
     finally:
         pipe.__dict__.pop("prepare_ip_adapter_image_embeds", None)
 
 
 def generate(prompt: str, style: str, size: tuple[int, int], seed: int | None = None, hires: bool = True,
-             negative: str = "", reference: Path | None = None, log=print) -> Path:
+             negative: str = "", reference: Path | None = None, log=print, step=None) -> Path:
     """One picture of `prompt` in a look from STYLES, shaped for a frame of `size` (it's cropped to fit later).
 
     `seed` fixes the result (the same seed and prompt give the same picture); None derives one from the prompt.
     `hires`: redraw HIRES_SCALE x bigger for detail (about twice as slow). Cached: the same request comes straight back.
     `reference`: a real photo of the subject for IP-Adapter to copy its look from.
+    `step`: for showing progress, called step(phase, done, total) after each drawing step (phase "drawing", then "detail").
     """
     if style not in STYLES:
         raise ValueError(f"Unknown art style {style!r}")
@@ -703,18 +688,15 @@ def generate(prompt: str, style: str, size: tuple[int, int], seed: int | None = 
                                     FLAT_NEGATIVE if _flat(prompt, style) else "") if x)
         # on a Mac the seed's noise comes from the CPU: diffusers' advice, for the same picture every time
         generator = torch.Generator("cuda" if device() == "cuda" else "cpu").manual_seed(seed)
-        global _phase
-        _phase = "drawing"
-        image = _run(pipe, CFG_UNTIL[0], prompt=full_prompt(prompt, style), negative_prompt=neg, width=w, height=h,
-                     num_inference_steps=spec["steps"], guidance_scale=spec["cfg"], generator=generator, **ip)
+        image = _run(pipe, CFG_UNTIL[0], "drawing", step, prompt=full_prompt(prompt, style), negative_prompt=neg,
+                     width=w, height=h, num_inference_steps=spec["steps"], guidance_scale=spec["cfg"], generator=generator, **ip)
         if hires:
             # the same modules, not from_pipe(): that made a second copy of the model (14 GB on a 12 GB card)
-            _phase = "detail"
             refine = StableDiffusionXLImg2ImgPipeline(**pipe.components)
             refine.set_progress_bar_config(disable=True)
             image = image.resize((round(w * HIRES_SCALE / 8) * 8, round(h * HIRES_SCALE / 8) * 8), resample=3)  # bicubic
-            image = _run(refine, CFG_UNTIL[1], prompt=full_prompt(prompt, style), negative_prompt=neg, image=image,
-                         strength=0.38, num_inference_steps=HIRES_STEPS, guidance_scale=spec["cfg"],
+            image = _run(refine, CFG_UNTIL[1], "detail", step, prompt=full_prompt(prompt, style), negative_prompt=neg,
+                         image=image, strength=0.38, num_inference_steps=HIRES_STEPS, guidance_scale=spec["cfg"],
                          generator=generator, **ip)
         GEN_CACHE.mkdir(parents=True, exist_ok=True)
         tmp = out.with_suffix(".part.png")

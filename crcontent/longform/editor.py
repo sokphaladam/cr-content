@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 
 from ..config import CACHE_DIR, ROOT
+from ..styles import clean_adjust
 from ..tts import Word
 from .. import voiceover
 from . import FOOTAGE_PARTIAL, VOICE_PARTIAL
@@ -129,6 +130,7 @@ def draft(job: Path) -> dict:
             **({} if spoken or stale else {"seconds": round(length, 2)}),
             "speed": (chosen.get("speeds") or [1.0])[0],
             "media_start": _start(chosen),
+            **{k: chosen[k] for k in ENHANCE if k in chosen},
             "source_n": scene.n,  # which job scene it is (apply() matches edits back by it)
             **({"chapter": starts[scene.n]} if scene.n in starts else {}),
             **({"transition": _cut_in(ordered[k - 1])} if k else {}),  # the chapter label the preview shows
@@ -237,6 +239,9 @@ def _abs(media: str) -> str:
     return str(Path(media) if Path(media).is_absolute() else (ROOT / media).resolve())
 
 
+ENHANCE = ("look", "adjust", "stabilize", "smooth", "background")  # a scene's own colour and clip fixes, as video.scene_clip reads them
+
+
 def _footage(chosen: dict, scene: dict, length: float) -> dict:
     """`chosen` with the editor's footage edits: another clip, where it starts, its speed, and the cutaways."""
     chosen = dict(chosen)
@@ -273,6 +278,12 @@ def _footage(chosen: dict, scene: dict, length: float) -> dict:
     start = float(scene.get("media_start") or 0)
     if start != first:
         chosen["start"] = round(start, 2)
+    for k in ENHANCE:
+        value = clean_adjust(scene.get(k)) if k == "adjust" else scene.get(k)
+        if value:
+            chosen[k] = value
+        else:  # left out, so a scene without them keeps its clip's key
+            chosen.pop(k, None)
     return chosen
 
 

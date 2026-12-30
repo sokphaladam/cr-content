@@ -550,7 +550,7 @@ def _zoom_reach(motion: str, parallax: float, beats: bool, cuts: bool, impacts: 
 
 def render_shot(image: Path, length: float, out: Path, *, size: tuple[int, int] = (WIDTH, HEIGHT),
                 motion: str = "push_in", effects: tuple[str, ...] | list[str] = (), beats: list[float] = (),
-                voice: Path | None = None, look: str = "", seed: int = 0, parallax: float = 1.0,
+                voice: Path | None = None, look: str = "", adjust: dict | None = None, seed: int = 0, parallax: float = 1.0,
                 tape: str = "", wear: float = 0.0, frame: str = "full", stamp: str = "", fade: bool = False,
                 impacts: list[float] = (), cuts: list[float] = (), focus: tuple[float, float] | None = None,
                 hit_style: str = "",
@@ -562,7 +562,7 @@ def render_shot(image: Path, length: float, out: Path, *, size: tuple[int, int] 
     flash, a colour split and a shockwave ring from the subject. cuts: seconds to cut to a new framing of the
     picture (punch-ins on the subject at different sizes), so a held picture still changes every 1-2 s. focus: where
     the subject is (-1..1 grid units; from Gemini's check of the picture), else it's found from the depth map.
-    voice: the shot's audio (silent without). look: a colour grade (styles.LOOKS).
+    voice: the shot's audio (silent without). look: a colour grade (styles.LOOKS); adjust: the sliders on it.
     parallax: strength of the 3D moves (0 = flat).
     tape: an old-tape treatment (TAPES); wear: 0..1, how worn that tape is; frame: "4:3" shows the shot as a home
     video on a dark screen inside the frame (FRAMES); stamp: the camcorder's date ("MAY 31 1998"; with tape play or
@@ -648,11 +648,9 @@ def render_shot(image: Path, length: float, out: Path, *, size: tuple[int, int] 
     prev = None
 
     frames = max(round(length * FPS), 1)
-    grade = CLEAN_GRADE + ","  # no darkening (captions have their own outline/box): true blacks
-    if look:
-        from .styles import look_filter
+    from .styles import adjust_filter, look_filter
 
-        grade = look_filter(look) + ","
+    grade = (look_filter(look) if look else CLEAN_GRADE) + adjust_filter(adjust) + ","  # no darkening: true blacks
     audio_in = ["-i", str(voice)] if voice else ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
     log = out.with_suffix(".ffmpeg.log")
     with open(log, "w", encoding="utf-8", errors="replace") as err:

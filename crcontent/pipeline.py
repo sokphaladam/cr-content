@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import art, fx, pacing, sfx, thumbs, voiceover
+from . import art, cutout, fx, pacing, sfx, thumbs, voiceover
 from .captions import THUMB_STYLES, build_ass, build_thumbnail_ass, overlay_lines
 from .captions import _bare as _bare_word
 from .config import ASSETS_DIR, LANGS, OUTPUT_DIR, ROOT, SCENE_PAD_SEC, frame_size, orientation
@@ -873,11 +873,11 @@ def subject_reference(subject: str, log: Callable[[str], None] = print) -> Path 
 
 
 def draw_checked(prompt: str, style: str, size: tuple[int, int], seed: int | None = None, subject: str = "",
-                 avoid: str = "", log: Callable[[str], None] = print) -> tuple[Path, int, int | None, str]:
+                 avoid: str = "", log: Callable[[str], None] = print, step=None) -> tuple[Path, int, int | None, str]:
     """Draw a scene picture; when it shows the video's real `subject` ("name: visible features"), it is drawn from a
     real photo of it (subject_reference) and Gemini checks it looks right; a wrong one is drawn again with another seed
     (MAX_TAKES at most, the best kept). `avoid`: what the image model must not draw instead (its negative prompt).
-    Returns (picture, seed, score or None, problem)."""
+    `step`: see imagegen.generate. Returns (picture, seed, score or None, problem)."""
     from . import director, imagegen
 
     seed = seed or imagegen.default_seed(prompt)
@@ -892,7 +892,7 @@ def draw_checked(prompt: str, style: str, size: tuple[int, int], seed: int | Non
     best: tuple[Path, int, int | None, str] | None = None
     for take in range(MAX_TAKES if checking else 1):
         s = seed if take == 0 else imagegen.default_seed(f"{prompt}\n{seed}\n{take}")
-        path = imagegen.generate(prompt, style, size, seed=s, negative=avoid, reference=reference, log=log)
+        path = imagegen.generate(prompt, style, size, seed=s, negative=avoid, reference=reference, log=log, step=step)
         if not checking:
             return path, s, None, ""
         try:
@@ -2289,6 +2289,10 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
         impacts, cuts, heard, hit_style = pacing.scene_edit(words, scene, length, script.motion, i == 0, still, bool(broll))
         hits += [scene_at + t for t in heard]
         scene_at += length
+        shot, start, stabilize = cutout.swap(picked[i], max(scene.media_start, 0.0), length, scene.speed, scene.background,
+                                             size, scene.layout, scene.stabilize, log)
+        # where the subject was checked to be: not once it's cut out (the picture may be cropped around it)
+        focus = subject_focus(picked[i]) if shot == picked[i] else None
         if still and scene.layout == "fill" and not broll and fx.available():
             # pictures get a real camera move (3D parallax where planned) and effects instead of a flat zoom
             # no vignette on the opening shot: it should look bright in the feed
@@ -2299,18 +2303,20 @@ def make_video(topic: str | None = None, *, script_path: Path | None = None, lan
                 # picture and eats the encoder's bitrate)
                 effects = [e for e in scene.effects if e == "flash"]
             cycle = MEASURED_CYCLE if script.motion == "measured" else MOTION_CYCLE
-            fx.render_shot(picked[i], length, clip, size=size, motion=scene.motion or cycle[i % len(cycle)],
+            fx.render_shot(shot, length, clip, size=size, motion=scene.motion or cycle[i % len(cycle)],
                            effects=effects,
-                           voice=mp3, seed=i, impacts=impacts, cuts=cuts, focus=subject_focus(picked[i]),
+                           voice=mp3, seed=i, impacts=impacts, cuts=cuts, focus=focus,
                            # flash = a hard cut into the scene; never on the opening frame (it's what the feed shows)
-                           beats=[0.0] if "flash" in scene.effects and i > 0 and not calm else [], look=script.look,
+                           beats=[0.0] if "flash" in scene.effects and i > 0 and not calm else [],
+                           look=scene.look or script.look, adjust=scene.adjust,
                            hit_style=hit_style)
             eye = None
         else:
-            eye = render_scene(picked[i], mp3, length, clip, size=size, start=max(scene.media_start, 0.0), layout=scene.layout,
+            eye = render_scene(shot, mp3, length, clip, size=size, start=start, layout=scene.layout,
                          footage2=second.get(i), broll=broll, bright=i == 0, impacts=impacts, cuts=cuts,
-                         speed=scene.speed, look=script.look, hit_style=hit_style, match=matched.get(i, ""), clean=clean,
-                         focus=((g[0] + 1) / 2, (g[1] + 1) / 2) if (g := subject_focus(picked[i])) else None,
+                         speed=scene.speed, look=scene.look or script.look, adjust=scene.adjust,
+                         stabilize=stabilize, smooth=scene.smooth, hit_style=hit_style, match=matched.get(i, ""), clean=clean,
+                         focus=((focus[0] + 1) / 2, (focus[1] + 1) / 2) if focus else None,
                          enter=eye)
         clips.append(clip)
     if hits:

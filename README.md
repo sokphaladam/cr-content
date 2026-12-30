@@ -75,6 +75,7 @@ Same steps, with macOS paths:
 brew install ffmpeg python    # and Node.js 20.9+ (Next.js refuses older versions)
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt -r requirements-build.txt
+.venv/bin/python scripts/fetch_ffmpeg.py   # FFmpeg that can draw captions (Homebrew's can't); used from its folder by itself
 npm install && (cd frontend && npm install)
 npm run dev                  # desktop app with hot reload
 npm run build                # → src-tauri/target/release/bundle/macos/Shorts Studio.app and bundle/dmg/*.dmg
@@ -190,6 +191,11 @@ so the caption look lives in two places: `crcontent/captions.py` and `frontend/c
 Neon, Minimal), font, size, outline (outline, box, shadow, glow), letter case, words shown at a time and the colours
 of the text, the spoken word and keywords. Drag the captions, the scene headline or any text overlay on the preview to
 move them; the render puts them in the same place (`script.captions`, `crcontent/styles.py` CaptionStyle).
+
+**Adjust** (left rail) is per scene: a filter, colour sliders, Stabilize, Smooth slow motion, and **Background** (the
+subject cut out and put on a blur, a colour or your own picture). Background removal runs on this computer: it needs OpenCV
+(`requirements-highlights.txt`; in the installed app, the AI add-on from Settings) and downloads a 176 MB model the first time
+(`crcontent/cutout.py`). Clips take several seconds per second of footage.
 
 **Timeline** (under the editor) shows the video on a time axis: each scene's footage as a filmstrip, B-roll and text
 tracks, and the voiceover's waveform. Click to jump, zoom with the slider. Drag a scene's left edge to start its

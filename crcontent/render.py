@@ -287,7 +287,8 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
                  bright: bool = False, impacts: list[float] = (), cuts: list[float] = (),
                  focus: tuple[float, float] | None = None, push: bool = False, speed: float = 1.0,
                  hit_style: str = "", enter: tuple[float, float] | None = None, match: str = "", clean: bool = False,
-                 track: bool = True) -> tuple[float, float] | None:
+                 track: bool = True, adjust: dict | None = None, stabilize: bool = False,
+                 smooth: bool = False) -> tuple[float, float] | None:
     """One scene: background cropped to `size` (9:16 by default) and looped/trimmed to the narration length.
 
     voice=None renders a silent track (music videos add the song in finalize); `start` skips into a video
@@ -305,7 +306,11 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
     stretch of the clip longer or shorter than the voice (trimmed with a start and an end) fits its length.
     `match`: a filter that brings the clip's colour toward the video's other clips (shot_match), before the look.
     `clean`: a clean edit (VideoScript.motion): gentle re-framing, enlarged clips sharpened, no pumped-up opening.
+    `adjust`: the scene's colour sliders (styles.ADJUST), after the look. `stabilize` takes the shake out of a video
+    clip; `smooth` draws in-between frames for a slowed one. Both leave a split layout and the cutaways alone.
     """
+    from .styles import adjust_filter
+
     W, H = size
     photo = bool(footage and footage.suffix.lower() in IMAGE_EXTS)
     exit_at = None
@@ -340,6 +345,7 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
         # clean: no darkening (it lifted nothing but haze and crushed nothing either); captions carry their own
         # outline and box, so they read on bright frames anyway
         grade = CLEAN_GRADE
+    grade += adjust_filter(adjust)
     def finish(clip: Path | None, matched: str) -> str:
         """A clip's own grade: matched to the others, the look, then crisp when it had to be enlarged."""
         steps = [matched, grade]
@@ -348,7 +354,14 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
         return ",".join(s for s in steps if s)
 
     base_grade = finish(footage, match) if layout != "split" else grade
-    retime = f"setpts=PTS/{speed:.4f}," if footage and not photo and abs(speed - 1.0) > 0.01 else ""
+    video = bool(footage and not photo)
+    smooth = smooth and video and speed < 0.99 and layout != "split"
+    retime = "deshake=rx=32:ry=32:edge=mirror," if video and stabilize else ""
+    if video and abs(speed - 1.0) > 0.01:
+        retime += f"setpts=PTS/{speed:.4f},"
+    if smooth:
+        # no bigger than the frame needs first: drawing 4K in-betweens takes several times as long
+        retime += f"scale={W}:{H}:force_original_aspect_ratio=increase:force_divisible_by=2,minterpolate=fps={FPS}:mi_mode=mci,"
     inputs = _media_input(footage, length, start, size)
     if layout == "split":
         inputs += _media_input(footage2, length, 0.0, size)
@@ -408,7 +421,7 @@ def render_scene(footage: Path | None, voice: Path | None, length: float, out: P
          # generations of loss
          *intermediate(),
          "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
-         str(out)], timeout=SCENE_TIMEOUT + SCENE_TIMEOUT_PER_SECOND * length)
+         str(out)], timeout=SCENE_TIMEOUT + SCENE_TIMEOUT_PER_SECOND * length * (20 if smooth else 1))  # in-betweens are slow to draw
     return exit_at
 
 

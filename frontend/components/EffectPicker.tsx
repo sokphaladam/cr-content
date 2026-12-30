@@ -2,8 +2,9 @@
 
 import { Player } from "@remotion/player";
 import { useEffect, useRef, useState } from "react";
-import { api, fileUrl, LONG_TRANSITIONS, TRANSITIONS, type CaptionStyle, type Clip, type Effect, type HitStyle, type Lang, type Motion, type Scene, type SceneTransition, type TimelineCatalog } from "@/lib/api";
+import { api, fileUrl, LONG_TRANSITIONS, TRANSITIONS, type Adjust, type CaptionStyle, type Clip, type Effect, type HitStyle, type Lang, type Motion, type Scene, type SceneTransition, type TimelineCatalog } from "@/lib/api";
 import type { DraftScene } from "./SceneCard";
+import { SPEEDS } from "@/lib/clips";
 import { isImagePath } from "@/lib/format";
 import { templateDefaults } from "@/lib/templates";
 import { useCatalog } from "./ClipInspector";
@@ -27,7 +28,7 @@ export function EffectsPanel({ edit, scene, footage, index, lang }: {
       </p>
       {clip && edit.patchClip
         ? <GraphicPicker clip={clip} cat={cat} lang={lang} captions={edit.captions} patch={(p) => edit.patchClip!(clip.id, p)} />
-        : <ScenePicker scene={scene} footage={footage} first={index === 0} look={edit.look ?? ""}
+        : <ScenePicker scene={scene} footage={footage} first={index === 0} look={scene.look || (edit.look ?? "")}
             patch={(p) => edit.patchScene(scene.uid, () => p)} />}
     </div>
   );
@@ -220,8 +221,8 @@ function ScenePicker({ scene, footage, first, look, patch }: {
         </Row>
         {hitRow}
         <Row title="Speed">
-          {[1, 0.75, 0.5].map((v) => (
-            <Chip key={v} label={v === 1 ? "Normal" : v === 0.5 ? "Slow motion" : "Slower"} on={speed === v} onPick={() => patch({ speed: v })} onHover={() => {}} />
+          {SPEEDS.map((v) => (
+            <Chip key={v} label={`${v}x`} on={speed === v} onPick={() => patch({ speed: v })} onHover={() => {}} />
           ))}
         </Row>
       </div>
@@ -231,7 +232,7 @@ function ScenePicker({ scene, footage, first, look, patch }: {
   const shownEffects = trial?.effects ?? effects;
   return (
     <div className="flex gap-3 rounded-xl border border-ink/10 bg-paper p-2.5">
-      <MiniShot media={footage!} motion={motion} effects={shownEffects} first={first} look={look} hit={trial?.hit ?? ""} />
+      <MiniShot media={footage!} motion={motion} effects={shownEffects} first={first} look={look} adjust={scene.adjust} hit={trial?.hit ?? ""} />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <p className="m-0 text-xs text-ink-soft">Hover to see it (made by the render, a few seconds), click to use it.</p>
         <Row title="Camera">
@@ -254,17 +255,17 @@ function ScenePicker({ scene, footage, first, look, patch }: {
 
 /** The scene's photo moving as the render will move it: a short clip the engine makes (cached), shortly after the
  *  hovered or chosen option settles. */
-function MiniShot({ media, motion, effects, first, look, hit }: {
-  media: string; motion: Motion | ""; effects: Effect[]; first: boolean; look: string; hit: HitStyle | "";
+function MiniShot({ media, motion, effects, first, look, adjust, hit }: {
+  media: string; motion: Motion | ""; effects: Effect[]; first: boolean; look: string; adjust?: Adjust; hit: HitStyle | "";
 }) {
   const [clip, setClip] = useState<{ key: string; url: string } | null>(null);
   const [error, setError] = useState("");
-  const key = JSON.stringify([media, motion, effects, first, look, hit]);
+  const key = JSON.stringify([media, motion, effects, first, look, adjust, hit]);
   useEffect(() => {
     let alive = true;
     const timer = window.setTimeout(() => {
       setError("");
-      api.previewSceneShot({ media, motion, effects, first, look, hit_style: hit })
+      api.previewSceneShot({ media, motion, effects, first, look, adjust, hit_style: hit })
         .then((m) => alive && setClip({ key, url: fileUrl(m.media) }))
         .catch((e) => alive && setError((e as Error).message));
     }, 350);

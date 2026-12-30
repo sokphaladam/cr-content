@@ -1,5 +1,6 @@
 """Build an .ass subtitle file: big centered captions with the spoken word highlighted."""
 import re
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from contextlib import contextmanager
@@ -41,10 +42,30 @@ def _esc(text: str) -> str:
     return text.replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", " ")
 
 
+@lru_cache(maxsize=64)
+def _libass_ratio(path: str) -> float:
+    """How much wider (> 1) or narrower libass draws the font at `path` than its hhea ascent+descent says: libass sizes
+    by the OS/2 win ascent+descent. 1.0 when unknown."""
+    try:
+        from fontTools.ttLib import TTFont
+
+        f = TTFont(path, lazy=True, fontNumber=0)
+        h, o = f["hhea"], f["OS/2"]
+        down = o.usWinDescent - (65536 if o.usWinDescent > 32767 else 0)  # Khmer MN's is a negative number
+        return (h.ascent - h.descent) / (o.usWinAscent + down)
+    except Exception:
+        return 1.0
+
+
+# Khmer signs drawn above or below their letter: no width of their own, though some fonts (macOS's) give them one
+KHMER_STACKED = re.compile("[\u17b7-\u17bd\u17c6\u17c9-\u17d3]")
+
+
 def _text_width(text: str, family: str, px: float, lang: str = "en", spacing: float = 0.0) -> float:
     """About how wide libass draws `text` in `family` at font size `px` (ASS sizes are the font's ascent+descent,
-    not its em, so PIL's width is scaled by em/(ascent+descent)). Falls back to an average glyph width when the font
-    file isn't found. Khmer is measured without shaping (subscripts counted as glyphs): a little wide, never short."""
+    not its em, so PIL's width is scaled by em/(ascent+descent), and up for a font libass draws bigger than that:
+    _libass_ratio). Falls back to an average glyph width when the font file isn't found. Khmer is measured without
+    shaping (subscripts counted as glyphs): mostly a little wide, up to 6% short."""
     from .styles import FONTS, font_path
 
     n = len(text)
@@ -56,7 +77,7 @@ def _text_width(text: str, family: str, px: float, lang: str = "en", spacing: fl
         if path:
             f = ImageFont.truetype(str(path), 200)
             asc, desc = f.getmetrics()
-            return f.getlength(text) * px / (asc + desc) + spacing * n
+            return f.getlength(KHMER_STACKED.sub("", text)) * px / (asc + desc) * max(1.0, _libass_ratio(str(path))) + spacing * n
     except Exception:
         pass
     return px * 0.56 * n + spacing * n
@@ -274,15 +295,9 @@ def _libass_scale(family: str, lang: str) -> float:
     shortcut: only the caption box uses it; _text_width's other callers were tuned by eye on the old widths."""
     from .styles import FONTS, font_path
 
-    try:
-        from fontTools.ttLib import TTFont
-
-        file = FONTS.get(lang, FONTS["en"]).get(family) or FONTS["en"].get(family, "")
-        f = TTFont(str(font_path(file)), lazy=True)
-        h, o = f["hhea"], f["OS/2"]
-        return min(1.0, (h.ascent - h.descent) / (o.usWinAscent + o.usWinDescent))
-    except Exception:
-        return 1.0
+    file = FONTS.get(lang, FONTS["en"]).get(family) or FONTS["en"].get(family, "")
+    path = font_path(file) if file else None
+    return min(1.0, _libass_ratio(str(path))) if path else 1.0
 
 
 def _soft_box(group, style, profile: LangProfile, px: int, family: str) -> tuple[str, set[int]]:

@@ -3,7 +3,7 @@
 import { ArrowLeftToLine, ChevronDown, Maximize2, ChevronUp, Copy, Eye, EyeOff, Keyboard, Lock, LockOpen, Plus, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { api, fileUrl, takeOf, TRANSITIONS, type Clip, type TrackName, type TrackState } from "@/lib/api";
-import { captionBlocks, duplicateIn, makeClip, moveTo, nudge, pasteAt, replace, rippleDelete, snap, SNAP_PX, snapTargets, splitAt, trackOf, trimEnd, trimStart } from "@/lib/clips";
+import { captionBlocks, duplicateIn, footageSpeed, makeClip, moveTo, nudge, pasteAt, replace, rippleDelete, snap, SNAP_PX, snapTargets, splitAt, trackOf, trimEnd, trimStart } from "@/lib/clips";
 import { houseProps, templateDefaults } from "@/lib/templates";
 import { soundLength, useCatalog } from "./ClipInspector";
 import { isImagePath, langCode } from "@/lib/format";
@@ -700,7 +700,7 @@ export function Timeline({
                   const s = seg.scene;
                   const strip = seg.footage ? strips[seg.footage] : null;
                   const photo = seg.footage && isImagePath(seg.footage);
-                  const speed = s.layout === "split" ? 1 : s.speed || 1;
+                  const speed = footageSpeed(s);
                   const frameW = strip && strip.duration ? (pps * strip.duration) / strip.frames / speed : 0; // faster footage packs more frames in
                   const dragged = drag?.kind === "scene" && drag.uid === s.uid;
                   return (

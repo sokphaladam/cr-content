@@ -5,7 +5,7 @@ import { useEyeTrack, useProxyMode, useProxySize, useSafeZone } from "@/lib/appe
 import { LiveGraphic, liveProps, useLiveGraphics } from "./LiveGraphic";
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { API_BASE, api, DEFAULT_CAPTIONS, TRANSITIONS, fileUrl, keyword, type CaptionStyle, type ChannelProfile, type Clip, type Host, type Lang, type Look, type MotionStyle, type Options, type Scene, type TextOverlay, type TrackName, type TrackState } from "@/lib/api";
-import { audible, trackOf } from "@/lib/clips";
+import { audible, footageSpeed, trackOf } from "@/lib/clips";
 import type { GraphicStill, LongPackage } from "@/lib/api";
 import { loadCaptionFonts } from "@/lib/captionFonts";
 import { HostItem } from "./HostPanel";
@@ -15,6 +15,7 @@ import { useMediaSync } from "@/lib/mediaSync";
 import { useProxy, type Proxy } from "@/lib/useProxy";
 import { MEASURED_CYCLE, MOTION_CYCLE, shotAt, shotTransform } from "@/lib/pacing";
 import { cutBefore, usePlayhead, type DraftTimeline, type Segment } from "@/lib/useDraftTimeline";
+import { adjustCss, adjustOverlays } from "@/lib/adjust";
 import { LOOK_CSS } from "./MusicVideoOptions";
 import { clock } from "./Transcript";
 import { Button, IconButton, Segmented, Spinner } from "./ui";
@@ -196,8 +197,7 @@ function Footage({ seg, offset, playing, look = "", pace, measured = false, clea
 }) {
   const scene = seg.scene;
   const src = seg.footage;
-  // the render retimes fill / fit footage only (render_scene's setpts), so a split plays at normal speed
-  const rate = scene.layout === "split" ? 1 : scene.speed || 1;
+  const rate = footageSpeed(scene);
   const time = offset * rate + (scene.media_start ?? 0);
   const tracked = scene.layout !== "split" && scene.layout !== "fit" && !(scene.broll ?? []).length;
   const points = useEyePoints(eye && tracked, src ?? "", scene.media_start ?? 0, Math.round(seg.length * 100) / 100, rate, landscape);
@@ -440,13 +440,17 @@ export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimelin
   const moveText = (k: number) => (x: number, y: number) =>
     edit?.patchScene(scene.uid, (s) => ({ texts: (s.texts ?? []).map((t, j) => (j === k ? { ...t, x, y } : t)) }));
 
+  // the scene's own filter over the project's look, then its sliders (render_scene's `look` and `adjust`)
+  const look = scene.look || edit?.look;
+  const graded = { filter: [look && LOOK_CSS[look], adjustCss(scene.adjust)].filter(Boolean).join(" ") || undefined };
+
   return (
     <div ref={frame} className="absolute inset-0">
       {/* the picture (footage and B-roll) as one layer, so a styled cut can draw over it like the render's */}
       <div className="absolute inset-0" style={cutLook}>
       {seg.footage || scene.layout === "split" ? (
-        <div className="absolute inset-0" style={edit?.look ? { filter: LOOK_CSS[edit.look] } : undefined}>
-          <Footage seg={seg} offset={offset} playing={playing} look={edit?.look} pace={pace[seg.index]} measured={edit?.motion === "measured"} clean={edit?.motion === "clean"}
+        <div className="absolute inset-0" style={graded}>
+          <Footage seg={seg} offset={offset} playing={playing} look={look} pace={pace[seg.index]} measured={edit?.motion === "measured"} clean={edit?.motion === "clean"}
             eye={!!edit && eye} landscape={!!edit?.landscape} />
         </div>
       ) : (
@@ -458,7 +462,9 @@ export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimelin
       )}
       {broll && (
         <div className="absolute inset-0 overflow-hidden">
-          <Media src={broll.media} time={(offset - broll.at) * (broll.speed || 1) + (broll.start ?? 0)} rate={broll.speed || 1} playing={playing} className={`object-cover ${edit?.motion === "clean" ? "contrast-[1.05] saturate-[1.1]" : "brightness-[0.94] saturate-[1.1]"}`} />
+          <div className="absolute inset-0" style={graded}>
+            <Media src={broll.media} time={(offset - broll.at) * (broll.speed || 1) + (broll.start ?? 0)} rate={broll.speed || 1} playing={playing} className={`object-cover ${look ? "" : edit?.motion === "clean" ? "contrast-[1.05] saturate-[1.1]" : "brightness-[0.94] saturate-[1.1]"}`} />
+          </div>
           {sel?.list === "broll" && sel.k === brollK && (
             <span className="pointer-events-none absolute inset-0 border-4 border-cobalt">
               <span className="absolute top-2 left-2 rounded bg-cobalt px-1.5 text-[3cqw] font-semibold text-white">B-roll {brollK + 1}</span>
@@ -466,6 +472,7 @@ export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimelin
           )}
         </div>
       )}
+      {(seg.footage || broll) && adjustOverlays(scene.adjust).map((o, k) => <div key={k} aria-hidden="true" className="pointer-events-none absolute inset-0" style={o} />)}
       </div>
       {/* graphics sit on the picture, under the headline, texts and captions: the render burns those in after */}
       {!trackOf(edit?.tracks, "graphics").hidden &&

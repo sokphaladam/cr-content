@@ -207,6 +207,9 @@ export type ReconstructionBrief = {
   prompt: string; negative: string;
 };
 
+/** A scene's colour sliders (crcontent/styles.py ADJUST), -100..100 or 0..100; left out = unchanged. */
+export type Adjust = Partial<Record<"brightness" | "contrast" | "saturation" | "warmth" | "fade" | "sharpen" | "vignette", number>>;
+
 export interface Scene {
   narration: string;
   visual_query: string;
@@ -233,6 +236,11 @@ export interface Scene {
   effects?: Effect[];
   sound?: string; // a sound effect as the scene starts (from a Director Plan)
   speed?: number; // playback speed of the scene's clip (0.5 = slow motion, from a Director Plan)
+  look?: Look | ""; // its own colour filter; "" = the project's look
+  adjust?: Adjust; // its colour sliders, on top of the look
+  background?: string; // the subject cut out, on "blur", a colour ("#1e90ff") or a picture's path; "" = its own
+  stabilize?: boolean; // a video clip: take the camera shake out (render only)
+  smooth?: boolean; // a slowed video clip: draw the in-between frames (render only)
   // calm: no automatic hits or flash, slower re-framing ("auto" = the Edit Director's, "on"/"off" = yours)
   calm?: "" | "auto" | "on" | "off";
   calm_note?: string;
@@ -2176,8 +2184,11 @@ export const api = {
     motion: string) =>
     request<{ scenes: { impacts: number[]; cuts: number[] }[] }>("/api/pacing", { method: "POST", json: { scenes, motion } }),
   /** A few seconds of a scene's photo with its camera move and effects, made by the render's own effects code. */
-  previewSceneShot: (body: { media: string; motion: Motion | ""; effects: Effect[]; look?: string; first?: boolean; hit_style?: string }) =>
+  previewSceneShot: (body: { media: string; motion: Motion | ""; effects: Effect[]; look?: string; adjust?: Adjust; first?: boolean; hit_style?: string }) =>
     request<MediaInfo>("/api/scene/preview-shot", { method: "POST", json: body, timeout: 300_000 }),
+  /** One frame of a scene with its background replaced (the first call downloads the model). */
+  sceneCutout: (body: { media: string; start: number; background: string; fill: boolean; landscape: boolean }) =>
+    request<MediaInfo & { found: boolean }>("/api/scene/cutout", { method: "POST", json: body, timeout: 0 }),
   /** A few seconds of a drawn picture with its camera move and effects. */
   previewShot: (body: { media: string; style: ArtStyle; motion: Motion; effects: Effect[]; aspect: Aspect; look?: string }) =>
     request<MediaInfo>("/api/art/preview-shot", { method: "POST", json: body, timeout: 300_000 }),
