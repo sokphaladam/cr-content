@@ -203,3 +203,17 @@ def test_noaa_links_are_recorded_as_public_domain(tmp_path):
     clip.write_bytes(b"x")
     references.record("https://s3.amazonaws.com/s3-east-testmedia-noaa.woc.noaa.gov/dam/Photos/legacy/pl23_fish9172.jpg", clip)
     assert json.loads(clip.with_suffix(".json").read_text())["licence"].startswith("Public domain")
+
+
+def test_a_caption_that_repeats_the_hook_does_not_move_the_links():
+    from crcontent.director_plan import from_scenes, script_cuts
+
+    hook, rest = "One meerkat stops eating to watch the sky.", "Danger comes from the air."
+    script = "\n".join(["# Why One Meerkat Stops Eating", f"Caption: {hook[:-1]}, on guard.", "",
+                        "[0-4s]", "File: https://x.com/a.mp4", "File: https://x.com/b.mp4", f"Voiceover: {hook}", "",
+                        "[4-10s]", "File: https://x.com/c.mp4", f"Voiceover: {rest}"])
+    plan = from_scenes("T", "short", "en", "documentary", [
+        {"narration": n, "visual_query": "meerkat", "on_screen_text": ""} for n in (hook, rest)])
+    references.attach(plan, script)
+    assert [s.references for s in plan.scenes] == [["https://x.com/a.mp4", "https://x.com/b.mp4"], ["https://x.com/c.mp4"]]
+    assert len(script_cuts(plan).shots) == 3  # every scene has its files: no AI Director call

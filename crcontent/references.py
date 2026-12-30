@@ -53,7 +53,9 @@ def attach(plan, text: str) -> None:
     starts = []
     for s in plan.scenes:
         probe = s.narration.strip()[:40]
-        i = text.find(probe) if probe else -1
+        # its "Voiceover:" line first: a title or caption above the scenes often opens with the hook's own words
+        said = re.search(rf"(?:voice-?over|narration|vo)\W*{re.escape(probe)}", text, re.I) if probe else None
+        i = said.start() if said else text.find(probe) if probe else -1
         starts.append(i if i >= 0 else (starts[-1] if starts else 0))
     heads = [m.start() for m in re.finditer(r"(?m)^.*$", text) if SECTION.match(m.group())]
     for at, ref in extract(text):
