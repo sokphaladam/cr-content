@@ -2077,6 +2077,8 @@ def script_aspect(script: VideoScript) -> str:
     don't count as landscape or portrait, they're picked to fit."""
     from .visuals import media_size
 
+    if script.channel:  # a channel's Short is vertical (profiles.Format), however wide its own photos are
+        return "9:16"
     shape: dict[str, str] = {}
     for f in dict.fromkeys(s.media for s in script.scenes if s.media.startswith("uploads/")):
         try:
@@ -2100,8 +2102,13 @@ def voice_scenes(script: VideoScript, voice: str, rate: str, work: Path) -> list
         cached, words = voiceover.scene_voice(scene.narration, voice, rate)
         mp3 = work / f"voice_{i:02d}.mp3"
         shutil.copy(cached, mp3)
-        if scene.cuts and scene.cuts_key == voiceover.voice_key(scene.narration, voice, rate):
-            mp3, words = voiceover.apply_cuts(mp3, words, scene.cuts, work / f"voice_{i:02d}_cut.wav")
+        # the creator's own cuts for this voiceover (none, if they restored them), else its long pauses
+        if scene.cuts_key == voiceover.voice_key(scene.narration, voice, rate):
+            cuts = scene.cuts
+        else:
+            cuts = voiceover.pause_cuts(cached, words) if script.cut_pauses else []
+        if cuts:
+            mp3, words = voiceover.apply_cuts(mp3, words, cuts, work / f"voice_{i:02d}_cut.wav")
         timed.append((mp3, voiceover.with_emoji(scene.narration, words), duration(mp3) + SCENE_PAD_SEC))
     return timed
 

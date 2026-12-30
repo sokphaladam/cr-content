@@ -14,7 +14,7 @@ from .config import CACHE_DIR
 from .render import duration, run
 from dataclasses import replace
 
-from .tts import EXTRA_SPEECH_SEC, Word, khmer_too_long, split_khmer, synthesize
+from .tts import EXTRA_SPEECH_SEC, Word, khmer_too_long, split_khmer, silences, synthesize
 
 VOICE_CACHE = CACHE_DIR / "voiceover"
 
@@ -128,7 +128,8 @@ def transcript(text: str, voice: str, rate: str, fresh: bool = False) -> dict:
     """What the editor shows for one scene: the audio's key, take (changes when it's voiced again) and length, and each word with its time and where it
     sits in `text` (character offsets, so deleting a word can edit the narration)."""
     mp3, words = scene_voice(text, voice, rate, fresh)
-    return {"key": voice_key(text, voice, rate), "take": mp3.stat().st_mtime_ns // 1_000_000, "duration": round(duration(mp3), 3), "words": word_spans(text, words)}
+    return {"key": voice_key(text, voice, rate), "take": mp3.stat().st_mtime_ns // 1_000_000, "duration": round(duration(mp3), 3), "words": word_spans(text, words),
+            "pauses": pause_cuts(mp3, words)}
 
 
 def word_spans(text: str, words: list[Word]) -> list[dict]:
@@ -153,6 +154,17 @@ def _merged(cuts: list[tuple[float, float]], length: float) -> list[tuple[float,
         elif b > a:
             merged.append((a, b))
     return merged
+
+
+MIN_PAUSE = 0.3  # seconds: a pause at least this long is cut
+KEEP_PAUSE = 0.12  # ...down to this, so the words don't run together (Transcript.tsx cuts by hand to the same)
+
+
+def pause_cuts(mp3: Path, words: list[Word]) -> list[tuple[float, float]]:
+    """The long pauses in a voiceover as cuts (seconds), found in the audio itself. One that a word is timed inside
+    stays: cutting it would drop that word from the captions."""
+    found = [(round(a + KEEP_PAUSE / 2, 3), round(b - KEEP_PAUSE / 2, 3)) for a, b in silences(mp3, min_sec=MIN_PAUSE)]
+    return [(a, b) for a, b in found if not any(a <= (w.start + w.end) / 2 < b for w in words)]
 
 
 def apply_cuts(mp3: Path, words: list[Word], cuts: list[tuple[float, float]], out: Path) -> tuple[Path, list[Word]]:

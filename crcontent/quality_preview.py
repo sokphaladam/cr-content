@@ -32,7 +32,8 @@ SHORT_RULES = {
 }
 SHORT_RULES["caption_changes_per_sec"] = 3.5  # faster than this, captions flicker past unread
 # retention heuristics (editorial advice, not platform rules; quality_rules.json can change them)
-SHORT_RULES |= {"hook_sec": 4.0,       # the first shot held this long before any cut or cutaway
+SHORT_RULES |= {"hook_sec": 2.0,       # the first shot held this long before any cut or cutaway
+                "long_hook_sec": 4.0,  # ...in a long video
                 "repeat_overlap": 0.7,  # share of content words two sentences have in common to count as a repeat
                 "still_run": 3}         # this many still pictures in a row reads as a slideshow
 HEADLINE_H, CAPTION_HALF = 0.11, 0.05  # the headline card's height (2 lines), half a caption's: shares of the height
@@ -858,7 +859,7 @@ def inspect_short(script: VideoScript, lang: str, music: str, lengths: list[floa
         _check(checks, "audio.music", "audio", "pass", f"Music: {music or 'picked at render'}")
         music_level_checks(checks, ASSETS_DIR / "music" / Path(music).name if music else None, full)
 
-    retention_checks(checks, scenes, lengths, starts, cs, rules)
+    retention_checks(checks, scenes, lengths, starts, cs, rules | ({"hook_sec": rules["long_hook_sec"]} if long else {}))
     if not long:
         opening_motion(checks, scenes[0], lengths[0], full, history=script.channel == "hidden_history_files")
     timeline_checks(checks, script, sum(lengths) if not unvoiced else 0)

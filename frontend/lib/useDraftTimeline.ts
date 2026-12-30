@@ -47,7 +47,7 @@ export function useDraftTimeline(
   preset: { voices: Record<string, Omit<Voiced, "sig">>; pad: number; wait?: string[] } | null = null,
   // two languages share one store of takes, so switching has both at once; voicesOnly: the language not being edited
   // (no footage search: it's the same footage)
-  { takes, voicesOnly = false }: { takes?: [Record<string, Voiced>, Dispatch<SetStateAction<Record<string, Voiced>>>]; voicesOnly?: boolean } = {},
+  { takes, voicesOnly = false, cutPauses = false }: { takes?: [Record<string, Voiced>, Dispatch<SetStateAction<Record<string, Voiced>>>]; voicesOnly?: boolean; cutPauses?: boolean } = {},
 ) {
   const sig = `${voice}|${rate}`;
   const [active, setActive] = useState(false);
@@ -184,7 +184,8 @@ export function useDraftTimeline(
     for (const [index, scene] of list.entries()) {
       const v = voices[`${scene.uid}|${sig}`];
       const voiceNow = scene.narration.trim() && v && v.narration === scene.narration && v.sig === sig ? v : null;
-      const cuts = voiceNow && scene.cuts_key === voiceNow.key ? (scene.cuts ?? []) : [];
+      // the creator's own cuts for this take, else its long pauses (as crcontent/pipeline.py voice_scenes)
+      const cuts = !voiceNow ? [] : scene.cuts_key === voiceNow.key ? (scene.cuts ?? []) : cutPauses ? (voiceNow.pauses ?? []) : [];
       const length = scene.narration.trim() ? (voiceNow ? voiceNow.duration - cutBefore(cuts, voiceNow.duration) + pad : 0) : (scene.seconds ?? 0);
       const footage = scene.media || auto.media[scene.uid] || null;
       const footage2 = scene.layout === "split" ? scene.media2 || auto.media[`${scene.uid}:2`] || null : null;
@@ -192,7 +193,7 @@ export function useDraftTimeline(
       start += length;
     }
     return out;
-  }, [list, voices, sig, pad, auto]);
+  }, [list, voices, sig, pad, auto, cutPauses]);
   const total = segments.reduce((sum, s) => sum + s.length, 0);
 
   useEffect(() => {

@@ -482,6 +482,7 @@ export interface SceneVoice {
   take?: number; // changes when the scene is voiced again under the same key
   duration: number;
   words: VoiceWord[];
+  pauses?: [number, number][]; // its long pauses, as cuts (crcontent/voiceover.py pause_cuts)
 }
 
 /** Which audio a voiceover plays, for voiceoverUrl / voiceoverPeaks: a new take has a new URL, so the old one isn't reused. */
@@ -538,6 +539,7 @@ export interface VideoScript {
   channel?: string; // the channel profile whose style was applied; "" = General
   style_pack?: string; // a style pack the editor applies by itself once the voiceover is ready, then clears
   motion?: MotionStyle; // a channel's motion style; "" = the punchy edit
+  cut_pauses?: boolean; // long pauses in the voiceover are cut (SceneVoice.pauses), except in scenes with their own cuts
   facts?: string[]; // content plan's Fact Check notes
   sources?: string; // added to the description as "Sources: …"
   pinned_comment?: string; // to paste under the video and pin

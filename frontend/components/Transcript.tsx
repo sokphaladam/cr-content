@@ -156,7 +156,7 @@ export function Transcript({
   }
 
   const anyCuts = segments.some((s) => s.cuts.length);
-  const restore = () => setDraft((d) => ({ ...d, scenes: d.scenes.map((s) => ({ ...s, cuts: [], cuts_key: "" })) }));
+  const restore = () => setDraft((d) => ({ ...d, cut_pauses: false, scenes: d.scenes.map((s) => ({ ...s, cuts: [], cuts_key: "" })) }));
 
   function select(seg: Segment, j: number, extend: boolean) {
     setSelection(

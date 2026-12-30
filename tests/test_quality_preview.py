@@ -255,6 +255,12 @@ def test_long_first_shot_and_mid_sentence_ending(lib):
     assert end["status"] == "warning" and end["scene"] == 1 and end["start"] == 6.0
 
 
+def test_a_short_must_change_within_two_seconds_a_long_video_within_four(lib):
+    s = script(Scene(narration="This shark is older than America.", visual_query="q"), Scene(narration="It grows.", visual_query="q"))
+    status = lambda aspect: by(qp.inspect_short(s, "en", "none", [3.0, 3.0], False, aspect=aspect), "pacing.opening")[0]["status"]
+    assert status("9:16") == "warning" and status("16:9") == "pass"
+
+
 def test_unvoiced_opening_is_not_checked(lib):
     assert by(qp.inspect_short(script(), "en", "none", [0], False), "pacing.opening")[0]["status"] == "not_checked"
 

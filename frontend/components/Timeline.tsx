@@ -277,13 +277,14 @@ export function Timeline({
     const second: DraftScene = {
       ...s, uid: uid2, narration: tail, on_screen_text: "", chapter: undefined, alt: undefined, /* the other language says it all in the first half */ transition: "cut", texts: undefined, sound: undefined,
       ...(tail
-        ? { cuts: [[0, cut], ...(valid ? seg.cuts.filter(([, b]) => b > cut).map(([a, b]): [number, number] => [Math.max(a, cut), b]) : [])], cuts_key: v.key }
+        ? { cuts: [[0, cut], ...seg.cuts.filter(([, b]) => b > cut).map(([a, b]): [number, number] => [Math.max(a, cut), b])], cuts_key: v.key }
         : { cuts: undefined, cuts_key: undefined, seconds: Math.round((v.duration - cut + timeline.pad) * 1000) / 1000 }), // + the pause after, as rendered; the long save cuts the file by it
       media_start: (s.media_start ?? 0) + split * (s.speed || 1),
       broll: s.broll?.filter((b) => b.at + b.duration > split).map((b) => ({ ...b, at: Math.max(0, b.at - split), duration: b.duration - Math.max(0, split - b.at), start: (b.start ?? 0) + Math.max(0, split - b.at) * (b.speed || 1) })),
     };
     timeline.adoptVoices({
-      [s.uid]: { key: v.key, take: v.take, duration: cut, narration: head, words: v.words.filter((w) => w.start < cut) },
+      [s.uid]: { key: v.key, take: v.take, duration: cut, narration: head, words: v.words.filter((w) => w.start < cut),
+        pauses: v.pauses?.filter(([a]) => a < cut).map(([a, b]) => [a, Math.min(b, cut)]) },
       ...(tail && {
         [uid2]: {
           key: v.key, take: v.take, duration: v.duration, narration: tail,

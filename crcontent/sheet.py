@@ -130,7 +130,7 @@ def read_plan(path: Path) -> list[Episode]:
                 caption=_get(desc, "description") or _get(info, "hook"),
                 hashtags=[h.lstrip("#") for h in re.split(r"[\s,]+", tags) if h.strip("#")],
                 mood=mood, key_visual=key_visual, key_scene=_key_scene(key_visual, visuals),
-                facts=checks, sources=sources_line(checks), pinned_comment=pinned_comment(checks),
+                cut_pauses=True, facts=checks, sources=sources_line(checks), pinned_comment=pinned_comment(checks),
             ),
         ))
     return episodes

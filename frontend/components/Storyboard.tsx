@@ -94,6 +94,7 @@ export interface Draft {
   channel: string; // the channel profile whose style was applied; "" = General
   style_pack: string; // a pasted script's "Style:" pack, applied once the voiceover is ready, then ""
   motion: MotionStyle; // the channel's motion style; "" = the punchy edit
+  cut_pauses: boolean; // the voiceover's long pauses are cut (new Shorts); "Restore pauses" turns it off
   facts: string[];
   sources: string;
   pinned_comment: string;
@@ -160,6 +161,7 @@ export function toDraft(
     channel: script.channel ?? "",
     style_pack: script.style_pack ?? "",
     motion: script.motion ?? "",
+    cut_pauses: script.cut_pauses ?? false,
     facts: script.facts ?? [],
     sources: script.sources ?? "",
     pinned_comment: script.pinned_comment ?? "",
@@ -180,7 +182,7 @@ function planFields(
   scenes: DraftScene[],
 ): Pick<
   VideoScript,
-  | "mood" | "key_visual" | "key_scene" | "captions" | "look" | "channel" | "style_pack" | "motion" | "facts" | "sources" | "pinned_comment" | "art_style" | "art_bible" | "art_subject" | "art_avoid"
+  | "mood" | "key_visual" | "key_scene" | "captions" | "look" | "channel" | "style_pack" | "motion" | "cut_pauses" | "facts" | "sources" | "pinned_comment" | "art_style" | "art_bible" | "art_subject" | "art_avoid"
   | "clips" | "tracks" | "host"
 > {
   return {
@@ -192,6 +194,7 @@ function planFields(
     channel: d.channel,
     style_pack: d.style_pack,
     motion: d.motion,
+    cut_pauses: d.cut_pauses,
     facts: d.facts.map((f) => f.trim()).filter(Boolean),
     sources: d.sources.trim(),
     pinned_comment: d.pinned_comment.trim(),

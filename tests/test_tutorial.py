@@ -61,6 +61,8 @@ def test_landscape_uploads_make_a_16_9_short(tmp_path, monkeypatch):
     # one landscape upload among stock scenes stays a Short (it's fitted into the tall frame)
     assert pipeline.script_aspect(make("cache/a.jpg", "cache/b.jpg", "cache/c.mp4", "cache/d.mp4", "uploads/rec.mp4")) == "9:16"
     assert pipeline.script_aspect(make("uploads/rec.mp4", "uploads/rec.mp4", "cache/c.mp4")) == "16:9"  # 2 of 3
+    history = make("uploads/rec.mp4", "uploads/rec.mp4").model_copy(update={"channel": "hidden_history_files"})
+    assert pipeline.script_aspect(history) == "9:16"  # a channel's Short stays vertical
 
 
 def test_captions_lay_out_on_a_wide_frame():

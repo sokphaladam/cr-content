@@ -116,9 +116,9 @@ function Studio() {
     name: string; title: string; pair: { name: string; lang: Lang } | null; voices: Record<string, Omit<Voiced, "sig">>; pad: number; pkg: LongPackage | null;
     building: boolean; waiting: { voice: number; footage: number; total: number } | null; wait: string[]; jobId?: string; stopped?: string;
   } | null>(null);
-  // a Short of landscape uploads (a screen recording) renders 16:9, so its preview is wide too
+  // a Short of landscape uploads (a screen recording) renders 16:9, so its preview is wide too; a channel's stays 9:16
   const uploadsWide = useUploadsLandscape(draft?.scenes.map((s) => s.media) ?? []);
-  const landscape = !!longVideo || uploadsWide;
+  const landscape = !!longVideo || (uploadsWide && !draft?.channel);
   const longVideoRef = useRef(longVideo);
   const longNotes = useRef(""); // what the last save of a long video couldn't use (said once, not on every save)
   const saveError = useRef(""); // the last save's error, shown once
@@ -178,7 +178,7 @@ function Studio() {
     draftVoiceName,
     draftRate,
     longVideo,
-    { takes },
+    { takes, cutPauses: draft?.cut_pauses },
   );
   // a two-language draft's other language, voiced once the open one is: its rows on the timeline, and its timing
   const alt = draft?.alt ?? null;
@@ -220,7 +220,7 @@ function Studio() {
     const found = draftScenes.flatMap((s) => byN.get(s.source_n) ?? []);
     return found.length === draftScenes.length ? found : null;
   }, [alt, pair, draftScenes]);
-  const altTimeline = useDraftTimeline(altScenes, altVoice.voice, altVoice.rate, pair?.long ?? null, { takes, voicesOnly: true });
+  const altTimeline = useDraftTimeline(altScenes, altVoice.voice, altVoice.rate, pair?.long ?? null, { takes, voicesOnly: true, cutPauses: draft?.cut_pauses });
   const activateAlt = altTimeline.activate;
   const mainVoiced = timeline.segments.every((s) => s.length > 0 || !s.scene.narration.trim());
   const altVoiced = altTimeline.segments.every((s) => s.length > 0 || !s.scene.narration.trim());

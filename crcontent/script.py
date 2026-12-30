@@ -198,6 +198,7 @@ class VideoScript(BaseModel):
     # a style pack (style_packs.PACKS key) the editor applies by itself once the voiceover is ready, then clears
     style_pack: str = ""
     motion: Literal["", "clean", "measured"] = ""  # profiles.ChannelProfile.motion; "" = the punchy edit Shorts always had
+    cut_pauses: bool = False  # long pauses in the voiceover are cut (voiceover.pause_cuts); new Shorts start with it on
     look: str = ""  # the footage colour grade (styles.LOOKS), set by a channel profile; "" = the clean grade Shorts always had
     # from a content plan's Fact Check sheet: the notes, the works they cite (a "Sources:" line in the description)
     # and a comment to pin under the video
@@ -363,6 +364,7 @@ def generate_script(topic: str, lang: str = "en", scenes: int = 4, seconds: int 
 
         text = next(b.text for b in response.content if b.type == "text")
         script = VideoScript.model_validate(json.loads(text))
+        script.cut_pauses = True
         # an opening that makes the viewer wait loses them in the first second: write it again, once
         fluff = fluff_opening(script.scenes[0].narration) if script.scenes else []
         if not fluff or attempt:

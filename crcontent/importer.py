@@ -206,6 +206,7 @@ def _clean(script: VideoScript) -> VideoScript:
         s.on_screen_text = s.on_screen_text.strip()  # emoji are drawn in colour (emoji.py)
         s.narration = strip_emoji(s.narration)
     script.title = strip_emoji(script.title)
+    script.cut_pauses = True
     script.hashtags = [h.lstrip("#").replace(" ", "") for h in script.hashtags if h.strip("#")]
     return script
 
