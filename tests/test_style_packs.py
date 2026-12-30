@@ -1,4 +1,7 @@
 """Style packs: each scene's graphic picked by its story beat, in one look."""
+import sys
+from types import SimpleNamespace
+
 from crcontent import graphic_templates as gt
 from crcontent import style_packs as sp
 from crcontent.script import Clip, Scene, VideoScript
@@ -77,9 +80,23 @@ def test_the_drawing_reports_loading_then_each_step_with_the_time_left():
 def test_drawing_takes_the_word_timing_model_off_the_gpu(monkeypatch):
     from crcontent import align, imagegen
     monkeypatch.setattr(align, "_model", object())
-    monkeypatch.setattr(imagegen, "_empty_cache", lambda: None)
-    imagegen._release_whisper()
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=SimpleNamespace(empty_cache=lambda: None)))
+    monkeypatch.setattr(imagegen, "_pipe", "warm")
+    monkeypatch.setattr(imagegen, "_pipe_style", "flat")
+    monkeypatch.setattr(imagegen, "device", lambda: "mps")
+    imagegen._load("flat")
+    assert align._model is not None  # not on the GPU there: kept for the next voiceover
+    monkeypatch.setattr(imagegen, "device", lambda: "cuda")
+    assert imagegen._load("flat") == "warm"
     assert align._model is None
+
+
+def test_a_drawing_step_is_told_its_phase_and_a_broken_one_never_stops_the_picture():
+    from crcontent import imagegen
+    said, pipe = [], SimpleNamespace(num_timesteps=20)
+    imagegen._guidance_until(0.6, [], "detail", lambda *a: said.append(a))(pipe, 0, None, {})
+    imagegen._guidance_until(0.6, [], "detail", lambda *a: 1 / 0)(pipe, 0, None, {})
+    assert said == [("detail", 1, 20)]
 
 
 def test_the_drawing_copies_the_videos_own_photo_of_the_subject(tmp_path):

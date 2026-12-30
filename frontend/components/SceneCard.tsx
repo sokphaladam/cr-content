@@ -3,7 +3,7 @@
 import { ArrowDown, ArrowUp, Clapperboard, Film, ImageIcon, Palette, Pause, Play, RefreshCw, Search, Sparkles, Trash2, Type, Upload, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, fileUrl, type ArtStatus, type ArtStyle, type ArtSubject, type BRoll, type Lang, type Scene, type StockResult, type TextOverlay } from "@/lib/api";
-import { clampStart, speedToEnd } from "@/lib/clips";
+import { clampStart, footageSpeed, MAX_SPEED, MIN_SPEED, SPEEDS, speedToEnd } from "@/lib/clips";
 import { isImagePath } from "@/lib/format";
 import { ScenePicture } from "./ArtControls";
 import { Button, Chip, DropZone, IconButton, Segmented, Spinner } from "./ui";
@@ -286,8 +286,8 @@ export function SecondsInput({ label, value, onChange, min = 0 }: { label: strin
 function ClipRange({ scene, length, onChange }: { scene: DraftScene; length: number; onChange: (patch: Partial<Scene>) => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [clip, setClip] = useState(0);
-  const split = scene.layout === "split"; // a split always plays at normal speed
-  const speed = split ? 1 : scene.speed || 1;
+  const split = scene.layout === "split";
+  const speed = footageSpeed(scene);
   const start = scene.media_start ?? 0;
   return (
     <div className="grid gap-2">
@@ -306,7 +306,7 @@ function ClipRange({ scene, length, onChange }: { scene: DraftScene; length: num
           {length ? `Plays ${start.toFixed(1)}s to ${(start + length * speed).toFixed(1)}s at ${speed}x` : `Starts at ${start.toFixed(1)}s. The end can be set once the voice is ready`}
         </span>
       </div>
-      <p className="m-0 text-xs text-ink-soft">Pause where you want, then set the start first. The scene lasts as long as its voice, so a later or earlier end plays the clip faster or slower (0.25x to 3x).</p>
+      <p className="m-0 text-xs text-ink-soft">Pause where you want, then set the start first. The scene lasts as long as its voice, so a later or earlier end plays the clip faster or slower ({MIN_SPEED}x to {MAX_SPEED}x).</p>
     </div>
   );
 }
@@ -365,6 +365,8 @@ export function SceneCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- itemId only reads scene.uid
   }, [activeItem?.list, activeItem?.k, scene.uid]);
   const layout = scene.layout ?? "fill";
+  const isVideo = !!scene.media && !isImagePath(scene.media);
+  const speeds = [...new Set([...SPEEDS, scene.speed || 1])].sort((a, b) => a - b); // "End here" sets speeds between the menu's
   const broll = scene.broll ?? [];
   const texts = scene.texts ?? [];
   const layoutName = useId();
@@ -524,17 +526,17 @@ export function SceneCard({
               { value: "split", label: "Split" },
             ]}
           />
-          {layout !== "split" && scene.media && !isImagePath(scene.media) && (
+          {layout !== "split" && isVideo && (
             <label className="flex items-center gap-1.5 text-sm">
               <span className="field-label">Speed</span>
               <select value={scene.speed || 1} onChange={(e) => onChange({ speed: Number(e.target.value) })} className="rounded border border-line bg-panel px-1 py-0.5 text-sm">
-                {[...new Set([0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, scene.speed || 1])].sort((a, b) => a - b).map((v) => (
+                {speeds.map((v) => (
                   <option key={v} value={v}>{v}x</option>
                 ))}
               </select>
             </label>
           )}
-          {scene.media && !isImagePath(scene.media) && (
+          {isVideo && (
             <Button size="sm" variant="ghost" aria-expanded={ranging} onClick={() => setRanging(!ranging)}>
               Start / End
             </Button>
@@ -545,7 +547,7 @@ export function SceneCard({
             </button>
           )}
         </div>
-        {ranging && scene.media && !isImagePath(scene.media) && <ClipRange key={scene.media} scene={scene} length={length} onChange={onChange} />}
+        {ranging && isVideo && <ClipRange key={scene.media} scene={scene} length={length} onChange={onChange} />}
 
         <div className="-ml-2.5 flex flex-wrap items-center gap-1">
           <Button size="sm" variant="ghost" onClick={onListen} aria-label={`Listen to scene ${index + 1}`} icon={<ListenIcon className={listenState === "loading" ? "size-3.5" : "size-3.5 fill-current"} />}>

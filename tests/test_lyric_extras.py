@@ -45,7 +45,7 @@ def test_every_grade_is_drawn():
 def test_a_picture_draw_reports_its_steps(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from crcontent import imagegen, lyricvideo, pipeline, web
+    from crcontent import lyricvideo, pipeline, web
 
     song = tmp_path / "s"
     (song / "out").mkdir(parents=True)
@@ -57,12 +57,11 @@ def test_a_picture_draw_reports_its_steps(tmp_path, monkeypatch):
     made = tmp_path / "made.png"
     Image.new("RGB", (64, 36), (9, 9, 9)).save(made)
 
-    def fake(prompt, style, size, seed=None, subject="", avoid="", log=print):
+    def fake(prompt, style, size, seed=None, subject="", avoid="", log=print, step=None):
         log("loading the cinematic model onto the GPU")
         for phase in ("drawing", "detail"):
-            imagegen._phase = phase
             for i in range(3):
-                imagegen._report(i + 1, 3)
+                step(phase, i + 1, 3)
                 time.sleep(0.05)
         return made, 1, None, ""
 

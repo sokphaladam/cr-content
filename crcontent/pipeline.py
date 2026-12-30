@@ -856,11 +856,11 @@ def subject_reference(subject: str, log: Callable[[str], None] = print) -> Path 
 
 
 def draw_checked(prompt: str, style: str, size: tuple[int, int], seed: int | None = None, subject: str = "",
-                 avoid: str = "", log: Callable[[str], None] = print) -> tuple[Path, int, int | None, str]:
+                 avoid: str = "", log: Callable[[str], None] = print, step=None) -> tuple[Path, int, int | None, str]:
     """Draw a scene picture; when it shows the video's real `subject` ("name: visible features"), it is drawn from a
     real photo of it (subject_reference) and Gemini checks it looks right; a wrong one is drawn again with another seed
     (MAX_TAKES at most, the best kept). `avoid`: what the image model must not draw instead (its negative prompt).
-    Returns (picture, seed, score or None, problem)."""
+    `step`: see imagegen.generate. Returns (picture, seed, score or None, problem)."""
     from . import director, imagegen
 
     seed = seed or imagegen.default_seed(prompt)
@@ -875,7 +875,7 @@ def draw_checked(prompt: str, style: str, size: tuple[int, int], seed: int | Non
     best: tuple[Path, int, int | None, str] | None = None
     for take in range(MAX_TAKES if checking else 1):
         s = seed if take == 0 else imagegen.default_seed(f"{prompt}\n{seed}\n{take}")
-        path = imagegen.generate(prompt, style, size, seed=s, negative=avoid, reference=reference, log=log)
+        path = imagegen.generate(prompt, style, size, seed=s, negative=avoid, reference=reference, log=log, step=step)
         if not checking:
             return path, s, None, ""
         try:

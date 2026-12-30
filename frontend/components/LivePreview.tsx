@@ -5,7 +5,7 @@ import { useEyeTrack, useProxyMode, useProxySize, useSafeZone } from "@/lib/appe
 import { LiveGraphic, liveProps, useLiveGraphics } from "./LiveGraphic";
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { API_BASE, api, DEFAULT_CAPTIONS, TRANSITIONS, fileUrl, keyword, type CaptionStyle, type ChannelProfile, type Clip, type Host, type Lang, type Look, type Options, type Scene, type TextOverlay, type TrackName, type TrackState } from "@/lib/api";
-import { audible, trackOf } from "@/lib/clips";
+import { audible, footageSpeed, trackOf } from "@/lib/clips";
 import type { GraphicStill, LongPackage } from "@/lib/api";
 import { loadCaptionFonts } from "@/lib/captionFonts";
 import { HostItem } from "./HostPanel";
@@ -196,8 +196,7 @@ function Footage({ seg, offset, playing, look = "", pace, measured = false, eye 
 }) {
   const scene = seg.scene;
   const src = seg.footage;
-  // the render retimes fill / fit footage only (render_scene's setpts), so a split plays at normal speed
-  const rate = scene.layout === "split" ? 1 : scene.speed || 1;
+  const rate = footageSpeed(scene);
   const time = offset * rate + (scene.media_start ?? 0);
   const tracked = scene.layout !== "split" && scene.layout !== "fit" && !(scene.broll ?? []).length;
   const points = useEyePoints(eye && tracked, src ?? "", scene.media_start ?? 0, Math.round(seg.length * 100) / 100, rate, landscape);

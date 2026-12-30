@@ -794,7 +794,6 @@ def _draw_job(slug: str, folder: Path, pid: str, req: DrawReq, seed: int) -> Non
 
     _draw_state(slug, phase="queued", text="Waiting for the GPU…", done=0, total=0)
     with _draw_lock:
-        imagegen.step_hook = step
         try:
             _draw_state(slug, phase="loading", text="Getting ready…", done=0, total=0)
             prompt = req.prompt
@@ -808,7 +807,8 @@ def _draw_job(slug: str, folder: Path, pid: str, req: DrawReq, seed: int) -> Non
                 avoid = ", ".join(x for x in (avoid, traditions.avoid(req.tradition), traditions.clean(req.custom_avoid)
                                               if req.tradition == traditions.CUSTOM else "") if x)
             # a lyric video's picture never holds writing: the lyrics are drawn over it
-            path, _, _, _ = draw_checked(prompt, req.style, frame_size("16:9"), seed=seed, avoid=avoid, log=log)
+            path, _, _, _ = draw_checked(prompt, req.style, frame_size("16:9"), seed=seed, avoid=avoid, log=log,
+                                         step=step)
             _put_picture(folder, pid, path, path.suffix.lower() or ".png")
             if req.style in ("anime", "flat"):   # every picture of the song follows the same tradition
                 from neonmekong import pictures, traditions
@@ -828,7 +828,6 @@ def _draw_job(slug: str, folder: Path, pid: str, req: DrawReq, seed: int) -> Non
             traceback.print_exc()
             _draw_state(slug, state="error", phase="error", text="", error=str(e).strip().splitlines()[-1] if str(e).strip() else repr(e))
         finally:
-            imagegen.step_hook = None
             imagegen.unload_later()   # keep the model warm while you're drawing, free the GPU when you stop
 
 

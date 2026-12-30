@@ -134,7 +134,7 @@ DRAWING_PART = 0.9  # how much of the progress bar the line drawing takes: the s
 def drawing_status(status, clock=time.monotonic):
     """(log, step) for drawings.make that tell `status` what the generator is doing: loading, then each step with
     the time left (measured from the first step on, so the model's loading time doesn't count)."""
-    first: list[float] = []
+    started = None
 
     def log(line: str) -> None:
         print(line)
@@ -143,12 +143,14 @@ def drawing_status(status, clock=time.monotonic):
             status(f"Line drawing: {text}…")
 
     def step(phase: str, done: int, total: int) -> None:
-        if not first:
-            first.append(clock())
+        nonlocal started
+        if started is None:
+            started = clock()
         left = ""
         if 1 < done < total:
-            sec = (clock() - first[0]) / (done - 1) * (total - done)
-            left = f" · about {round(sec / 60)} min left" if sec >= 90 else f" · about {max(round(sec), 1)} s left"
+            sec = (clock() - started) / (done - 1) * (total - done)
+            amount = f"{round(sec / 60)} min" if sec >= 90 else f"{max(round(sec), 1)} s"
+            left = f" · about {amount} left"
         status(f"Line drawing: step {done} of {total}{left}", done / total * DRAWING_PART)
 
     return log, step

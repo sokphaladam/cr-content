@@ -110,9 +110,17 @@ def even_timing(song: SongScript, total: float) -> list[LyricLine]:
 
 
 def release() -> None:
-    """Forget the Whisper model: its memory back to the system (the animated cover's video model needs it)."""
+    """Forget the Whisper model: its memory back to the system and the GPU (the art and video models need it)."""
     global _model
+    if _model is None:
+        return
+    import gc
+
+    import torch
+
     _model = None
+    gc.collect()
+    torch.cuda.empty_cache()  # does nothing without CUDA
 
 
 def _load_model():

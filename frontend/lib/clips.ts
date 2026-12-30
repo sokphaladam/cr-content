@@ -1,4 +1,4 @@
-import type { Clip, TrackName, TrackState } from "./api";
+import type { Clip, Scene, TrackName, TrackState } from "./api";
 
 /** The timeline's global clips (graphics, sound effects): pure edits, so a drag or a key press is one draft update
  *  (and one undo step). Times in seconds from the video's start, rounded to 1/100 s like the render reads them. */
@@ -202,5 +202,14 @@ export function rippleDelete(clips: Clip[], ids: string[]): Clip[] {
 /** The latest a scene's footage can start and still fill the scene before its clip runs out (and loops). */
 export const clampStart = (at: number, window: number, clip: number): number => r(Math.max(0, Math.min(at, clip - window)));
 
+/** The Speed menu's choices, slowest first. */
+export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+export const MIN_SPEED = SPEEDS[0];
+export const MAX_SPEED = SPEEDS[SPEEDS.length - 1];
+
+/** How fast a scene's footage plays: the render retimes fill / fit footage only (render_scene's setpts), so a split
+ *  plays at normal speed. */
+export const footageSpeed = (scene: Pick<Scene, "layout" | "speed">): number => (scene.layout === "split" ? 1 : scene.speed || 1);
+
 /** The speed that makes a scene `length` seconds long end at `end` in its clip, within the Speed menu's range. */
-export const speedToEnd = (start: number, end: number, length: number): number => r(Math.min(3, Math.max(0.25, (end - start) / length)));
+export const speedToEnd = (start: number, end: number, length: number): number => r(Math.min(MAX_SPEED, Math.max(MIN_SPEED, (end - start) / length)));
