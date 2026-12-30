@@ -119,7 +119,8 @@ def make(script, lang: str, voice: str, rate: str, start: float, seconds: float,
             cuts = [] if broll else pacing.cuts(length, hits, (pacing.CUT_EVERY if still else 2.6) * (1.8 if calm else 1))
             render_scene(small(footage), mp3, length, out, size=SIZE, start=max(scene.media_start, 0.0), layout=scene.layout,
                          footage2=small(_own(scene.media2) or footage), broll=broll, bright=i == 0, impacts=hits, cuts=cuts,
-                         speed=scene.speed, look=script.look, hit_style=scene.hit_style)
+                         speed=scene.speed, look=scene.look or script.look, adjust=scene.adjust, stabilize=scene.stabilize,
+                         hit_style=scene.hit_style)  # `smooth` is slow to draw: only in the render
             return out
 
         starts = [sum(length for _, _, length in timed[:i]) for i in range(len(timed))]

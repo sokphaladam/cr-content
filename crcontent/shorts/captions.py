@@ -66,7 +66,9 @@ def _fit(text: str, family: str, px: int, lang: str, width: float, lines: int = 
             rows = _balance(words, n, lambda t, s=size: _text_width(t, family, s, lang))
             if max(_text_width(r, family, size, lang) for r in rows) <= width:
                 return rows, size
-    return _balance(words, min(lines, len(words)), lambda t: _text_width(t, family, px, lang)), round(px * 0.6)
+    # nothing fits at the smallest step: down to whatever size keeps the widest row inside
+    widest = max(_text_width(r, family, size, lang) for r in rows)
+    return rows, int(size * width / widest)
 
 
 def label_events(text: str, start: float, end: float, family: str, lang: str) -> list[str]:

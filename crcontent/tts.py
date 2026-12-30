@@ -35,10 +35,12 @@ def khmer_words(phrase: str) -> list[str]:
     khmer-nltk."""
     try:
         from khmernltk import word_tokenize
-    except ImportError:
+
+        found = word_tokenize(phrase)
+    except ImportError:  # not installed, or (it loads its model on first use) numpy isn't: the app without its AI add-on
         return [phrase]
     toks: list[str] = []
-    for t in word_tokenize(phrase):
+    for t in found:
         if not t.strip():
             continue
         # punctuation goes with the word before it; សត្វ ("animal") + a word is one name (សត្វល្អិត insect,

@@ -230,6 +230,35 @@ def look_filter(name: str) -> str:
     return LOOKS.get(name, LOOKS["natural"])["vf"]
 
 
+# a scene's own colour sliders (Scene.adjust): name -> its range; 0 = unchanged (frontend/lib/adjust.ts draws the preview)
+ADJUST = {"brightness": (-100, 100), "contrast": (-100, 100), "saturation": (-100, 100), "warmth": (-100, 100),
+          "fade": (0, 100), "sharpen": (0, 100), "vignette": (0, 100)}
+
+
+def clean_adjust(adjust: dict | None) -> dict[str, float]:
+    """The sliders that change something, inside their ranges."""
+    out = {k: min(max(float((adjust or {}).get(k) or 0), lo), hi) for k, (lo, hi) in ADJUST.items()}
+    return {k: v for k, v in out.items() if v}
+
+
+def adjust_filter(adjust: dict | None) -> str:
+    """The sliders as FFmpeg filters to put after the scene's grade, starting with a comma; "" when none is moved."""
+    a = {k: v / 100 for k, v in clean_adjust(adjust).items()}
+    vf = []
+    if a.keys() & {"brightness", "contrast", "saturation"}:
+        vf.append(f"eq=brightness={0.25 * a.get('brightness', 0):.3f}:contrast={1 + 0.5 * a.get('contrast', 0):.3f}"
+                  f":saturation={1 + a.get('saturation', 0):.3f}")
+    if w := a.get("warmth"):
+        vf.append(f"colorbalance=rm={0.25 * w:.3f}:bm={-0.25 * w:.3f}")
+    if f := a.get("fade"):
+        vf.append(f"curves=all='0/{0.2 * f:.3f} 1/{1 - 0.06 * f:.3f}'")
+    if s := a.get("sharpen"):
+        vf.append(f"unsharp=5:5:{1.5 * s:.3f}")
+    if v := a.get("vignette"):
+        vf.append(f"vignette=angle={v:.3f}")
+    return "".join(f",{x}" for x in vf)
+
+
 # words in a song's mood, genre and video idea -> the look and lyric style they point to (a free, instant
 # suggestion; Gemini's ideas and shot lists pick their own)
 LOOK_WORDS = {

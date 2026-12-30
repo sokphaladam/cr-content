@@ -77,6 +77,12 @@ class Scene(BaseModel):
     effects: list[str] = []
     sound: str = ""  # a sound effect as the scene starts (sfx.SOUNDS), from a Director Plan's shot
     speed: float = 1  # playback speed of the scene's video clip (0.5 = slow motion, from a Director Plan)
+    look: str = ""  # its own colour filter (styles.LOOKS); "" = the project's look
+    adjust: dict[str, float] = {}  # its colour sliders (styles.ADJUST), on top of the look
+    stabilize: bool = False  # a video clip: take the camera shake out
+    smooth: bool = False  # a slowed video clip: draw the in-between frames instead of repeating frames
+    # the subject cut out and put on: "blur", a colour ("#1e90ff") or a picture's path; "" = its own background
+    background: str = ""
     # a calm scene (an explanation, a serious moment, a held reveal): no automatic hits or flash, slower re-framing;
     # the words the script marks still hit. "auto" = set by the Edit Director (it may change it again), "on"/"off" =
     # the creator's choice (it never does), "" = not calm

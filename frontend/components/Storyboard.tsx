@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   CircleAlert,
   Clapperboard,
+  Contrast,
   Copy,
   Dices,
   Ellipsis,
@@ -56,6 +57,7 @@ import { ShortsPreviewCheck } from "./PreviewInspector";
 import { applyFix } from "@/lib/qualityFix";
 import { MusicFinder } from "./MusicFinder";
 import { CaptionPanel, type FrameEdits, type ItemRef } from "./LivePreview";
+import { AdjustPanel } from "./AdjustPanel";
 import { EffectsPanel, TransitionsPanel } from "./EffectPicker";
 import { HostPanel } from "./HostPanel";
 import { useHostPreview } from "@/lib/useHostPreview";
@@ -255,6 +257,11 @@ function toScript(both: Draft): VideoScript {
       impacts: s.impacts, // the preview already hits on these words; the render must too
       sound: s.sound, // the Director Plan's sound on the cut into the scene
       speed: s.speed,
+      look: s.look,
+      adjust: s.adjust,
+      background: s.background,
+      stabilize: s.stabilize,
+      smooth: s.smooth,
       transition: s.transition,
     })),
     caption: d.caption.trim(),
@@ -1067,6 +1074,7 @@ export function Storyboard({
   const panels: Record<LeftTab | "scene", ReactNode> = {
     effects: activeScene ? <EffectsPanel edit={fxEdit} scene={activeScene} footage={fxFootage} index={activeIndex} lang={draft.lang} /> : pickScene,
     transitions: activeScene ? <TransitionsPanel edit={fxEdit} scene={activeScene} footage={fxFootage} index={activeIndex} /> : pickScene,
+    adjust: activeScene ? <AdjustPanel edit={fxEdit} scenes={draft.scenes} scene={activeScene} footage={fxFootage} index={activeIndex} looks={options.styles?.looks ?? {}} /> : pickScene,
     research: draft.id ? <ResearchPanel key={draft.id} kind={long ? "long" : "draft"} refId={draft.id} /> : null,
     media: (
       <>
@@ -1425,7 +1433,7 @@ export function Storyboard({
   );
 }
 
-type LeftTab = "scenes" | "script" | "media" | "captions" | "effects" | "transitions" | "visuals" | "audio" | "host" | "director" | "research" | "check" | "post";
+type LeftTab = "scenes" | "script" | "media" | "captions" | "effects" | "adjust" | "transitions" | "visuals" | "audio" | "host" | "director" | "research" | "check" | "post";
 
 // in workflow order, in groups: build the story, then style it, the AI helpers, then finish and publish
 const LEFT_TABS: { value: LeftTab; label: string; icon: ReactNode; group: number }[] = [
@@ -1434,6 +1442,7 @@ const LEFT_TABS: { value: LeftTab; label: string; icon: ReactNode; group: number
   { value: "media", label: "Media", icon: <Film className="size-[18px]" />, group: 0 },
   { value: "captions", label: "Captions", icon: <Captions className="size-[18px]" />, group: 1 },
   { value: "effects", label: "Effects", icon: <Sparkles className="size-[18px]" />, group: 1 },
+  { value: "adjust", label: "Adjust", icon: <Contrast className="size-[18px]" />, group: 1 },
   { value: "transitions", label: "Transitions", icon: <Blend className="size-[18px]" />, group: 1 },
   { value: "visuals", label: "Style", icon: <Palette className="size-[18px]" />, group: 1 },
   { value: "audio", label: "Audio", icon: <AudioLines className="size-[18px]" />, group: 1 },

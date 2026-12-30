@@ -3912,6 +3912,7 @@ class ScenePreviewRequest(BaseModel):
     motion: str = ""
     effects: list[str] = []
     look: str = ""
+    adjust: dict[str, float] = {}  # the scene's colour sliders (styles.ADJUST)
     first: bool = False  # the opening scene: no vignette (it's the frame the feed shows), as the render does
     hit_style: str = ""  # with one: a hit 1.2 s in, to see how it looks
 
@@ -3932,19 +3933,43 @@ def scene_preview_shot(req: ScenePreviewRequest):
     from .pacing import HIT_STYLES
 
     style = req.hit_style if req.hit_style in HIT_STYLES else ""
-    key = hashlib.sha1(json.dumps([str(picture), picture.stat().st_mtime, motion, effects, req.look, style]).encode()).hexdigest()[:16]
+    key = hashlib.sha1(json.dumps([str(picture), picture.stat().st_mtime, motion, effects, req.look, style, req.adjust]).encode()).hexdigest()[:16]
     out = CACHE_DIR / "preview" / f"scene-{key}.mp4"
     if not out.exists():
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = out.with_suffix(".part.mp4")
         try:
             fx.render_shot(picture, 4.0, tmp, motion=motion, effects=effects,
-                           beats=[0.0] if "flash" in effects else [], look=req.look,
+                           beats=[0.0] if "flash" in effects else [], look=req.look, adjust=req.adjust,
                            impacts=[1.2] if style else [], hit_style=style)
         except RuntimeError as e:
             raise HTTPException(422, str(e))
         os.replace(tmp, out)
     return _media_info(out)
+
+
+class CutoutRequest(BaseModel):
+    media: str  # the scene's clip or photo (library-relative, as the scene stores it)
+    start: float = Field(default=0, ge=0)
+    background: str
+    fill: bool = True
+    landscape: bool = False
+
+
+@app.post("/api/scene/cutout")
+def scene_cutout(req: CutoutRequest):
+    """One frame of a scene with its background replaced, as the render will do it (the Adjust tab's sample; free,
+    local, cached). `found`: whether it has a clear subject. The first call downloads the model."""
+    from . import cutout
+
+    source = (ROOT / req.media).resolve()
+    if ROOT.resolve() not in source.parents or not source.is_file() or source.suffix.lower() not in IMAGE_EXTS | VIDEO_EXTS:
+        raise HTTPException(400, "Choose the scene's footage first.")
+    try:
+        out, found = cutout.still(source, req.start, req.background, frame_size("16:9" if req.landscape else "9:16"), req.fill)
+    except RuntimeError as e:
+        raise HTTPException(422, f"Can't remove the background: {e}.")
+    return {**_media_info(out), "found": found}
 
 
 class StyleSuggestionRequest(BaseModel):

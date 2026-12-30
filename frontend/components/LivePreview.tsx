@@ -15,6 +15,7 @@ import { useMediaSync } from "@/lib/mediaSync";
 import { useProxy, type Proxy } from "@/lib/useProxy";
 import { MEASURED_CYCLE, MOTION_CYCLE, shotAt, shotTransform } from "@/lib/pacing";
 import { cutBefore, usePlayhead, type DraftTimeline, type Segment } from "@/lib/useDraftTimeline";
+import { adjustCss, adjustOverlays } from "@/lib/adjust";
 import { LOOK_CSS } from "./MusicVideoOptions";
 import { clock } from "./Transcript";
 import { Button, IconButton, Segmented, Spinner } from "./ui";
@@ -439,13 +440,17 @@ export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimelin
   const moveText = (k: number) => (x: number, y: number) =>
     edit?.patchScene(scene.uid, (s) => ({ texts: (s.texts ?? []).map((t, j) => (j === k ? { ...t, x, y } : t)) }));
 
+  // the scene's own filter over the project's look, then its sliders (render_scene's `look` and `adjust`)
+  const look = scene.look || edit?.look;
+  const graded = { filter: [look && LOOK_CSS[look], adjustCss(scene.adjust)].filter(Boolean).join(" ") || undefined };
+
   return (
     <div ref={frame} className="absolute inset-0">
       {/* the picture (footage and B-roll) as one layer, so a styled cut can draw over it like the render's */}
       <div className="absolute inset-0" style={cutLook}>
       {seg.footage || scene.layout === "split" ? (
-        <div className="absolute inset-0" style={edit?.look ? { filter: LOOK_CSS[edit.look] } : undefined}>
-          <Footage seg={seg} offset={offset} playing={playing} look={edit?.look} pace={pace[seg.index]} measured={edit?.motion === "measured"}
+        <div className="absolute inset-0" style={graded}>
+          <Footage seg={seg} offset={offset} playing={playing} look={look} pace={pace[seg.index]} measured={edit?.motion === "measured"}
             eye={!!edit && eye} landscape={!!edit?.landscape} />
         </div>
       ) : (
@@ -457,7 +462,9 @@ export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimelin
       )}
       {broll && (
         <div className="absolute inset-0 overflow-hidden">
-          <Media src={broll.media} time={offset - broll.at} playing={playing} className="object-cover brightness-[0.94] saturate-[1.1]" />
+          <div className="absolute inset-0" style={graded}>
+            <Media src={broll.media} time={offset - broll.at} playing={playing} className={`object-cover ${look ? "" : "brightness-[0.94] saturate-[1.1]"}`} />
+          </div>
           {sel?.list === "broll" && sel.k === brollK && (
             <span className="pointer-events-none absolute inset-0 border-4 border-cobalt">
               <span className="absolute top-2 left-2 rounded bg-cobalt px-1.5 text-[3cqw] font-semibold text-white">B-roll {brollK + 1}</span>
@@ -465,6 +472,7 @@ export function LiveFrame({ timeline: tl, lang, edit }: { timeline: DraftTimelin
           )}
         </div>
       )}
+      {(seg.footage || broll) && adjustOverlays(scene.adjust).map((o, k) => <div key={k} aria-hidden="true" className="pointer-events-none absolute inset-0" style={o} />)}
       </div>
       {/* graphics sit on the picture, under the headline, texts and captions: the render burns those in after */}
       {!trackOf(edit?.tracks, "graphics").hidden &&

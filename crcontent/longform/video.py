@@ -17,7 +17,7 @@ from pathlib import Path
 
 from ..captions import _esc, _ts
 from ..config import LANGS, SYSTEM_FONT_DIRS
-from .. import sfx
+from .. import cutout, sfx
 from ..render import duration, export, export_encoder, intermediate, render_scene, run
 from ..visuals import IMAGE_EXTS
 from ..styles import font_path
@@ -261,11 +261,13 @@ def plan_sounds(entries: list[dict], tl: Timeline, fade: float) -> list[tuple[Pa
     return out
 
 
-def scene_clip(chosen: dict, length: float, out: Path, size: tuple[int, int], look: str = "") -> None:
+def scene_clip(chosen: dict, length: float, out: Path, size: tuple[int, int], look: str = "", log=print) -> bool:
     """A scene's picture: its clip or photo cropped to the frame, or, for an old 4:3 film, a portrait or a painting
     that cropping would cut the head or the frame off, the whole of it over a blurred copy; a montage cuts through
-    its parts."""
+    its parts. False when its background should have been removed but couldn't be (the clip has the original)."""
     footage = Path(chosen["file"])
+    look = chosen.get("look") or look  # the scene's own filter and fixes, set in the editor
+    fixes = {k: chosen[k] for k in ("adjust", "stabilize", "smooth") if k in chosen}
     start = 0.0
     if "start" in chosen:  # set in the editor
         start = float(chosen["start"])
@@ -273,6 +275,14 @@ def scene_clip(chosen: dict, length: float, out: Path, size: tuple[int, int], lo
         # stock clips often open on a fade from black: skip their first half second when there's room
         start = min(0.5, max(duration(footage) - length, 0.0))
     parts = [Path(p) for p in chosen.get("parts") or []][1:]
+    narrow = not parts and chosen["source"] not in ("own", "card") and aspect(footage) < (
+        1.5 if footage.suffix.lower() not in IMAGE_EXTS else 1.2)
+    layout = "fit" if narrow else "fill"
+    whole = True
+    if chosen.get("background"):
+        footage, start, fixes["stabilize"] = cutout.swap(footage, start, length, (chosen.get("speeds") or [1.0])[0],
+                                                         chosen["background"], size, layout, bool(chosen.get("stabilize")), log)
+        whole = footage != Path(chosen["file"])
     if parts:
         # a Director Plan's shots keep their planned share of the scene; a montage cuts evenly
         weights = chosen.get("weights") or [1] * (len(parts) + 1)
@@ -281,12 +291,11 @@ def scene_clip(chosen: dict, length: float, out: Path, size: tuple[int, int], lo
         speeds = chosen.get("speeds") or [1.0] * (len(parts) + 1)  # a Director Plan's slow-motion shots
         broll = [(p, at, (starts[k + 1] - at + 0.05) if k < len(parts) - 1 else length - at + 0.5, 0, speeds[k + 1])
                  for k, (p, at) in enumerate(zip(parts, starts))]
-        render_scene(footage, None, length, out, start=start, size=size, look=look, broll=broll, speed=speeds[0])
-        return
-    narrow = chosen["source"] not in ("own", "card") and aspect(footage) < (1.5 if footage.suffix.lower() not in
-                                                                           IMAGE_EXTS else 1.2)
-    render_scene(footage, None, length, out, start=start, size=size, look=look, layout="fit" if narrow else "fill",
-                 speed=(chosen.get("speeds") or [1.0])[0])  # speed: set in the editor
+        render_scene(footage, None, length, out, start=start, size=size, look=look, broll=broll, speed=speeds[0], **fixes)
+        return whole
+    render_scene(footage, None, length, out, start=start, size=size, look=look, layout=layout,
+                 speed=(chosen.get("speeds") or [1.0])[0], **fixes)  # speed: set in the editor
+    return whole
 
 
 JOIN_GROUP = 12  # clips dissolved together in one FFmpeg run (each open input holds decoded 1080p frames)
@@ -366,6 +375,7 @@ def clip_key(chosen: dict, length: float, size: tuple[int, int], look: str) -> s
     stats = [(f, Path(f).stat().st_size, Path(f).stat().st_mtime_ns) if Path(f).exists() else (f,) for f in files]
     # what scene_clip reads ("start" only when the editor set it, so clips kept from before it existed stay kept)
     read = [chosen.get(k) for k in ("source", "weights", "speeds")] + ([chosen["start"]] if "start" in chosen else [])
+    read += [[k, chosen[k]] for k in ("look", "adjust", "stabilize", "smooth", "background") if k in chosen]
     seen = json.dumps([stats, read,
                        round(length, 3), size, look, CLIP_VERSION], sort_keys=True, default=str)
     return hashlib.sha1(seen.encode()).hexdigest()[:12]
@@ -429,7 +439,8 @@ def render(job: Path, script: Script, tl: Timeline, entries: list[dict], voices:
 
     def one(k: int) -> None:
         part = clips[k].with_suffix(".part.mp4")  # never a half-written clip under the kept name
-        scene_clip(entries[k]["chosen"], lengths[k], part, size, look=look)
+        if scene_clip(entries[k]["chosen"], lengths[k], part, size, look=look, log=log) is False:
+            clips[k] = clips[k].with_name(f"uncut-{clips[k].name}")  # another name: the next render tries again
         part.replace(clips[k])
         done[0] += 1
         log(f"      scene {tl.slots[k].scene:02d} rendered")

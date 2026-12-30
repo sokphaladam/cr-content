@@ -2,6 +2,7 @@
 from crcontent import captions, drafts, profiles, styles
 from crcontent.config import LANGS
 from crcontent.styles import CaptionStyle, ass_color
+from crcontent.tts import Word
 from tests.test_director_plan import PASTED, client  # noqa: F401  (client is a fixture)
 
 HISTORY, WILDLIFE = profiles.PROFILES["hidden_history_files"], profiles.PROFILES["wildlife_facts"]
@@ -53,7 +54,7 @@ def test_theme_reaches_ass_headline_and_hook():
     assert ass_color("#F0E8D8") in head and ass_color("#101419", 0x1A) in head
     hook = captions._hook_events("A HOOK", 0, 2, 200, "Arial", 90, "en", fill=style.hook_fill)
     assert f"\\1c&H{ass_color('#B99A60')[4:]}" in hook[1]  # the card in the accent
-    words = [type("W", (), {"text": t, "start": i * 0.3, "end": i * 0.3 + 0.3})() for i, t in enumerate(["old", "map"])]
+    words = [Word(t, i * 0.3, i * 0.3 + 0.3) for i, t in enumerate(["old", "map"])]
     full = captions.build_ass([(0, 1, words, "Hook", {"map"})], LANGS["en"], style)
     assert "Style: Hook," in full and ass_color("#141414") in full.split("Style: Hook,")[1].splitlines()[0]  # dark ink
     caps = [line for line in full.splitlines() if ",Caption,," in line]
